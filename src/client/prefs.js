@@ -155,7 +155,7 @@ export const prefs = {
   showCaret (name, on) { this.carets.off = this.carets.off.filter((n) => n !== name); if (!on) this.carets.off.push(name); this.saveCarets() },
   saveCarets () { write('studydocs-carets', JSON.stringify(this.carets)); applyCarets() },
   // viên trạng thái Bluetooth trên thanh trên, bật/tắt ở trang Phòng học
-  pill: read('studydocs-pill') !== 'off',
+  pill: read('studydocs-pill') === 'on',
   showPill (on) { this.pill = on; write('studydocs-pill', on ? 'on' : 'off') },
   // thanh bên thu gọn khi soạn thảo
   folded: read('studydocs-side') === 'off',

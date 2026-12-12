@@ -106,6 +106,7 @@ function drawMe () { if ($('#settings')) $('#settings').innerHTML = avatar(user)
 function drawPill () {
   const st = roomState(net.status); const pill = $('#pill'); const d = $('#room-dot')
   if (pill) { if (st.cls === 'bad' && !pill.classList.contains('bad')) shake(pill); pill.hidden = !prefs.pill; pill.className = 'pill ' + st.cls; pill.title = st.text; pill.innerHTML = `<i></i><span>Bluetooth: ${esc(st.short)}</span>` }
+  const s = $('#set-room'); if (s) { s.className = 'pill ' + st.cls; s.innerHTML = `<i></i><span>Bluetooth: ${esc(st.short)}</span>` }
   if (d) { d.hidden = prefs.pill; d.className = 'room-dot ' + st.cls; d.title = st.text; d.setAttribute('aria-label', st.text) }
 }
 async function addSubject () { const s = await askSubject(); if (s) location.hash = subjectLink(s) }
@@ -119,9 +120,10 @@ function openSettings () {
     <label>${t('Tên của bạn')}<input id="my-name" value="${esc(user.name)}" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${t('Ghi tên bạn vào đây')}"></label>
     <label>${t('Ngôn ngữ')}<select id="lang"><option value="vi" lang="vi">Tiếng Việt</option><option value="en" lang="en">English</option></select></label>
     <div class="switches">${row('theme', t('Chế độ tối'), prefs.theme === 'dark')}${row('motion-switch', t('Hiệu ứng chuyển động'), prefs.motion)}${row('pill-switch', t('Hiện trạng thái Bluetooth ở Tổng quan'), prefs.pill)}</div>
+    <p><span id="set-room" role="status"></span></p>
     <h3>${t('Con trỏ của người khác')}</h3><div class="switches" id="my-carets"></div>
     <div class="dialog-actions"><button class="btn primary">${t('Xong')}</button></div></form>`
-  document.body.append(d)
+  document.body.append(d); drawPill()
   const $d = (s) => $(s, d) // lúc đổi ngôn ngữ, hộp cũ có thể còn trong trang
   $d('#lang').value = prefs.lang
   $d('#my-name').oninput = (e) => saveUser(e.target.value)

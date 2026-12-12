@@ -136,7 +136,7 @@ assert.ok(lum(await a.evaluate(() => getComputedStyle(document.querySelector('.p
 await shot(a, '8-toi')
 await a.click('.brand'); await shot(a, '9a-toi'); await a.click('#settings'); await a.selectOption('#lang', 'en'); await a.waitForSelector('dialog h2:has-text("Settings")'); await shot(a, '9c-cai-dat'); await a.keyboard.press('Escape'); await a.waitForSelector('text=New page'); await shot(a, '9-en-toi')
 // ẩn viên trạng thái: chỉ trong Phòng học, nhớ qua lần tải lại
-assert.equal(await a.isVisible('#pill'), true); assert.equal(await a.isVisible('#room-dot'), false); await setting(a, '#pill-switch'); assert.equal(await a.isVisible('#pill'), false); assert.equal(await a.isVisible('#room-dot'), true); await a.reload(); await a.waitForSelector('#shelf .book'); assert.equal(await a.isVisible('#pill'), false); ok('ẩn viên Bluetooth trong Cài đặt, vẫn nhớ')
+assert.equal(await a.isVisible('#pill'), false); assert.equal(await a.isVisible('#room-dot'), true); await setting(a, '#pill-switch'); assert.equal(await a.isVisible('#pill'), true); assert.equal(await a.isVisible('#room-dot'), false); await setting(a, '#pill-switch'); assert.equal(await a.isVisible('#pill'), false); await a.reload(); await a.waitForSelector('#shelf .book'); assert.equal(await a.isVisible('#pill'), false); ok('viên Bluetooth ẩn sẵn, bật tắt trong Cài đặt, vẫn nhớ')
 await a.click('nav a[href="#/room"]'); await a.waitForSelector('#people-list'); await shot(a, '9b-phong-toi')
 await a.click('.brand'); await a.waitForSelector('.docs')
 await a.reload(); await a.waitForSelector('text=New page'); assert.equal(await a.evaluate(() => document.documentElement.dataset.theme + document.documentElement.lang), 'darken'); ok('nhớ ngôn ngữ và nền tối sau khi tải lại')
