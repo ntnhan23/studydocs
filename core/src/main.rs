@@ -41,6 +41,8 @@ pub struct Config {
 }
 /// Ghi ra màn hình (nếu có) và vào file nhật ký, vì bản Windows không có cửa sổ console
 static LOG: OnceLock<(Mutex<std::fs::File>, Instant)> = OnceLock::new();
+// Giữ khoá đến khi tiến trình kết thúc
+static DATA_LOCK: OnceLock<std::fs::File> = OnceLock::new();
 pub fn write_log(line: std::fmt::Arguments) {
     use std::io::Write;
     let _ = writeln!(std::io::stdout(), "{line}");
@@ -361,6 +363,25 @@ fn main() {
     })
 }
 
+fn lock_data(inner: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(inner)?;
+    let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(inner.join("khoa"))?;
+    f.try_lock().map_err(std::io::Error::from)?;
+    Ok(f)
+}
+
+#[cfg(test)]
+#[test]
+fn data_lock_is_exclusive_and_released_on_drop() {
+    let dir = std::env::temp_dir().join(format!("studydocs-lock-{}", uuid::Uuid::new_v4()));
+    let inner = dir.join(".app");
+    let first = lock_data(&inner).unwrap();
+    assert_eq!(lock_data(&inner).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    drop(first);
+    drop(lock_data(&inner).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Mở cổng, nạp tài liệu và chạy mọi việc nền. None = app đã chạy sẵn, chỉ cần hiện cửa sổ cũ.
 async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, String)> {
     let Args { mut cfg, data, open, host: host_now, port } = a;
@@ -376,7 +397,26 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
             tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("không mở được cổng nào")
         }
     };
+    let inner = data.join(".app");
+    let lock = match lock_data(&inner) {
+        // cổng mặc định bị chương trình khác chiếm nên app kia chạy ở cổng riêng: gọi cửa sổ của nó ra
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            let at = std::fs::read_to_string(inner.join("cong")).ok().and_then(|s| s.trim().parse().ok());
+            if let Some(p) = at {
+                if let Some(shown) = show_running(p).await {
+                    if open && !shown { open_window(&format!("http://127.0.0.1:{p}/")) }
+                    return None;
+                }
+            }
+            eprintln!("Một phiên StudyDocs khác đang dùng thư mục dữ liệu {}. Hãy đóng phiên đó trước.", data.display());
+            std::process::exit(1)
+        }
+        Err(e) => { eprintln!("Không khoá được thư mục dữ liệu {}: {e}", data.display()); std::process::exit(1) }
+        Ok(l) => l,
+    };
+    DATA_LOCK.set(lock).expect("đã giữ khoá thư mục dữ liệu");
     cfg.port = listener.local_addr().unwrap().port();
+    let _ = std::fs::write(inner.join("cong"), cfg.port.to_string());
     let url = format!("http://127.0.0.1:{}/", cfg.port);
     let name = ["COMPUTERNAME", "HOSTNAME"].iter().find_map(|k| std::env::var(k).ok())
         .or_else(|| std::process::Command::new("hostname").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()))
@@ -385,10 +425,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         Ok(h) => h,
         Err(e) => { eprintln!("Không tạo được thư mục {}: {e}", data.display()); std::process::exit(1) }
     };
-    let inner = data.join(".app");
-    if std::fs::create_dir_all(&inner).is_ok() {
-        if let Ok(f) = std::fs::File::create(inner.join("studydocs.log")) { let _ = LOG.set((Mutex::new(f), Instant::now())); }
-    }
+    if let Ok(f) = std::fs::File::create(inner.join("studydocs.log")) { let _ = LOG.set((Mutex::new(f), Instant::now())); }
     std::panic::set_hook(Box::new(|p| log!("LỖI: {p}")));
     let app = Arc::new(App {
         hub: Mutex::new(hub), cfg, bus: broadcast::channel(8192).0, adapter: Default::default(), found: Default::default(), task: Default::default(),
@@ -444,6 +481,20 @@ async fn stop_signal(app: &App) {
 async fn shutdown(app: &Arc<App>) {
     app.hub().save_all(); // lưu trước, lỡ Bluetooth kẹt cũng không mất chữ
     let _ = tokio::time::timeout(Duration::from_secs(3), ble::leave(app)).await;
-    app.hub().save_all();
-    log!("Đã lưu và tắt.");
+    let mut saved = {
+        let mut h = app.hub();
+        h.closing = true;
+        h.save_all()
+    };
+    for _ in 0..4 {
+        if saved { break }
+        log!("Chưa lưu được hết tài liệu, sẽ thử lại sau 500 ms.");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        saved = app.hub().save_all();
+    }
+    if saved {
+        log!("Đã lưu và tắt.");
+    } else {
+        log!("LỖI: Không lưu được hết tài liệu sau nhiều lần thử. Một số thay đổi có thể bị mất khi tắt.");
+    }
 }

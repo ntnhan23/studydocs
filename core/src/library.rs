@@ -38,9 +38,9 @@ pub fn meta_of(doc: &Doc) -> Meta {
     let t = doc.transact();
     let Some(m) = t.get_map("meta") else { return Meta::default() };
     let get = |k| m.get(&t, k).map(|v| v.to_string(&t)).unwrap_or_default();
-    let mut tags: Vec<String> = m.keys(&t).filter_map(|k| k.strip_prefix("tag:").map(String::from)).collect();
+    let mut tags: Vec<String> = m.keys(&t).filter_map(|k| k.strip_prefix("tag:").map(|s| s.nfc().collect())).collect();
     tags.sort();
-    Meta { title: get("title"), subject: get("subject"), tags, pin: get("pin") == "true", by: get("by"), kind: get("kind") }
+    Meta { title: get("title").nfc().collect(), subject: get("subject").nfc().collect(), tags, pin: get("pin") == "true", by: get("by"), kind: get("kind") }
 }
 pub fn info_of(doc: &Doc) -> Info {
     let meta = meta_of(doc);
@@ -324,6 +324,26 @@ pub mod tests {
         assert!(ask(&docs, "   ").is_empty() && ask(&docs, "<b>").is_empty());
         // chữ gõ kiểu tổ hợp (máy Mac hay dùng) vẫn khớp
         assert_eq!(ask(&docs, &"diệp".nfd().collect::<String>()).len(), 1);
+    }
+
+    #[test]
+    fn finds_decomposed_metadata() {
+        let d = sample(&"Định luật Ôm".nfd().collect::<String>(), &[]);
+        {
+            let mut t = d.transact_mut();
+            let m = t.get_or_insert_map("meta");
+            m.insert(&mut t, "subject", "Vật lý".nfd().collect::<String>());
+            m.insert(&mut t, "tag:điện".nfd().collect::<String>(), true);
+        }
+        let docs = [info_of(&d)];
+        assert_eq!(docs[0].meta.title, "Định luật Ôm");
+        assert_eq!(docs[0].meta.subject, "Vật lý");
+        assert_eq!(docs[0].meta.tags, ["điện"]);
+        for q in ["luật Ôm vật điện", "luat om vat dien"] {
+            let r = ask(&docs, q);
+            assert_eq!(r.len(), 1);
+            assert_eq!(r[0]["titleParts"], json!([["Định ", false], ["luật", true], [" ", false], ["Ôm", true]]));
+        }
     }
 
     #[test]

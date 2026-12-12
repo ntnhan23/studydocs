@@ -302,7 +302,7 @@ class BleLink {
       else if (room !== 0) return
       else { // đã có khoá thì chỉ lời chào và lời từ chối được phép không mã hoá
         let o = null; try { o = JSON.parse(new TextDecoder().decode(msg)) } catch {}
-        if (o?.t !== 'hello' && o?.t !== 'denied') return
+        if (o?.t !== 'hello' && (o?.t !== 'denied' || this.connected)) return // đã vào phòng thì lời từ chối trần là giả
       }
     }
     if (room === 0) return this.onCtrl(JSON.parse(new TextDecoder().decode(msg)))
@@ -312,7 +312,7 @@ class BleLink {
     if (m.t === 'reset') return this.resetSockets()
     if (m.t === 'gone') { if (this.bulk.delete(m.m)) { this.rx = null; this.resetSockets() } return }
     if (m.t === 'hello') return this.onHello(m)
-    if (m.t === 'in') return this.enter()
+    if (m.t === 'in') { if (this.key) this.enter(); return }
     if (m.t === 'denied') { this.password = ''; this.key = null; this.locked = 'wrong'; return this.emit() }
     const waiter = this.rpc.get(m.n)
     if (waiter) { this.rpc.delete(m.n); clearTimeout(waiter.timer); clearInterval(waiter.again); waiter.resolve(m) }

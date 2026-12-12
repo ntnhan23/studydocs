@@ -3,9 +3,9 @@
 //   - danh sách môn và màu từng môn, nằm trong tài liệu ẩn _mon nên tự đồng bộ như bài ghi
 //   - ai đang ở trong phòng, đang mở tài liệu nào (awareness, không lưu lại)
 import * as Y from 'yjs'
-import { net } from './net.js'
+import { net, roomHash } from './net.js'
 import { t } from './prefs.js'
-import { user, onRename, dialog, notice } from './util.js'
+import { user, onRename, dialog, notice, randomId } from './util.js'
 
 // Tên màu phấn; mã màu sáng/tối nằm ở style.css (.c-tim, .c-bac-ha...)
 export const CHALKS = ['tim', 'bac-ha', 'dao', 'hong', 'troi', 'chanh']
@@ -89,4 +89,11 @@ export async function askLabels (d) {
   if (!r) return
   const tags = r.tags.split(',').map((x) => x.trim().replace(/^#+/, '').trim()).filter(Boolean)
   await setMeta(d.id, { subject: lib.add(r.subject) || '', add: tags.filter((x) => !old.includes(x)), remove: old.filter((x) => !tags.includes(x)) })
+}
+
+/// Mã trang mới, tránh trùng số phòng 16 bit với trang đã có (trùng thì hai trang mở cùng lúc sẽ lẫn chữ vào nhau)
+export function newPageId () {
+  const used = new Set(['_mon', ...lib.docs.map((d) => d.id)].map(roomHash)); let id
+  do id = randomId(); while (used.has(roomHash(id)) && used.size < 30000)
+  return id
 }

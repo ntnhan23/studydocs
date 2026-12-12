@@ -1,6 +1,6 @@
 //! Lịch sử phiên bản: mỗi trang giữ các bản chụp trong `.app/lich-su/<mã trang>/<mili giây>.ydoc` (thêm `-giu` nếu người dùng tự đánh dấu).
 //! Chụp bản CŨ ngay trước khi ghi đè, cách nhau ít nhất 10 phút, nên mốc nào cũng là lúc người ta ngừng tay.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -55,18 +55,28 @@ impl History {
             self.last.insert(id.into(), last);
             return;
         }
-        self.copy(id, path, at, false);
-        self.prune(id, millis(SystemTime::now()));
+        if self.copy(id, path, at, false) {
+            self.prune(id, millis(SystemTime::now()));
+        }
     }
     /// Chụp ngay bản hiện tại (người dùng bấm, hoặc trước khi khôi phục)
     pub fn mark(&mut self, id: &str, path: &Path, keep: bool) -> bool {
         self.copy(id, path, millis(SystemTime::now()), keep)
     }
-    fn copy(&mut self, id: &str, path: &Path, at: u64, keep: bool) -> bool {
-        let to = self.file(id, at, keep);
-        let r = std::fs::create_dir_all(to.parent().unwrap()).and_then(|_| std::fs::copy(path, &to));
-        if let Err(e) = &r {
-            crate::log!("Không chụp được lịch sử {}: {e}", to.display());
+    fn copy(&mut self, id: &str, path: &Path, mut at: u64, keep: bool) -> bool {
+        let dir = self.root.join(id);
+        let tmp = dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let r = (|| -> std::io::Result<()> {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::copy(path, &tmp)?;
+            while self.file(id, at, false).try_exists()? || self.file(id, at, true).try_exists()? {
+                at = at.checked_add(1).ok_or_else(|| std::io::Error::other("Hết mốc thời gian"))?;
+            }
+            std::fs::rename(&tmp, self.file(id, at, keep))
+        })();
+        if let Err(e) = r {
+            let _ = std::fs::remove_file(&tmp);
+            crate::log!("Không chụp được lịch sử {}: {e}", self.file(id, at, keep).display());
             return false;
         }
         self.last.insert(id.into(), at);
@@ -85,8 +95,8 @@ impl History {
 fn stays(all: &[Shot], s: &Shot, now: u64) -> bool {
     if s.keep { return true }
     let slot = |at: u64| match now.saturating_sub(at) { a if a < DAY => (0, at), a if a < 30 * DAY => (1, at / DAY), _ => (2, at / (7 * DAY)) };
-    let newer = || all.iter().filter(|o| !o.keep && o.at > s.at);
-    newer().count() < MOST && !newer().any(|o| slot(o.at) == slot(s.at))
+    let newer: HashSet<_> = all.iter().filter(|o| !o.keep && o.at > s.at).map(|o| slot(o.at)).collect();
+    !newer.contains(&slot(s.at)) && newer.len() < MOST
 }
 
 #[cfg(test)]
@@ -100,6 +110,54 @@ mod tests {
         let all = vec![shot(now - MINUTE, false), shot(now - 20 * MINUTE, false), shot(now - 3 * DAY + 5 * MINUTE, false), shot(now - 3 * DAY + 2 * MINUTE, true), shot(now - 3 * DAY + MINUTE, false), shot(now - 100 * DAY + DAY, false), shot(now - 100 * DAY, false)];
         let left: Vec<bool> = all.iter().map(|s| stays(&all, s, now)).collect();
         assert_eq!(left, [true, true, true, true, false, true, false]);
+    }
+
+    #[test]
+    fn caps_only_surviving_unmarked_versions() {
+        let now = 1000 * DAY;
+        let old = shot(now - 100 * DAY, false);
+        let mut all: Vec<_> = (0..MOST as u64).map(|i| shot(now - 3 * DAY + i, false)).collect();
+        all.extend((0..MOST as u64).map(|i| shot(now - i, true)));
+        all.push(old.clone());
+        assert!(stays(&all, &old, now));
+        assert_eq!(all.iter().filter(|s| !s.keep && stays(&all, s, now)).count(), 2);
+        all.extend((1..MOST as u64).map(|i| shot(now - i * MINUTE, false)));
+        assert!(!stays(&all, &old, now));
+        assert_eq!(all.iter().filter(|s| !s.keep && stays(&all, s, now)).count(), MOST);
+        assert!(all.iter().filter(|s| s.keep).all(|s| stays(&all, s, now)));
+    }
+
+    #[test]
+    fn bumps_colliding_timestamps_for_both_names() {
+        let dir = std::env::temp_dir().join(format!("studydocs-his-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.ydoc");
+        let mut h = History::new(&dir);
+        for (i, keep) in [false, false, true, false].into_iter().enumerate() {
+            std::fs::write(&f, [i as u8]).unwrap();
+            assert!(h.copy("a", &f, 42, keep));
+        }
+        assert_eq!(h.list("a"), [shot(45, false), shot(44, true), shot(43, false), shot(42, false)]);
+        for i in 0..4 {
+            assert_eq!(h.read("a", 42 + i).unwrap(), [i as u8]);
+        }
+        assert_eq!(h.last.get("a"), Some(&45));
+        assert_eq!(std::fs::read_dir(h.root.join("a")).unwrap().count(), 4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_copy_skips_pruning_and_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("studydocs-his-{}", uuid::Uuid::new_v4()));
+        let mut h = History::new(&dir);
+        std::fs::create_dir_all(h.root.join("a")).unwrap();
+        std::fs::write(h.file("a", 1, false), "a").unwrap();
+        std::fs::write(h.file("a", 2, false), "b").unwrap();
+        h.before_save("a", &dir); // thư mục có mốc sửa đổi nhưng không sao chép được như tệp
+        assert_eq!(h.list("a"), [shot(2, false), shot(1, false)]);
+        assert!(!h.last.contains_key("a"));
+        assert_eq!(std::fs::read_dir(h.root.join("a")).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

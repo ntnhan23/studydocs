@@ -8,8 +8,8 @@ import { IndexeddbPersistence } from 'y-indexeddb'
 import { icon } from './icons.js'
 import { net } from './net.js'
 import { prefs, t } from './prefs.js'
-import { $, esc, hex, user, initial, randomId, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
-import { lib, setMeta, askLabels } from './lib.js'
+import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
+import { lib, newPageId, setMeta, askLabels } from './lib.js'
 import { caretSwitches } from './carets.js'
 import { contentExtensions } from './schema.js'
 import { QuickInsert, insertables, toText, toHTML } from './blocks.js'
@@ -84,7 +84,7 @@ const HL_COLORS = ['#fff475', '#ccff90', '#a7ffeb', '#cbf0f8', '#aecbfa', '#d7ae
 
 /// Tạo một trang trống có sẵn tên (khi gõ [[Tên chưa có]]); trả về mã trang
 /// Tạo trang mà không mở nó. fill(ydoc) điền sẵn nội dung.
-export function createPage (title, subject, fill = null, id = randomId()) {
+export function createPage (title, subject, fill = null, id = newPageId()) {
   const ydoc = new Y.Doc(); const m = ydoc.getMap('meta')
   ydoc.transact(() => { m.set('title', title); if (subject) m.set('subject', subject); if (user.name) m.set('by', user.name); fill?.(ydoc) })
   const p = net.provider(id, ydoc)

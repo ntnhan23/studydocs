@@ -44,6 +44,7 @@ struct Room {
     conns: HashMap<u64, Conn>,
     aw: HashMap<u64, (u64, Vec<u8>)>, // clientID -> (đồng hồ, trạng thái JSON); "null" = đã rời, giữ lại để bản cũ không sống dậy
     dirty: bool,
+    savable: bool,
     idle_since: Instant,
 }
 
@@ -78,6 +79,7 @@ struct Link {
 pub struct Hub {
     dir: PathBuf,
     rooms: HashMap<String, Room>,
+    pub closing: bool,
     history: History,
     index: HashMap<String, (SystemTime, u64, Info)>, // chữ của các tài liệu không mở, đọc lại khi file đổi
     next_conn: u64,
@@ -134,6 +136,7 @@ impl Hub {
             history: History::new(&dir),
             dir,
             rooms: HashMap::new(),
+            closing: false,
             index: HashMap::new(),
             next_conn: 1,
             host_name,
@@ -162,19 +165,28 @@ impl Hub {
     fn room(&mut self, id: &str) -> &mut Room {
         if !self.rooms.contains_key(id) {
             let path = self.file(id);
+            let mut savable = true;
             let doc = match std::fs::read(&path) {
                 Ok(b) => load(&b).unwrap_or_else(|e| {
-                    // không đọc được thì cất file sang bên, tuyệt đối không ghi đè
+                    // File hỏng phải cất được sang bên trước khi cho phép lưu lại
                     crate::log!("File hỏng {}: {e}", path.display());
-                    let _ = std::fs::rename(&path, self.dir.join(format!("{id}.ydoc.hong-{}", millis(SystemTime::now()))));
+                    if let Err(e) = std::fs::rename(&path, self.dir.join(format!("{id}.ydoc.hong-{}", millis(SystemTime::now())))) {
+                        savable = false;
+                        crate::log!("Không cất được file hỏng {}: {e}. Đã chặn lưu để tránh ghi đè.", path.display());
+                    }
                     Doc::new()
                 }),
-                Err(_) => Doc::new(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Doc::new(),
+                Err(e) => {
+                    savable = false;
+                    crate::log!("Không đọc được {}: {e}. Đã chặn lưu để tránh ghi đè.", path.display());
+                    Doc::new()
+                }
             };
             let delta = Arc::new(Mutex::new(Vec::new()));
             let d = delta.clone();
             doc.observe_update_v1("hub", move |_, e| d.lock().unwrap().push(e.update.clone())).expect("observe");
-            let room = Room { hash: room_hash(id), doc, delta, conns: HashMap::new(), aw: HashMap::new(), dirty: false, idle_since: Instant::now() };
+            let room = Room { hash: room_hash(id), doc, delta, conns: HashMap::new(), aw: HashMap::new(), dirty: false, savable, idle_since: Instant::now() };
             self.rooms.insert(id.to_string(), room);
         }
         self.rooms.get_mut(id).unwrap()
@@ -182,7 +194,7 @@ impl Hub {
 
     fn save(&mut self, id: &str) {
         let path = self.file(id);
-        let Some(r) = self.rooms.get_mut(id).filter(|r| r.dirty) else { return };
+        let Some(r) = self.rooms.get_mut(id).filter(|r| r.dirty && r.savable) else { return };
         if !id.starts_with('_') {
             self.history.before_save(id, &path);
         }
@@ -215,10 +227,11 @@ impl Hub {
         if self.history.mark(id, &path, keep) { Ok(()) } else { Err("Không lưu được mốc") }
     }
 
-    pub fn save_all(&mut self) {
+    pub fn save_all(&mut self) -> bool {
         for id in self.rooms.keys().cloned().collect::<Vec<_>>() {
             self.save(&id);
         }
+        self.rooms.values().all(|r| !r.dirty)
     }
 
     /// Cập nhật `index` theo ổ cứng, trả về (mã, giờ sửa) của mọi file tài liệu
@@ -423,7 +436,8 @@ impl Hub {
         let Some((key, _)) = self.out.key.clone() else { return Some(msg) };
         if let Some(m) = key.open(lock::DOWN, room, &msg) { return Some(m) }
         let m: Value = (room == 0).then(|| serde_json::from_slice(&msg).ok()).flatten()?;
-        matches!(m["t"].as_str(), Some("hello" | "denied")).then_some(msg)
+        // đã vào phòng rồi thì lời từ chối không mã hoá là giả: nghe theo sẽ xoá mất khoá và gửi chữ trần
+        (m["t"] == "hello" || m["t"] == "denied" && !self.link.connected).then_some(msg)
     }
     fn on_hello(&mut self, m: &Value) {
         self.peer_name = m["name"].as_str().map(String::from);
@@ -538,6 +552,7 @@ impl Hub {
 
     /// Một thông điệp y-websocket từ kết nối `c`
     pub fn handle(&mut self, id: &str, c: u64, data: &[u8]) {
+        if self.closing { return }
         // dữ liệu đến từ máy khác: nếu thư viện CRDT hoảng loạn vì dữ liệu hỏng thì chỉ bỏ thông điệp đó
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle_inner(id, c, data)));
         if !matches!(r, Ok(Some(()))) {
@@ -832,7 +847,7 @@ impl Hub {
                         }
                     }
                     "hello" => self.on_hello(&m),
-                    "in" => self.enter(),
+                    "in" if self.out.key.is_some() => self.enter(), // chỉ có nghĩa khi thư đã mở được bằng khoá
                     "denied" => {
                         self.link.password.clear();
                         self.out.key = None;
@@ -1075,6 +1090,14 @@ mod tests {
         b.send_up(0, json!({"t": "del", "id": "r"}).to_string().into_bytes());
         air(&mut h, &mut [&mut a, &mut b], |_| false);
         assert!(h.file("r").exists() && !b.link.docs.iter().any(|d| d["id"] == "r"));
+        // máy lạ phát lời từ chối giả: khách đang ở trong phòng không được bỏ khoá rồi gửi chữ trần
+        let fake = |sid: u16, t: &str| { let mut o = Outbox::default(); o.push_plain(sid, json!({"t": t}).to_string().into_bytes()); o.next_chunk(200).unwrap() };
+        a.link_chunk(&fake(a.link.sid, "denied"));
+        assert!(a.link.connected && a.out.key.is_some() && !a.link.password.is_empty());
+        // lời cho vào giả, gửi trước cả lời chào, cũng không có tác dụng
+        a.link_up(None);
+        a.link_chunk(&fake(a.link.sid, "in"));
+        assert!(!a.link.connected);
         // nhập lại cho đúng, rồi chủ phòng mở lại phòng (muối mới): khách cũ tự vào lại
         std::thread::sleep(Duration::from_millis(1050));
         b.link_up(Some(100));
@@ -1197,6 +1220,67 @@ mod tests {
     }
 
     #[test]
+    fn read_error_blocks_overwrite_even_after_file_returns() {
+        let mut h = hub("CHU");
+        let path = h.file("r");
+        std::fs::create_dir(&path).unwrap();
+        let u = ui(&mut h, "r");
+        assert!(!h.rooms["r"].savable);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"ban goc").unwrap();
+        typed(&mut h, "r", &u, "mới");
+        assert!(!h.save_all());
+        h.ws_close("r", u.conn);
+        assert!(h.rooms["r"].dirty);
+        assert_eq!(std::fs::read(&path).unwrap(), b"ban goc");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_quarantine_blocks_overwrite() {
+        let mut h = hub("CHU");
+        // Tên file gốc vừa đủ ngắn, thêm đuôi cách ly sẽ vượt giới hạn 255 byte
+        let id = "a".repeat(245);
+        let path = h.file(&id);
+        std::fs::write(&path, [0xff; 50]).unwrap();
+        let u = ui(&mut h, &id);
+        assert!(!h.rooms[&id].savable);
+        typed(&mut h, &id, &u, "mới");
+        assert!(!h.save_all());
+        assert_eq!(std::fs::read(&path).unwrap(), [0xff; 50]);
+    }
+
+    #[test]
+    fn save_all_reports_failure_and_retries_dirty_rooms() {
+        let mut h = hub("CHU");
+        let tmp = h.file("r").with_extension("tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let a = ui(&mut h, "r");
+        let b = ui(&mut h, "other");
+        typed(&mut h, "r", &a, "thử lại");
+        typed(&mut h, "other", &b, "đã lưu");
+        assert!(!h.save_all());
+        assert!(h.rooms["r"].dirty && !h.rooms["other"].dirty);
+        assert!(h.file("other").exists());
+        std::fs::remove_dir(&tmp).unwrap();
+        assert!(h.save_all());
+        let mut again = Hub::new(h.dir.clone(), "CHU".into()).unwrap();
+        assert_eq!(text(&mut again, "r"), "thử lại");
+    }
+
+    #[test]
+    fn closing_rejects_late_updates() {
+        let mut h = hub("CHU");
+        let u = ui(&mut h, "r");
+        typed(&mut h, "r", &u, "trước");
+        h.closing = true;
+        assert!(h.save_all());
+        typed(&mut h, "r", &u, "sau");
+        assert_eq!(text(&mut h, "r"), "trước");
+        assert!(!h.rooms["r"].dirty);
+    }
+
+    #[test]
     fn corrupt_file_is_kept_aside_and_bad_input_ignored() {
         let mut h = hub("CHU");
         std::fs::write(h.file("hong"), [0xff; 50]).unwrap();
@@ -1206,6 +1290,7 @@ mod tests {
         }
         typed(&mut h, "hong", &u, "vẫn chạy");
         assert_eq!(text(&mut h, "hong"), "vẫn chạy");
+        assert!(h.save_all() && h.file("hong").exists());
         assert!(std::fs::read_dir(&h.dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".hong-")));
         assert!(!valid_id("../x") && !valid_id("") && valid_id("abc-1_Z"));
     }

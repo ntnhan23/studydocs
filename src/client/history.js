@@ -17,7 +17,7 @@ export async function openHistory ({ docId, editor, ydoc: live }) {
     <section><div class="prose" id="old"><p>${t('Chọn một mốc ở bên trái để xem.')}</p></div>
     <footer><span class="hint" id="old-note"></span><button class="btn" data-close>${t('Đóng')}</button><button class="btn primary" id="restore" disabled>${t('Giữ để khôi phục')}</button></footer></section>`
   document.body.append(d)
-  const $d = (s) => $(s, d); let picked = null; let turn = 0; const isBoard = live.getMap('meta').get('kind') === 'board'
+  const $d = (s) => $(s, d); let picked = null; let turn = 0; let restoring = false; const isBoard = live.getMap('meta').get('kind') === 'board'
   const day = new Intl.DateTimeFormat(prefs.locale, { weekday: 'long', day: 'numeric', month: 'numeric' }); const hour = new Intl.DateTimeFormat(prefs.locale, { hour: '2-digit', minute: '2-digit' })
   const list = async () => {
     const all = await net.versions(docId); let last = ''
@@ -44,18 +44,23 @@ export async function openHistory ({ docId, editor, ydoc: live }) {
   const fail = (e) => { d.close(); notice(t('Chưa làm được'), t(e.message)) }
   d.onclick = (e) => {
     const b = e.target.closest('button'); if (e.target === d || b?.dataset.close != null) return d.close()
+    if (restoring) return
     if (b?.dataset.at) show(+b.dataset.at).catch(fail)
     if (b?.id === 'mark-now') net.markVersion(docId, true).then(list).catch(fail)
   }
   holdButton($d('#restore'), async () => {
-    if (!picked || editor.isDestroyed) return
+    if (!picked || restoring || editor.isDestroyed) return
+    const snapshot = picked
+    restoring = true; turn++; $d('aside').inert = true; $d('#restore').disabled = true
     try {
       await net.markVersion(docId, false) // bản đang có cũng thành một mốc, lỡ tay thì quay lại được
-      for (const id of picked.ids) copyBoard(picked.ydoc, id, live, id)
-      if (!isBoard) editor.chain().setContent(picked.json).focus().run()
+      for (const id of snapshot.ids) copyBoard(snapshot.ydoc, id, live, id)
+      if (!isBoard && !editor.isDestroyed) editor.chain().setContent(snapshot.json).focus().run()
       d.close()
-    } catch (e) { fail(e) }
+    } catch (e) { fail(e) } finally {
+      snapshot.ydoc.destroy(); picked = null
+    }
   })
-  d.onclose = () => { picked?.ydoc.destroy(); dropDialog(d) }
+  d.onclose = () => { if (!restoring) picked?.ydoc.destroy(); dropDialog(d) }
   d.showModal(); list().catch(fail)
 }

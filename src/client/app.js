@@ -3,8 +3,8 @@
 import { icon } from './icons.js'
 import { net } from './net.js'
 import { prefs, t } from './prefs.js'
-import { $, esc, hex, user, saveUser, onRename, dialog, notice, askName, popover, closePopover, randomId, ago, initial, dropDialog } from './util.js'
-import { lib, CHALKS, setMeta, askLabels, askSubject } from './lib.js'
+import { $, esc, hex, user, saveUser, onRename, dialog, notice, askName, popover, closePopover, ago, initial, dropDialog } from './util.js'
+import { lib, newPageId, CHALKS, setMeta, askLabels, askSubject } from './lib.js'
 import { caretSwitches } from './carets.js'
 import { openFinder } from './finder.js'
 import { play, slideIn, pop, flash, shake, repaint, roll, num, openBook, openSheet, crossfade, slideSide, setMotion, holdButton } from './motion.js'
@@ -58,7 +58,7 @@ let fresh = null // trang vừa tạo ở máy này: { id, subject }
 export const takeFresh = (id) => { const f = fresh?.id === id ? fresh : null; if (f) fresh = null; return f }
 async function newDoc (subject = '', kind = '') {
   if (!user.name && !await askName()) return
-  fresh = { id: randomId(), subject, kind }
+  fresh = { id: newPageId(), subject, kind }
   location.hash = '#/d/' + fresh.id
 }
 window.addEventListener('keydown', (e) => {
@@ -249,7 +249,7 @@ function renderHome () {
 // MỘT MÔN (hoặc "chưa xếp môn"), và THƯ VIỆN (mọi trang)
 // =====================================================================
 async function importPages (files, subject) {
-  const pages = await Promise.all([...files].map(async (f) => ({ id: randomId(), ...readHead(await f.text(), f.name) })))
+  const pages = await Promise.all([...files].map(async (f) => ({ id: newPageId(), ...readHead(await f.text(), f.name) })))
   const key = (s) => s.normalize('NFC').toLowerCase()
   const find = (name) => [...pages, ...lib.docs].find((d) => key(d.title || '') === key(name))?.id
   let lost = 0; const bad = []

@@ -63,7 +63,7 @@ function store (map, el) {
   }
   if (el.type === 'freedraw') {
     const b = packPoints(el.points, el.simulatePressure ? [] : el.pressures); const had = map.get(el.id + '~')
-    if (!had || had.length !== b.length || had.some((x, i) => x !== b[i])) map.set(el.id + '~', b)
+    if (!(had instanceof Uint8Array) || had.length !== b.length || had.some((x, i) => x !== b[i])) map.set(el.id + '~', b)
   }
   map.set(el.id, JSON.parse(JSON.stringify(o)))
 }
@@ -107,22 +107,27 @@ const theme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' :
 export function openBoard (host, { ydoc, provider, id }) {
   const map = boardMap(ydoc, id); let board = null; let closed = false; let down = false; let dirty = false; let timer = 0; let marking = false
   const seen = new Map() // phiên bản đã ghi hoặc đã nhận của từng hình
+  const deferred = new Set() // hình người khác xoá khi mình đang sửa
   const ver = (e) => e.version + ':' + e.versionNonce
   host.classList.add('board-host'); host.innerHTML = `<p class="board-wait">${t('Đang mở bảng...')}</p>`
 
   // ----- mình vẽ -> tài liệu: ghi khi đã nhấc bút -----
   const busy = () => { const s = board.api.getAppState(); return [s.newElement?.id, s.multiElement?.id, s.editingTextElement?.id, ...(down && (s.selectedElementsAreBeingDragged || s.isResizing || s.isRotating) ? Object.keys(s.selectedElementIds) : [])].filter(Boolean) }
-  const save = () => {
-    timer = 0; if (!board || closed || !dirty) return
+  const save = (closing = false) => {
+    timer = 0; if (!board || closed || (!dirty && !deferred.size && !frame)) return
     if (down) return // pointerup sẽ gọi lại
+    if (frame || deferred.size) { cancelAnimationFrame(frame); pull(closing) }
     dirty = false; const skip = busy(); const out = []; const gone = []
     for (const e of board.api.getSceneElementsIncludingDeleted()) {
-      if (skip.includes(e.id)) { dirty = true; continue }
+      if (deferred.has(e.id) || (skip.includes(e.id) && !(closing && e.type === 'freedraw'))) { dirty = true; continue }
       if (seen.get(e.id) === ver(e)) continue
-      seen.set(e.id, ver(e))
-      if (e.isDeleted || (e.type === 'text' && !e.text)) { if (map.has(e.id)) gone.push(e.id) } else out.push(e)
+      if (e.isDeleted || (e.type === 'text' && !e.text)) gone.push(e)
+      else out.push(e)
     }
-    if (out.length || gone.length) ydoc.transact(() => { for (const e of out) store(map, e); for (const k of gone) { map.delete(k); map.delete(k + '~') } }, ORIGIN)
+    if (out.length || gone.length) ydoc.transact(() => {
+      for (const e of out) { store(map, e); seen.set(e.id, ver(e)) }
+      for (const e of gone) { map.delete(e.id); map.delete(e.id + '~'); seen.set(e.id, ver(e)) }
+    }, ORIGIN)
   }
   const soon = (ms = 80) => { if (!timer) timer = setTimeout(save, ms) }
   const onDown = () => { down = true }; const onUp = () => { down = false; soon(30) }
@@ -130,8 +135,9 @@ export function openBoard (host, { ydoc, provider, id }) {
 
   // ----- tài liệu -> bảng của mình -----
   let frame = 0
-  const pull = () => {
+  const pull = (closing = false) => {
     frame = 0; if (!board || closed) return
+    deferred.clear()
     const local = new Map(board.api.getSceneElementsIncludingDeleted().map((e) => [e.id, e])); const skip = busy(); const list = []; const have = new Set()
     for (const el of boardElements(ydoc, id)) {
       have.add(el.id); const mine = local.get(el.id)
@@ -141,12 +147,13 @@ export function openBoard (host, { ydoc, provider, id }) {
     }
     for (const [k, e] of local) {
       if (have.has(k)) continue
-      if (!seen.has(k) || skip.includes(k) || e.isDeleted) { list.push(e); continue } // hình mới chưa ghi
+      if (!seen.has(k) || e.isDeleted) { list.push(e); continue } // hình mới chưa ghi
+      if (!closing && skip.includes(k)) { deferred.add(k); list.push(e); continue }
       const d = { ...e, isDeleted: true, version: e.version + 1 }; seen.set(k, ver(d)); list.push(d)
     }
     board.set(list.filter(Boolean))
   }
-  const onMap = (e) => { if (e.transaction.origin !== ORIGIN && !frame) frame = requestAnimationFrame(pull) }
+  const onMap = (e) => { if (e.transaction.origin !== ORIGIN && !frame) frame = requestAnimationFrame(() => pull()) }
   map.observe(onMap)
 
   // ----- con trỏ của nhau -----
@@ -199,7 +206,7 @@ export function openBoard (host, { ydoc, provider, id }) {
 
   return () => {
     if (closed) return
-    if (board) { document.activeElement?.blur?.(); down = false; dirty = true; save() }
+    if (board) { document.activeElement?.blur?.(); down = false; dirty = true; clearTimeout(timer); save(true) }
     closed = true; clearTimeout(timer); clearTimeout(late); clearInterval(peopleTimer); cancelAnimationFrame(frame); themes.disconnect()
     map.unobserve(onMap); aw?.off('change', drawPeople); if (aw?.getLocalState()) aw.setLocalStateField('board', null)
     window.removeEventListener('pointerup', onUp, true); window.removeEventListener('pointercancel', onUp, true); host.removeEventListener('pointerdown', onDown, true)
@@ -254,7 +261,7 @@ function boardClipboard (editor) {
   return new Plugin({
     key: new PluginKey('board'),
     props: {
-      transformCopied: (slice) => { eachBoard(slice.content, (n) => { const d = new Y.Doc(); copyBoard(ydoc(), n.attrs.bid, d, 'x'); copied.set(n.attrs.bid, d) }); return slice },
+      transformCopied: (slice) => { copied.clear(); eachBoard(slice.content, (n) => { const d = new Y.Doc(); copyBoard(ydoc(), n.attrs.bid, d, 'x'); copied.set(n.attrs.bid, d) }); return slice },
       // bảng dán vào là một bản riêng, sửa bản này không đụng bản kia (trừ khi vừa cắt ra và dán lại)
       transformPasted: (slice, view) => {
         const used = new Set(); eachBoard(view.state.doc, (n) => used.add(n.attrs.bid))

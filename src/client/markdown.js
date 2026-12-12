@@ -16,8 +16,9 @@ const WRAP = { strike: ['~~', '~~'], italic: ['*', '*'], bold: ['**', '**'], und
 const codeSpan = (s) => { const f = '`'.repeat(1 + Math.max(0, ...(s.match(/`+/g) || []).map((x) => x.length))); const p = /^`|`$/.test(s) ? ' ' : ''; return f + p + s + p + f }
 
 function inline (node, cell) {
-  let out = ''
+  let out = ''; let prevBold = false
   node.forEach((n) => {
+    const joinBold = prevBold; prevBold = false
     const kind = n.type.name
     if (kind === 'hardBreak') { out += cell ? '<br>' : '\\\n'; return }
     if (kind === 'inlineMath') { out += '$' + n.attrs.latex + '$'; return }
@@ -30,11 +31,14 @@ function inline (node, cell) {
     let s = marks.includes('code') ? codeSpan(body) : clean(body)
     for (const [m, [x, y]] of Object.entries(WRAP)) if (marks.includes(m)) s = x + s + y
     if (link) s = `[${s}](<${link.attrs.href.replace(/[<>\n]/g, encodeURIComponent)}>)`
+    // chỉ nối dấu in đậm ở ranh giới hai đoạn, giữ nguyên nội dung mã
+    const bold = !cell && !link && marks.includes('bold') && s.startsWith('**') && s.endsWith('**')
+    if (joinBold && bold && !a) { out = out.slice(0, -2); s = s.slice(2) }
+    prevBold = bold && !b
     out += a + s + b
   })
   if (cell) return out.replace(/\|/g, '\\|').replace(/\n/g, ' ')
-  // nối hai đoạn cùng kiểu đứng cạnh nhau: **a****b** -> **ab**
-  return out.replace(/\*\*\*\*(?=\S)/g, '')
+  return out
 }
 const indent = (s, first, rest) => s.split('\n').map((l, i) => i ? (l ? rest + l : rest.trimEnd()) : first + l).join('\n')
 const blocks = (node) => { const out = []; node.forEach((n) => { const s = block(n); if (s) out.push(s) }); return out.join('\n\n') }
@@ -94,12 +98,16 @@ const md = (find) => new Marked({
 export function readHead (text, fileName) {
   text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'); let subject = ''; let tags = []
   const f = /^---\n([^]*?)\n---[ \t]*(?:\n|$)/.exec(text)
-  if (f) {
+  if (f && /^(?:title|subject|tags):(?:[ \t]|$)/m.test(f[1]) && f[1].split('\n').every((line) => !line.trim() || /^\s*(?:[\w.-]+:(?:\s|$)|-(?:\s|$)|#)/.test(line))) {
     text = text.slice(f[0].length)
     const unq = (s) => s.trim().replace(/^(["'])(.*)\1$/, '$2').replace(/\\(["\\])/g, '$1')
     subject = unq(/^subject:(.*)$/m.exec(f[1])?.[1] || '')
     const raw = /^tags:(.*(?:\n[ \t]*-.*)*)/m.exec(f[1])?.[1] || ''
-    tags = raw.replace(/^\s*\[|\]\s*$/g, '').split(/,|\n\s*-/).map(unq).filter(Boolean)
+    let parsed
+    if (raw.trim().startsWith('[')) {
+      try { parsed = JSON.parse(raw) } catch {} // danh sách YAML có thể không phải JSON
+    }
+    tags = Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string' && x) : raw.replace(/^\s*\[|\]\s*$/g, '').split(/,|\n\s*-/).map(unq).filter(Boolean)
   }
   const h = /^\s*# +(.+?)(?: +#+)?[ \t]*(?:\n|$)/.exec(text)
   const title = h ? h[1].replace(/\\([^\w\s])/g, '$1').trim() : fileName.replace(/\.[^.]+$/, '')
