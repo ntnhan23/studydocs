@@ -386,6 +386,11 @@ export const net = {
     if (this.mode === 'ws') return (await fetch('/api/search?q=' + encodeURIComponent(q))).json()
     return link.connected ? link.call({ t: 'find', q }) : { docs: [] }
   },
+  // Lịch sử phiên bản: app chụp trên máy này, mở bằng file HTML thì không có
+  hasHistory () { return this.mode === 'ws' },
+  versions: async (id) => (await fetch('/api/docs/' + id + '/history')).json(),
+  async version (id, at) { const r = await fetch(`/api/docs/${id}/history/${at}`); if (!r.ok) throw new Error('Không mở được mốc này'); return new Uint8Array(await r.arrayBuffer()) },
+  markVersion: (id, keep) => post('/api/docs/' + id + '/history', { keep }),
   // Đổi môn/thẻ: patch = { subject, add: [], remove: [] }
   async setMeta (id, patch) {
     if (this.mode === 'ws') return post('/api/docs/' + id + '/meta', patch)

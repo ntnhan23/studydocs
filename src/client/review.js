@@ -1,15 +1,11 @@
 // Ôn tập: gom thẻ hỏi đáp từ mọi trang, lật thẻ, giãn dần ngày ôn lại.
 // Tiến độ là của riêng từng người nên chỉ lưu trên máy này, không gửi cho ai.
 import * as Y from 'yjs'
-import { getSchema } from '@tiptap/core'
-import { DOMSerializer, Node as PMNode } from '@tiptap/pm/model'
-import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap'
 import { net } from './net.js'
 import { t } from './prefs.js'
 import { lib } from './lib.js'
 import { esc } from './util.js'
-import { contentExtensions } from './schema.js'
-import { drawMath } from './math.js'
+import { contentOf, htmlOf } from './schema.js'
 import { play, finished } from './motion.js'
 
 const KEY = 'studydocs-on-tap'
@@ -32,18 +28,10 @@ function grade (card, ok) {
 }
 
 // ---------- Đọc nội dung thẻ: mở trang chứa thẻ một lát rồi đóng ----------
-let schema = null
 const cache = new Map() // mã trang -> { at, cards: Map(cid -> { q, a }) }
 function readCards (ydoc) {
-  schema ||= getSchema(contentExtensions())
-  const out = new Map(); const ser = DOMSerializer.fromSchema(schema)
-  const html = (node) => { const box = document.createElement('div'); box.append(ser.serializeFragment(node.content)); drawMath(box); return box.innerHTML }
-  const walk = (n) => {
-    if (n.type === 'flashcard') {
-      try { const card = PMNode.fromJSON(schema, n); out.set(card.attrs.cid, { q: html(card.child(0)), a: html(card.child(1)) }) } catch (e) { console.warn(e) }
-    } else (n.content || []).forEach(walk)
-  }
-  walk(yXmlFragmentToProsemirrorJSON(ydoc.getXmlFragment('content')))
+  const out = new Map()
+  contentOf(ydoc).descendants((n) => { if (n.type.name === 'flashcard') out.set(n.attrs.cid, { q: htmlOf(n.child(0), true), a: htmlOf(n.child(1), true) }) })
   return out
 }
 function load (card) {

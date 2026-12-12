@@ -363,6 +363,7 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
   .two { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
+  .history[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: 34% minmax(0, 1fr); } .history aside { border-right: 0; border-bottom: 2px dashed var(--rule); padding: 12px; } .history footer { flex-wrap: wrap; }
   .wrap { padding: 62px 14px 40px; }
   h1 { font-size: 34px; } .cover h1 { font-size: 30px; }
   .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .book { padding: 12px 8px 10px 22px; } .plate { padding: 4px 8px; min-width: 0; } .plate b { font-size: 21px; }
@@ -372,6 +373,15 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
   .canvas { padding: 2px 12px 32px 8px; }
   input.doc-title { font-size: 31px; padding: 20px 18px 0; } .tags { margin: 8px 18px 0; } .prose { padding: 18px 18px 64px; min-height: 60vh; }
 }
+
+/* ---------- Lịch sử phiên bản ---------- */
+.history { width: min(1040px, calc(100vw - 32px)); height: min(760px, calc(100vh - 48px)); padding: 0; overflow: hidden; } .history[open] { display: grid; grid-template-columns: 250px minmax(0, 1fr); }
+.history aside { display: flex; flex-direction: column; gap: 12px; padding: 20px 16px; border-right: 2px dashed var(--rule); min-height: 0; } .history aside h2 { margin: 0; }
+#versions { overflow: auto; flex: 1; } #versions h3 { font-size: 19px; margin: 12px 6px 2px; } #versions .none { color: var(--text-soft); font-size: 14px; }
+#versions button { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: none; border-radius: var(--r); padding: 6px 10px; text-align: left; } #versions small { color: var(--text-soft); font-size: 13px; }
+#versions button:hover { box-shadow: inset 0 0 0 1.5px var(--rule); } #versions button[aria-pressed=true] { background: var(--marker); color: var(--on-marker); } #versions button[aria-pressed=true] small { color: inherit; }
+.history section { display: flex; flex-direction: column; min-height: 0; min-width: 0; } .history .prose { flex: 1; overflow: auto; min-height: 0; padding: 26px 30px; } .history .changed { box-shadow: -10px 0 0 -4px var(--marker); }
+.history footer { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-top: 2px dashed var(--rule); } .history footer .hint { margin: 0 auto 0 0; }
 
 /* ---------- Chuyển động (phần chạy bằng JS ở motion.js) ---------- */
 [data-motion=on] .btn, [data-motion=on] .book, [data-motion=on] .find { transition: transform .15s cubic-bezier(.2,.8,.2,1), box-shadow .15s cubic-bezier(.2,.8,.2,1); }

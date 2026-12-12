@@ -16,6 +16,7 @@ import { QuickInsert, insertables, toText, toHTML } from './blocks.js'
 import { insertMath } from './math.js'
 import { roomState, transferText, takeJump, takeFresh, toggleSide } from './app.js'
 import { shake, repaint, glideCarets, imageProgress, TICK, SPIN } from './motion.js'
+import { openHistory } from './history.js'
 import PACKED_FONTS from './fonts.json'
 
 // Ảnh đi qua Bluetooth rất chậm (vài chục KB mỗi giây) nên ép ảnh về dưới khoảng 120 KB:
@@ -400,6 +401,7 @@ export function renderEditor (docId, view) {
     [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', toText(editor))],
     [t('Môn học và thẻ'), () => askLabels(labels())],
     [meta.get('pin') ? t('Bỏ ghim') : t('Ghim'), () => setMeta(docId, { pin: !meta.get('pin') })],
+    ...(net.hasHistory() ? [[t('Lịch sử phiên bản'), () => openHistory({ docId, editor })]] : []),
     [t('Đổi tên của tôi'), rename]
   ])
 

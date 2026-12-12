@@ -1,6 +1,7 @@
 //! Giữ tài liệu (CRDT Yjs), lưu xuống ổ cứng và chuyển thay đổi giữa các bên:
 //! cửa sổ giao diện trên máy này (WebSocket), các máy khách Bluetooth (khi làm chủ phòng),
 //! và chủ phòng (khi làm khách).
+use crate::history::History;
 use crate::library::{self, Info, Meta};
 use crate::wire::*;
 use serde_json::{json, Value};
@@ -65,6 +66,7 @@ struct Link {
 pub struct Hub {
     dir: PathBuf,
     rooms: HashMap<String, Room>,
+    history: History,
     index: HashMap<String, (SystemTime, u64, Info)>, // chữ của các tài liệu không mở, đọc lại khi file đổi
     next_conn: u64,
     pub host_name: String,
@@ -114,6 +116,7 @@ impl Hub {
         // Windows chờ hệ điều hành xác nhận từng mẩu nên không cần nghỉ; macOS/Linux thì cần giãn nhịp.
         let base_gap = Duration::from_millis(if cfg!(windows) { 0 } else { 8 });
         Ok(Self {
+            history: History::new(&dir),
             dir,
             rooms: HashMap::new(),
             index: HashMap::new(),
@@ -163,6 +166,9 @@ impl Hub {
     fn save(&mut self, id: &str) {
         let path = self.file(id);
         let Some(r) = self.rooms.get_mut(id).filter(|r| r.dirty) else { return };
+        if !id.starts_with('_') {
+            self.history.before_save(id, &path);
+        }
         let bytes = r.doc.transact().encode_state_as_update_v1(&StateVector::default());
         let tmp = path.with_extension("tmp");
         let write = || -> std::io::Result<()> {
@@ -177,6 +183,21 @@ impl Hub {
             Err(e) => crate::log!("Không lưu được {}: {e}", path.display()), // giữ dirty để lần sau thử lại
         }
     }
+    // ---------------------------------------------------------------- lịch sử
+    pub fn versions(&self, id: &str) -> Vec<Value> {
+        if !valid_id(id) { return vec![] }
+        self.history.list(id).into_iter().map(|s| json!({"at": s.at, "keep": s.keep, "size": s.size})).collect()
+    }
+    pub fn version(&self, id: &str, at: u64) -> Option<Vec<u8>> {
+        valid_id(id).then(|| self.history.read(id, at))?
+    }
+    pub fn mark_version(&mut self, id: &str, keep: bool) -> Result<(), &'static str> {
+        if !valid_id(id) || id.starts_with('_') { return Err("Mã tài liệu không hợp lệ") }
+        self.save(id);
+        let path = self.file(id);
+        if self.history.mark(id, &path, keep) { Ok(()) } else { Err("Không lưu được mốc") }
+    }
+
     pub fn save_all(&mut self) {
         for id in self.rooms.keys().cloned().collect::<Vec<_>>() {
             self.save(&id);

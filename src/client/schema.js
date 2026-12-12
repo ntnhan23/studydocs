@@ -10,7 +10,10 @@ import { TableKit } from '@tiptap/extension-table'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
-import { mathExtensions } from './math.js'
+import { getSchema } from '@tiptap/core'
+import { DOMSerializer, Node as PMNode } from '@tiptap/pm/model'
+import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap'
+import { mathExtensions, drawMath } from './math.js'
 import { studyBlocks } from './blocks.js'
 
 export const contentExtensions = (getEditor = () => null) => [
@@ -25,3 +28,15 @@ export const contentExtensions = (getEditor = () => null) => [
   ...mathExtensions(getEditor),
   ...studyBlocks()
 ]
+
+// ---------- Đọc một trang mà không cần mở trình soạn thảo ----------
+let schema = null
+export const pageSchema = () => (schema ||= getSchema(contentExtensions()))
+/// Nội dung của một Y.Doc thành cây ProseMirror
+export const contentOf = (ydoc) => PMNode.fromJSON(pageSchema(), yXmlFragmentToProsemirrorJSON(ydoc.getXmlFragment('content')))
+/// HTML để hiện (không sửa được) của một khối, hoặc của phần ruột nếu inside = true
+export function htmlOf (node, inside = false) {
+  const box = document.createElement('div'); const ser = DOMSerializer.fromSchema(pageSchema())
+  box.append(inside ? ser.serializeFragment(node.content) : ser.serializeNode(node)); drawMath(box)
+  return box.innerHTML
+}

@@ -2,6 +2,7 @@
 //! Một file chạy duy nhất: giữ tài liệu, nói chuyện Bluetooth, và hiện giao diện (127.0.0.1) trong cửa sổ riêng.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ble;
+mod history;
 mod hub;
 mod library;
 mod window;
@@ -144,6 +145,16 @@ async fn search(State(app): Ctx, Query(q): Query<HashMap<String, String>>) -> Js
     }
     library::rank(&mut docs);
     Json(json!({"docs": docs, "partial": partial}))
+}
+async fn versions(State(app): Ctx, Path(id): Path<String>) -> Json<Value> {
+    Json(json!(app.hub().versions(&id)))
+}
+async fn version(State(app): Ctx, Path((id, at)): Path<(String, u64)>) -> Response {
+    app.hub().version(&id, at).map_or_else(|| StatusCode::NOT_FOUND.into_response(), |b| b.into_response())
+}
+/// Chụp bản hiện tại: {"keep": true} = người dùng tự đánh dấu, giữ mãi
+async fn mark_version(State(app): Ctx, Path(id): Path<String>, Json(b): Json<Value>) -> Response {
+    reply(app.hub().mark_version(&id, b["keep"] == true).map(|_| json!({"ok": true})).map_err(String::from))
 }
 async fn host(State(app): Ctx) -> Response {
     ble::become_host(&app).await;
@@ -380,7 +391,8 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
     let router = Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/info", get(info)).route("/api/docs", get(docs)).route("/api/docs/{id}", delete(del))
-        .route("/api/docs/{id}/meta", post(set_meta)).route("/api/search", get(search))
+        .route("/api/docs/{id}/meta", post(set_meta))
+        .route("/api/docs/{id}/history", get(versions).post(mark_version)).route("/api/docs/{id}/history/{at}", get(version)).route("/api/search", get(search))
         .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave))
         .route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
     let router = if app.cfg.debug_bus { router.route("/busdebug", get(busdebug)) } else { router };
