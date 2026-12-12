@@ -385,6 +385,27 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 .history section { display: flex; flex-direction: column; min-height: 0; min-width: 0; } .history .prose { flex: 1; overflow: auto; min-height: 0; padding: 26px 30px; } .history .changed { box-shadow: -10px 0 0 -4px var(--marker); }
 .history footer { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-top: 2px dashed var(--rule); } .history footer .hint { margin: 0 auto 0 0; }
 
+/* ---------- Bảng vẽ ---------- */
+.board-host { position: relative; flex: 1; min-width: 0; min-height: 0; height: 100%; --g: 24px; background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / var(--g) var(--g), linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / var(--g) var(--g), var(--paper); }
+.board-wait { position: absolute; inset: 40% 0 auto; text-align: center; font: 400 22px/1.3 var(--hand); color: var(--ink); }
+.board-full { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; background: var(--paper); } .board-full header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: var(--line); background: var(--surface); }
+.board-view .toolbar, .board-view .workspace > :not(.board-host) { display: none; } #view.board-view .workspace { display: flex; padding: 0; overflow: hidden; border-top: var(--line); }
+.board-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 0 20px 8px; } .board-title input.doc-title { width: 420px; field-sizing: content; max-width: 60%; min-width: 180px; padding: 0; font-size: 28px; } .board-title .tags { padding: 0; margin: 0; border: 0; }
+.board-block { position: relative; margin: 14px 0; border: var(--line); border-radius: var(--r-big); background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 24px 24px, var(--paper); overflow: hidden; }
+.board-block.ProseMirror-selectednode { outline: 3px solid var(--marker); outline-offset: 2px; }
+.board-pic { cursor: pointer; min-height: 120px; display: flex; align-items: center; justify-content: center; padding: 10px; } .board-pic svg { max-width: 100%; height: auto; max-height: 440px; } .history .board-pic { cursor: default; }
+.board-empty { display: flex; align-items: center; gap: 8px; margin: 0; font: 400 20px/1.3 var(--hand); color: var(--ink); }
+.board-block > .btn { position: absolute; right: 10px; bottom: 10px; opacity: 0; } .board-block:is(:hover, :focus-within) > .btn { opacity: 1; } @media (hover: none) { .board-block > .btn { opacity: 1; } }
+/* Excalidraw mặc áo của app */
+.board-host .excalidraw { --color-primary: var(--ink); --color-primary-hover: var(--ink-deep); --color-primary-darker: var(--ink-deep); --color-primary-darkest: var(--ink-deep); --color-primary-light: var(--marker); --color-surface-primary-container: var(--marker); --color-on-primary-container: var(--on-marker); --color-brand-hover: var(--ink-deep); --color-surface-low: var(--surface); --color-surface-lowest: var(--surface); --island-bg-color: var(--surface); --text-primary-color: var(--text); --color-on-surface: var(--text); --icon-fill-color: var(--text); --default-border-color: var(--rule); --shadow-island: none; --border-radius-lg: 12px; --ui-font: var(--font); --button-hover-bg: color-mix(in srgb, var(--marker) 35%, var(--surface)); }
+.board-host .excalidraw.theme--dark { background: none; } .board-host .excalidraw .Island { border: var(--line); box-shadow: var(--shadow); } .board-host .excalidraw .App-toolbar .Island { box-shadow: none; }
+.board-host .excalidraw :is(.App-toolbar__extra-tools-trigger, .default-sidebar-trigger, .sidebar-trigger, .help-icon, .HelpButton, .layer-ui__wrapper__footer-right) { display: none; }
+.board-host .excalidraw .App-toolbar__divider:last-of-type { display: none; } .board-host .excalidraw :is(.main-menu-trigger, .zoom-actions, .undo-redo-buttons) { border: var(--line); border-radius: 12px; overflow: hidden; box-shadow: none; }
+.board-host .excalidraw svg { display: inline-block; } .board-host .excalidraw h3 { font: 500 12px/1.4 var(--font); color: var(--text); } .board-host .excalidraw .welcome-screen-center__heading { font: 400 24px/1.3 var(--hand); color: var(--ink); }
+.board-host .excalidraw .UserList { display: none; } .board-host .excalidraw :is(.HintViewer, .HintViewer > span, .ToolIcon__keybinding) { color: var(--text-soft); }
+.board-host .excalidraw input:checked + .ToolIcon__icon .ToolIcon__keybinding { color: var(--on-marker); }
+.pens { display: flex; gap: 6px; } .pen { display: grid; place-items: center; width: 40px; height: 40px; border: var(--line); border-radius: var(--r); background: var(--surface); color: #2a2470; } .pen-red { color: var(--red); } .pen-marker { background: var(--marker); color: var(--on-marker); } [data-theme=dark] .pen-ink { color: var(--ink); }
+
 /* ---------- Chuyển động (phần chạy bằng JS ở motion.js) ---------- */
 [data-motion=on] .btn, [data-motion=on] .book, [data-motion=on] .find { transition: transform .15s cubic-bezier(.2,.8,.2,1), box-shadow .15s cubic-bezier(.2,.8,.2,1); }
 [data-motion=on] :is(.btn:not(:disabled), .book):hover { transform: translate(-1px, -2px); }
@@ -439,6 +460,7 @@ dialog::backdrop { opacity: 0; transition: opacity .13s, overlay .13s allow-disc
   .paper { border: 0; border-radius: 0; box-shadow: none; }
   .prose { padding: 0; min-height: 0; }
   .prose pre { white-space: pre-wrap; }
+  .board-block > .btn { display: none; } .board-block, .board-pic svg { break-inside: avoid; }
   .prose mark, .prose [style*=background] { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .collaboration-carets__caret, .flash { display: none; }
   @page { margin: 2cm; }

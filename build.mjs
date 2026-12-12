@@ -2,6 +2,7 @@
 // App Rust nhúng file này; cũng có thể mở thẳng bằng Chrome/Edge để vào phòng qua Web Bluetooth.
 import { build } from 'esbuild'
 import fs from 'node:fs'
+import zlib from 'node:zlib'
 
 const fontDir = 'node_modules/@fontsource/be-vietnam-pro/files/'
 const VI = 'U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB'
@@ -27,10 +28,36 @@ css += fs.readFileSync('node_modules/katex/dist/katex.min.css', 'utf8').replace(
   `src:url(data:font/woff2;base64,${fs.readFileSync(`node_modules/katex/dist/fonts/${n}.woff2`, 'base64')}) format("woff2")`)
 css += fs.readFileSync('src/client/style.css', 'utf8')
 
+// Bảng vẽ: Excalidraw đóng thành một gói nén riêng nằm trong trang, chỉ giải nén khi có bảng cần hiện.
+// Bỏ: phông tải từ mạng (board.js cho mượn phông của app), bộ cắt phông, Mermaid, các ngôn ngữ khác; bù chữ Việt còn thiếu.
+const merge = (a, b) => { for (const k in b) if (typeof b[k] === 'object') merge(a[k] ||= {}, b[k]); else a[k] = b[k]; return a }
+let fontLists = 0; let langs = 0
+const slim = {
+  name: 'slim',
+  setup (b) {
+    b.onResolve({ filter: /mermaid-to-excalidraw|subset-(shared|worker)|chunk-EIO257PC/ }, () => ({ path: 'trong', namespace: 'stub' }))
+    b.onResolve({ filter: /^\.\/locales\// }, (a) => /\/(en|vi-VN)-/.test(a.path) ? undefined : { path: 'trong', namespace: 'stub' })
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default {}; export const Commands = {}, subsetToBase64 = null, subsetToBinary = null, toBase64 = null, WorkerUrl = undefined' }))
+    b.onLoad({ filter: /locales[\\/]vi-VN-.*\.js$/ }, async (a) => { const m = (await import('file:///' + a.path.replace(/\\/g, '/'))).default; const all = merge(structuredClone(m), JSON.parse(fs.readFileSync('src/client/board/vi.json', 'utf8'))); return { contents: Object.entries(all).map(([k, v]) => `export const ${k} = ${JSON.stringify(v)}`).join('\n') } })
+    b.onLoad({ filter: /excalidraw[\\/]dist[\\/]prod[\\/].*\.js$/ }, (a) => ({
+      contents: fs.readFileSync(a.path, 'utf8')
+        .replace(/=\[\{uri:[^\]]*\]/g, () => { fontLists++; return '=[]' })
+        .replace(/"vi-VN":\d+/, '"vi-VN":100') // đã bù đủ chữ ở vi.json nên cho chọn
+        .replace(/#1e1e1e/g, '#2a2470') // mực tím thay cho mực đen
+        .replace(/document\.documentElement\.dir=[^;]*?document\.documentElement\.lang=[\w$]+\.code,/g, () => { langs++; return '' }) // ngôn ngữ của trang do app giữ
+        .replace(/https:\/\/esm\.sh\//g, 'about:blank#')
+    }))
+  }
+}
+const bp = await build({ entryPoints: ['src/client/board/pack.js'], bundle: true, minify: true, format: 'iife', target: 'es2021', write: false, outdir: 'x', legalComments: 'none', charset: 'utf8', conditions: ['production'], define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': '""' }, loader: { '.woff2': 'empty' }, plugins: [slim] })
+if (fontLists < 5 || langs !== 1) throw new Error('Excalidraw đổi cách viết mã, xem lại build.mjs')
+const part = (ext) => bp.outputFiles.find((f) => f.path.endsWith(ext)).text
+const pack = zlib.deflateRawSync(JSON.stringify({ js: part('.js'), css: part('.css').replace(/@font-face\s*\{[^}]*\}/g, '') }), { level: 9 }).toString('base64')
+
 const r = await build({ entryPoints: ['src/client/app.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false, legalComments: 'none', charset: 'utf8', loader: { '.svg': 'text' } })
 const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
 // dùng hàm thay thế để ký tự $ trong mã không bị hiểu là mẫu
-const html = fs.readFileSync('src/client/index.html', 'utf8').replace('/*ICON*/', () => encodeURIComponent(fs.readFileSync('packaging/logo/vo-nho.svg', 'utf8').trim())).replace('/*CSS*/', () => css).replace('/*JS*/', () => js)
+const html = fs.readFileSync('src/client/index.html', 'utf8').replace('/*ICON*/', () => encodeURIComponent(fs.readFileSync('packaging/logo/vo-nho.svg', 'utf8').trim())).replace('/*CSS*/', () => css).replace('/*BOARD*/', () => pack).replace('/*JS*/', () => js)
 fs.mkdirSync('dist', { recursive: true })
 fs.writeFileSync('dist/StudyDocs.html', html)
-console.log(`dist/StudyDocs.html ${(html.length / 1024).toFixed(0)} KB`)
+console.log(`dist/StudyDocs.html ${(html.length / 1024).toFixed(0)} KB (bảng vẽ ${(pack.length / 1024).toFixed(0)} KB)`)

@@ -20,4 +20,10 @@ echo "== Markdown"
 T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
 "$EXE" --port 4398 --data "$T" --no-open >/dev/null & p=$!; sleep 1
 out=$(node test/markdown.mjs http://127.0.0.1:4398 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -40; fail=1; }
-kill $p; exit $fail
+kill $p; sleep 1
+echo "== bảng vẽ, hai máy, mất 1/40 mẩu"
+T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
+"$EXE" --port 4400 --data "$T/a" --no-open --host --debug-bus --bus-drop 40 >/dev/null & p=$!; "$EXE" --port 4401 --data "$T/b" --no-open --bus ws://127.0.0.1:4400/busdebug >/dev/null & q=$!; sleep 1.5
+curl -s -X POST -H 'Content-Type: application/json' -d '{"id":"bus"}' http://127.0.0.1:4401/api/join >/dev/null
+out=$(node test/bang.mjs http://127.0.0.1:4400/ http://127.0.0.1:4401/ $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
+kill $p $q; exit $fail

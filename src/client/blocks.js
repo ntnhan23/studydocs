@@ -165,10 +165,11 @@ const labelled = (label) => ({ node }) => label(node) + ': ' + getText(node, TEX
 const TEXT = { blockSeparator: '\n\n', textSerializers: { ...mathText, callout: labelled((n) => CALLOUTS[kindOf(n.attrs.kind)]()), cardQ: labelled(() => t('Hỏi')), cardA: labelled(() => t('Đáp')) } }
 export const toText = (editor) => editor.getText(TEXT)
 /// HTML đọc được ở nơi khác: nhãn khối thành chữ thật, liên kết trang chỉ còn tên trang
-export function toHTML (editor) {
+export function toHTML (editor, boards = {}) {
   const doc = new DOMParser().parseFromString(mathToHTML(editor.getHTML()), 'text/html')
   doc.querySelectorAll('[data-label]').forEach((el) => { const b = doc.createElement('b'); b.textContent = el.dataset.label; el.prepend(b) })
   doc.querySelectorAll('a.page-link').forEach((a) => a.replaceWith(a.textContent))
+  doc.querySelectorAll('[data-type=board]').forEach((b) => { const svg = boards[b.dataset.bid]; b.innerHTML = svg || ''; if (!svg) b.remove() })
   return doc.body.innerHTML
 }
 
@@ -221,6 +222,7 @@ export function insertables (actions) {
     { name: t('Khối Lưu ý'), key: 'luu y note', run: c((x) => x.setCallout('note')), main: true },
     { name: t('Thẻ hỏi đáp'), note: t('để ôn tập'), key: 'flashcard the hoi dap on tap', run: c((x) => x.insertFlashcard()), main: true },
     { name: t('Liên kết tới trang'), note: '[[', key: 'lien ket trang link page', run: c((x) => x.insertContent('[[')), main: true },
+    { name: t('Bảng vẽ'), note: t('vẽ tay, sơ đồ'), key: 'bang ve draw sketch whiteboard so do hinh', run: c((x) => x.insertBoard()), main: true },
     { name: t('Khối code'), key: 'code ma nguon', run: c((x) => x.toggleCodeBlock()), main: true },
     { name: t('Công thức'), note: '$…$', key: 'cong thuc latex toan math formula', run: after(() => actions.math()) },
     { name: t('Ảnh'), key: 'anh hinh image picture', run: after(() => actions.image()) },

@@ -118,6 +118,9 @@ const EN = {
   'Trong một trang, gõ / rồi chọn "Thẻ hỏi đáp". Bôi đen chữ trước thì chữ đó thành câu hỏi.': 'In a page, type / and choose "Flashcard". Select text first and it becomes the question.',
   'Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Thẻ nhớ được sẽ giãn dần: 1, 3, 7, 14, 30 rồi 60 ngày. Tiến độ chỉ lưu trên máy bạn.': 'Space flips, 1 is not yet, 2 is got it. Remembered cards return after 1, 3, 7, 14, 30, then 60 days. Progress stays on your computer.',
   'Hiệu ứng chuyển động': 'Animations', 'Thả ảnh vào đây': 'Drop the image here', 'Giữ để xoá': 'Hold to delete', 'Giữ để bỏ môn này': 'Hold to remove this subject',
+  // bảng vẽ
+  'Bảng vẽ': 'Drawing board', 'vẽ tay, sơ đồ': 'sketches, diagrams', 'Mở bảng': 'Open board', 'Đang mở bảng...': 'Opening board...', 'Không mở được bảng vẽ.': 'Could not open the board.', 'Bút mực': 'Ink pen', 'Bút dạ quang': 'Highlighter', 'Bút đỏ': 'Red pen', 'Bảng vẽ còn trống.': 'The board is empty.', 'Bảng vẽ còn trống. Bấm để vẽ.': 'The board is empty. Click to draw.', 'Vẽ thoải mái, nhấc bút là cả nhóm thấy.': 'Draw freely. Everyone sees it when you lift the pen.',
+  'Bảng trắng': 'Whiteboard', 'Tải ảnh PNG': 'Download PNG', 'Tải ảnh SVG': 'Download SVG', 'Bảng còn trống, chưa có gì để tải.': 'The board is empty, there is nothing to download.',
   // Markdown
   'Tải về file Markdown (.md)': 'Download as Markdown (.md)', 'Nhập file .md': 'Import .md files', 'Không đọc được: {names}.': 'Could not read: {names}.', 'Có {n} ảnh nằm ngoài file .md nên chỉ còn lại tên ảnh. Dán lại ảnh vào trang nếu cần.': '{n} images live outside the .md file, so only their names were kept. Paste them into the page if you need them.', 'Đã nhập {n} trang': '{n} pages imported',
   // lịch sử

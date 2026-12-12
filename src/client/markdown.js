@@ -6,6 +6,7 @@ import { DOMParser as PMParser } from '@tiptap/pm/model'
 import { pageSchema } from './schema.js'
 import { CALLOUTS } from './blocks.js'
 import { lib } from './lib.js'
+import { t } from './prefs.js'
 import { esc, randomId } from './util.js'
 
 // ---------- Trang -> Markdown ----------
@@ -17,10 +18,10 @@ const codeSpan = (s) => { const f = '`'.repeat(1 + Math.max(0, ...(s.match(/`+/g
 function inline (node, cell) {
   let out = ''
   node.forEach((n) => {
-    const t = n.type.name
-    if (t === 'hardBreak') { out += cell ? '<br>' : '\\\n'; return }
-    if (t === 'inlineMath') { out += '$' + n.attrs.latex + '$'; return }
-    if (t === 'pageLink') { out += '[[' + (lib.docs.find((d) => d.id === n.attrs.page)?.title || n.attrs.label).replace(/[[\]]/g, '') + ']]'; return }
+    const kind = n.type.name
+    if (kind === 'hardBreak') { out += cell ? '<br>' : '\\\n'; return }
+    if (kind === 'inlineMath') { out += '$' + n.attrs.latex + '$'; return }
+    if (kind === 'pageLink') { out += '[[' + (lib.docs.find((d) => d.id === n.attrs.page)?.title || n.attrs.label).replace(/[[\]]/g, '') + ']]'; return }
     if (!n.isText) return
     const marks = n.marks.map((m) => m.type.name); const link = n.marks.find((m) => m.type.name === 'link')
     // dấu * ~ phải dính sát chữ: đưa khoảng trắng hai đầu ra ngoài
@@ -64,10 +65,14 @@ function block (n) {
     case 'horizontalRule': return '---'
     case 'image': return image(n)
     case 'table': return table(n)
+    case 'board': return boards[n.attrs.bid] ? `![${t('Bảng vẽ')}](data:image/svg+xml;base64,${b64(boards[n.attrs.bid])})` : ''
     default: return n.isTextblock ? inline(n) : blocks(n)
   }
 }
-export function toMarkdown (doc, { title = '', subject = '', tags = [] } = {}) {
+const b64 = (s) => { let b = ''; for (const c of new TextEncoder().encode(s)) b += String.fromCharCode(c); return btoa(b) }
+let boards = {} // mã bảng vẽ -> SVG, chỉ dùng trong lúc xuất
+export function toMarkdown (doc, { title = '', subject = '', tags = [] } = {}, pics = {}) {
+  boards = pics
   const head = subject || tags.length ? `---\n${subject ? 'subject: ' + JSON.stringify(subject) + '\n' : ''}${tags.length ? 'tags: ' + JSON.stringify(tags) + '\n' : ''}---\n\n` : ''
   return head + (title ? '# ' + clean(title) + '\n\n' : '') + blocks(doc) + '\n'
 }

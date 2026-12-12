@@ -56,14 +56,14 @@ async function openDoc (id, block = null) {
 const find = () => openFinder(openDoc)
 let fresh = null // trang vừa tạo ở máy này: { id, subject }
 export const takeFresh = (id) => { const f = fresh?.id === id ? fresh : null; if (f) fresh = null; return f }
-async function newDoc (subject = '') {
+async function newDoc (subject = '', kind = '') {
   if (!user.name && !await askName()) return
-  fresh = { id: randomId(), subject }
+  fresh = { id: randomId(), subject, kind }
   location.hash = '#/d/' + fresh.id
 }
 window.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); find() }
-})
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); find() }
+}, true) // bắt trước bảng vẽ, vì bảng vẽ cũng dùng Ctrl+K
 // Bấm vào một trang ở bất kỳ danh sách nào khi chưa có tên: hỏi tên trước
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="#/d/"]')
@@ -146,7 +146,7 @@ function docRow (d, live) {
   const id = esc(d.id); const title = esc(d.title || t('Chưa đặt tên')); const who = live[d.id]
   const b = (k, ic, label, on) => `<button class="icon-btn${on ? ' on' : ''}" data-${k}="${id}" aria-label="${label}: ${title}" title="${label}"${on != null ? ` aria-pressed="${on}"` : ''}>${icon(ic, 18)}</button>`
   const sub = [d.subject ? esc(d.subject) : t('Chưa xếp môn'), ...(d.tags || []).map((x) => '#' + esc(x)), who ? `<em>${esc(t('{name} đang mở', { name: who.join(', ') }))}</em>` : d.local ? t('Chỉ có trên máy này') : ''].filter(Boolean)
-  return `<li class="doc"><i class="sheet ${lib.chalk(d.subject)}">${icon('doc', 18)}</i><a href="#/d/${id}"><b>${title}</b><small>${sub.map((x) => `<span>${x}</span>`).join('')}</small></a><time>${ago(d.updatedAt)}</time>
+  return `<li class="doc"><i class="sheet ${lib.chalk(d.subject)}">${icon(d.kind === 'board' ? 'board' : 'doc', 18)}</i><a href="#/d/${id}"><b>${title}</b><small>${sub.map((x) => `<span>${x}</span>`).join('')}</small></a><time>${ago(d.updatedAt)}</time>
     <span class="doc-tools">${b('pin', 'pin', d.pin ? t('Bỏ ghim') : t('Ghim'), !!d.pin)}${b('label', 'label', t('Môn học và thẻ'))}${b('del', 'trash', t('Xoá'))}</span></li>`
 }
 async function docClick (e) {
@@ -192,7 +192,7 @@ const offline = () => net.mode === 'ble' && !net.status.connected // mở bằng
 const SKETCH = '<svg viewBox="0 0 120 84" width="120" height="84" aria-hidden="true"><path class="p" d="M22 8c18-2 34-1 50 .5 1 22 1 44-.5 67-17 1.500-33 1-50-.3C20 52 20.500 30 22 8z"/><path d="M31 24c10-1 21-1 31 0M31 37c10 .8 20 .5 31-.2M31 50c6-.6 12-.6 18 0"/><path class="m" d="m104 18 8 7-30 36-12 5 3-13z"/><path d="m98 25 8 7"/></svg>'
 const empty = (text) => `<div class="empty">${SKETCH}<p>${text}</p></div>`
 const emptyDocs = () => `<li>${empty(offline() ? t('Mở "Phòng học" để nối với chủ phòng, trang ghi chép sẽ hiện ở đây.') : t('Chưa có trang nào. Bấm "Trang mới" để bắt đầu ghi.'))}</li>`
-const newButton = () => `<button class="btn primary" id="new"${offline() ? ' disabled' : ''}>${icon('plus', 18)} ${t('Trang mới')}</button>`
+const newButton = () => `<button class="btn" id="new-board"${offline() ? ' disabled' : ''}>${icon('board', 18)} ${t('Bảng trắng')}</button> <button class="btn primary" id="new"${offline() ? ' disabled' : ''}>${icon('plus', 18)} ${t('Trang mới')}</button>`
 
 // =====================================================================
 // TỔNG QUAN
@@ -235,6 +235,7 @@ function renderHome () {
   const review = mountReview($('#review'), { small: true })
   view().onclick = (e) => {
     if (e.target.closest('#new')) newDoc()
+    if (e.target.closest('#new-board')) newDoc('', 'board')
     if (e.target.closest('#add-subject, [data-add-subject]')) addSubject()
   }
   view().onsubmit = (e) => { e.preventDefault(); const v = $('#name').value; if (v.trim()) { saveUser(v); view().focus() } else $('#name').focus() }
@@ -285,6 +286,7 @@ function renderList (subject) { // null = tất cả
   view().onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return
     if (b.id === 'new') newDoc(subject || '')
+    if (b.id === 'new-board') newDoc(subject || '', 'board')
     if (b.id === 'import') {
       const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = '.md,.markdown,.txt'
       i.onchange = () => i.files.length && importPages(i.files, subject || ''); i.click()

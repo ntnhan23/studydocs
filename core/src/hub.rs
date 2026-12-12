@@ -104,6 +104,7 @@ pub fn valid_id(s: &str) -> bool {
 
 fn entry(id: &str, m: &Meta, updated: SystemTime, online: usize) -> Value {
     let mut v = json!({"id": id, "title": m.title, "updatedAt": millis(updated), "online": online});
+    if !m.kind.is_empty() { v["kind"] = json!(m.kind) }
     // để trống thì không gửi, đỡ tốn sóng
     if !m.subject.is_empty() { v["subject"] = json!(m.subject) }
     if !m.tags.is_empty() { v["tags"] = json!(m.tags) }

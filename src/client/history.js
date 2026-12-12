@@ -4,16 +4,20 @@ import { net } from './net.js'
 import { prefs, t } from './prefs.js'
 import { $, esc, ago, dropDialog, notice } from './util.js'
 import { contentOf, htmlOf } from './schema.js'
+import { boardMap, boardElements, boardSVG, copyBoard } from './board.js'
 import { repaint, slideIn, holdButton } from './motion.js'
 
-export async function openHistory ({ docId, editor }) {
+// Mọi bảng vẽ của một bản: mã -> nội dung, để so sánh
+const boardText = (ydoc, id) => JSON.stringify([...boardMap(ydoc, id)].map(([k, v]) => [k, v instanceof Uint8Array ? [...v] : v]).sort((a, b) => a[0] < b[0] ? -1 : 1))
+
+export async function openHistory ({ docId, editor, ydoc: live }) {
   if ($('dialog[open]')) return
   const d = document.createElement('dialog'); d.className = 'history'; d.setAttribute('aria-label', t('Lịch sử phiên bản'))
   d.innerHTML = `<aside><h2>${t('Lịch sử phiên bản')}</h2><button class="btn" id="mark-now">${t('Đánh dấu bản này')}</button><ul id="versions"></ul></aside>
     <section><div class="prose" id="old"><p>${t('Chọn một mốc ở bên trái để xem.')}</p></div>
     <footer><span class="hint" id="old-note"></span><button class="btn" data-close>${t('Đóng')}</button><button class="btn primary" id="restore" disabled>${t('Giữ để khôi phục')}</button></footer></section>`
   document.body.append(d)
-  const $d = (s) => $(s, d); let picked = null; let turn = 0
+  const $d = (s) => $(s, d); let picked = null; let turn = 0; const isBoard = live.getMap('meta').get('kind') === 'board'
   const day = new Intl.DateTimeFormat(prefs.locale, { weekday: 'long', day: 'numeric', month: 'numeric' }); const hour = new Intl.DateTimeFormat(prefs.locale, { hour: '2-digit', minute: '2-digit' })
   const list = async () => {
     const all = await net.versions(docId); let last = ''
@@ -24,13 +28,14 @@ export async function openHistory ({ docId, editor }) {
   }
   const show = async (at) => {
     const mine = ++turn; const bytes = await net.version(docId, at); if (mine !== turn || !d.open) return
-    const ydoc = new Y.Doc(); let doc
-    try { Y.applyUpdate(ydoc, bytes); doc = contentOf(ydoc) } finally { ydoc.destroy() }
-    picked = { at, json: doc.toJSON() }
+    const ydoc = new Y.Doc(); Y.applyUpdate(ydoc, bytes); const doc = contentOf(ydoc); const ids = isBoard ? ['main'] : []
+    doc.descendants((n) => { if (n.type.name === 'board') ids.push(n.attrs.bid) })
+    picked?.ydoc.destroy(); picked = { at, json: doc.toJSON(), ydoc, ids }
     // khối nào không còn y nguyên ở bản hiện tại thì có vạch vàng
     const now = new Set(); editor.state.doc.forEach((n) => now.add(JSON.stringify(n.toJSON())))
     const box = $d('#old'); box.innerHTML = ''; let diff = 0
-    doc.forEach((n) => { const b = document.createElement('div'); b.innerHTML = htmlOf(n); if (!now.has(JSON.stringify(n.toJSON()))) { b.className = 'changed'; diff++ } box.append(b) })
+    const drawn = async (el, id) => { el.innerHTML = await boardSVG(boardElements(ydoc, id), prefs.theme === 'dark').catch(() => '') || `<p>${t('Bảng vẽ còn trống.')}</p>` }
+    if (isBoard) { const b = document.createElement('div'); b.className = 'board-pic' + (boardText(ydoc, 'main') !== boardText(live, 'main') ? ' changed' : ''); if (b.matches('.changed')) diff++; box.append(b); drawn(b, 'main') } else doc.forEach((n) => { const b = document.createElement('div'); b.innerHTML = htmlOf(n); if (!now.has(JSON.stringify(n.toJSON())) || (n.type.name === 'board' && boardText(ydoc, n.attrs.bid) !== boardText(live, n.attrs.bid))) { b.className = 'changed'; diff++ } box.append(b); b.querySelectorAll('[data-type=board]').forEach((x) => { x.className = 'board-pic'; drawn(x, x.dataset.bid) }) })
     box.scrollTop = 0; slideIn(box)
     $d('#old-note').textContent = diff ? t('Vạch vàng: chỗ khác với bản hiện tại ({n}).', { n: diff }) : t('Mọi đoạn ở đây vẫn còn trong bản hiện tại.')
     $d('#restore').disabled = false
@@ -46,9 +51,11 @@ export async function openHistory ({ docId, editor }) {
     if (!picked || editor.isDestroyed) return
     try {
       await net.markVersion(docId, false) // bản đang có cũng thành một mốc, lỡ tay thì quay lại được
-      d.close(); editor.chain().setContent(picked.json).focus().run()
+      for (const id of picked.ids) copyBoard(picked.ydoc, id, live, id)
+      if (!isBoard) editor.chain().setContent(picked.json).focus().run()
+      d.close()
     } catch (e) { fail(e) }
   })
-  d.onclose = () => dropDialog(d)
+  d.onclose = () => { picked?.ydoc.destroy(); dropDialog(d) }
   d.showModal(); list().catch(fail)
 }

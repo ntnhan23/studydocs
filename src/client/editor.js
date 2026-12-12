@@ -18,6 +18,7 @@ import { roomState, transferText, takeJump, takeFresh, toggleSide } from './app.
 import { shake, repaint, glideCarets, imageProgress, TICK, SPIN } from './motion.js'
 import { openHistory } from './history.js'
 import { toMarkdown } from './markdown.js'
+import { openBoard, boardElements, boardSVG, boardPNG } from './board.js'
 import PACKED_FONTS from './fonts.json'
 
 // Ảnh đi qua Bluetooth rất chậm (vài chục KB mỗi giây) nên ép ảnh về dưới khoảng 120 KB:
@@ -202,7 +203,7 @@ export function renderEditor (docId, view) {
   }
   meta.observe(syncTitle)
   titleEl.addEventListener('input', () => meta.set('title', titleEl.value))
-  titleEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); editor.view.focus(); editor.commands.setTextSelection(1) } })
+  titleEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (isBoard) return titleEl.blur(); editor.view.focus(); editor.commands.setTextSelection(1) } })
   titleEl.addEventListener('blur', () => syncTitle())
 
   // ----- Người sửa cuối (hiện ở thư viện), ghi tối đa mỗi phút một lần cho đỡ tốn sóng -----
@@ -394,20 +395,40 @@ export function renderEditor (docId, view) {
   // ----- Menu tài liệu -----
   window.savedNotice = () => notice(t('Đã tải về'), t('File nằm trong thư mục Downloads (Tải về) của máy.')) // app gọi trên macOS/Linux
   const download = (name, mime, text) => {
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: mime })); a.download = name; a.click()
+    const a = document.createElement('a'); a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type: mime })); a.download = name; a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
   const fname = () => (meta.get('title') || 'tai-lieu').replace(/[\\/:*?"<>|]+/g, '_')
+  // ảnh của mọi bảng vẽ trong trang, để kèm vào file xuất ra
+  const pics = async () => { const out = {}; const ids = []; editor.state.doc.descendants((n) => { if (n.type.name === 'board') ids.push(n.attrs.bid) }); for (const id of ids) out[id] = await boardSVG(boardElements(ydoc, id)); return out }
+  const exportAs = (f) => async () => { try { f(await pics()) } catch (e) { console.error(e); notice(t('Chưa làm được'), t('Không mở được bảng vẽ.')) } }
+  const boardMenu = () => [
+    [t('Tải ảnh PNG'), async () => { const els = boardElements(ydoc, 'main'); if (els.length) download(fname() + '.png', '', await boardPNG(els)); else notice(t('Bảng trắng'), t('Bảng còn trống, chưa có gì để tải.')) }],
+    [t('Tải ảnh SVG'), async () => { const svg = await boardSVG(boardElements(ydoc, 'main')); if (svg) download(fname() + '.svg', 'image/svg+xml', svg); else notice(t('Bảng trắng'), t('Bảng còn trống, chưa có gì để tải.')) }]
+  ]
   $('[data-menu=file]').onclick = (e) => menu(e.currentTarget, [
-    [t('In hoặc lưu thành PDF'), () => window.ipc ? window.ipc.postMessage('print') : window.print()],
-    [t('Tải về file Markdown (.md)'), () => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels() }))],
-    [t('Tải về file HTML'), () => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor)}`)],
-    [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', toText(editor))],
+    ...(isBoard ? boardMenu() : pageMenu()),
     [t('Môn học và thẻ'), () => askLabels(labels())],
     [meta.get('pin') ? t('Bỏ ghim') : t('Ghim'), () => setMeta(docId, { pin: !meta.get('pin') })],
-    ...(net.hasHistory() ? [[t('Lịch sử phiên bản'), () => openHistory({ docId, editor })]] : []),
+    ...(net.hasHistory() ? [[t('Lịch sử phiên bản'), () => openHistory({ docId, editor, ydoc })]] : []),
     [t('Đổi tên của tôi'), rename]
   ])
+  const pageMenu = () => [
+    [t('In hoặc lưu thành PDF'), () => window.ipc ? window.ipc.postMessage('print') : window.print()],
+    [t('Tải về file Markdown (.md)'), exportAs((p) => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels() }, p)))],
+    [t('Tải về file HTML'), exportAs((p) => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor, p)}`))],
+    [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', toText(editor))]
+  ]
+
+  // ----- Trang loại "Bảng trắng": cả trang là một bảng vẽ -----
+  let isBoard = false; let closeBoard = null
+  const asBoard = () => {
+    if (isBoard || meta.get('kind') !== 'board' || ac.signal.aborted) return
+    isBoard = true; view.classList.add('board-view')
+    const head = document.createElement('div'); head.className = 'board-title'; head.append(titleEl, $('#tags')); $('.doc-head').after(head)
+    const host = document.createElement('div'); $('.workspace').append(host); closeBoard = openBoard(host, { ydoc, provider, id: 'main' })
+  }
+  meta.observe(asBoard); asBoard()
 
   // ----- Đến từ tra cứu: cuộn tới đoạn tìm thấy (chờ tối đa 15 giây cho nội dung về tới) -----
   const doJump = async () => {
@@ -473,11 +494,11 @@ export function renderEditor (docId, view) {
 
   // Tài liệu mới: đặt con trỏ vào ô tên
   const fresh = takeFresh(docId)
-  if (fresh) provider.once('sync', () => { if (fresh.subject) meta.set('subject', fresh.subject); if (user.name) titleEl.focus() })
+  if (fresh) provider.once('sync', () => { if (fresh.subject) meta.set('subject', fresh.subject); if (fresh.kind) meta.set('kind', fresh.kind); if (user.name) titleEl.focus() })
   lib.here(docId); drawRelated()
 
   return () => {
-    ac.abort(); clearTimeout(outlineTimer); offStatus(); offLib(); offRename(); lib.here(null)
+    closeBoard?.(); ac.abort(); clearTimeout(outlineTimer); offStatus(); offLib(); offRename(); lib.here(null)
     provider.awareness.off('change', renderPeople); provider.awareness.off('change', drawCarets)
     editor.destroy(); provider.destroy(); local?.destroy(); ydoc.destroy()
   }

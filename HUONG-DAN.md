@@ -47,6 +47,19 @@ Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi
 - **Thẻ hỏi đáp:** gõ `/the`, ghi câu hỏi, bấm Tab để sang đáp án. Enter hai lần ở đáp án để ra khỏi thẻ. Bôi đen chữ rồi bấm dấu cộng, chọn "Thẻ hỏi đáp" thì chữ đó thành câu hỏi.
 - **Ôn tập** gom thẻ từ mọi trang. Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Nhớ được thì hôm khác mới hỏi lại: sau 1, 3, 7, 14, 30 rồi 60 ngày. Thẻ là của chung, còn tiến độ chỉ lưu trên máy bạn.
 
+## Bảng vẽ
+
+- **Bảng trắng:** bấm **Bảng trắng** ở Tổng quan hoặc Thư viện để có cả trang vẽ. Bảng nằm trong môn như trang thường.
+- **Bảng trong trang:** gõ `/bảng vẽ` hoặc bấm nút **+**, vẽ xong bấm **Xong**. Bấm vào hình để vẽ tiếp.
+- Góc phải có sẵn bút mực, bút dạ quang và bút đỏ. Cả nhóm thấy nét vẽ khi bạn nhấc bút.
+- Bảng chưa nhận ảnh. Trong menu ba chấm của Bảng trắng có mục tải về PNG và SVG.
+
+## Lịch sử, xuất và nhập
+
+- **Lịch sử phiên bản** (menu ba chấm của trang): app tự chụp khi bạn sửa, cách nhau ít nhất 10 phút. Chọn một mốc để xem, giữ nút để khôi phục, đổi ý thì Ctrl+Z. Với bảng vẽ thì quay lại bằng mốc app vừa chụp trước khi khôi phục. Lịch sử chỉ nằm trên máy bạn.
+- **Markdown:** menu ba chấm có mục tải về `.md`; nút **Nhập file .md** nằm ở Thư viện và trong từng môn. Ảnh nằm ngoài file `.md` không nhập được.
+- **PDF:** chọn **In hoặc lưu thành PDF**, rồi chọn máy in PDF trong hộp in.
+
 ## Chưa cài app mà vẫn muốn vào phòng
 
 Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồi bấm **Vào phòng**. Cách này chỉ vào phòng được, không tạo phòng được. Trên Linux, Chrome thường cần bật `chrome://flags/#enable-experimental-web-platform-features`.

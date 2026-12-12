@@ -18,6 +18,7 @@ pub struct Meta {
     pub tags: Vec<String>,
     pub pin: bool,
     pub by: String, // người sửa cuối
+    pub kind: String, // "board" = bảng trắng, trống = trang chữ
 }
 /// Một đoạn chữ; thứ tự trùng với thứ tự các khối chữ trong trình soạn thảo
 #[derive(Clone, Debug)]
@@ -39,7 +40,7 @@ pub fn meta_of(doc: &Doc) -> Meta {
     let get = |k| m.get(&t, k).map(|v| v.to_string(&t)).unwrap_or_default();
     let mut tags: Vec<String> = m.keys(&t).filter_map(|k| k.strip_prefix("tag:").map(String::from)).collect();
     tags.sort();
-    Meta { title: get("title"), subject: get("subject"), tags, pin: get("pin") == "true", by: get("by") }
+    Meta { title: get("title"), subject: get("subject"), tags, pin: get("pin") == "true", by: get("by"), kind: get("kind") }
 }
 pub fn info_of(doc: &Doc) -> Info {
     let meta = meta_of(doc);
@@ -47,6 +48,17 @@ pub fn info_of(doc: &Doc) -> Info {
     let mut info = Info { meta, ..Default::default() };
     if let Some(f) = t.get_xml_fragment("content") {
         f.children(&t).for_each(|n| walk(&t, n, 0, &mut info));
+    }
+    // chữ trên bảng vẽ (xem board.js), xếp sau mọi đoạn văn để không lệch thứ tự khối
+    let boards: Vec<String> = t.root_refs().filter(|(k, _)| k.starts_with("board:")).map(|(k, _)| k.to_string()).collect();
+    for b in boards {
+        let Some(m) = t.get_map(b.as_str()) else { continue };
+        for (_, v) in m.iter(&t) {
+            let Out::Any(Any::Map(o)) = v else { continue };
+            if let Some(Any::String(s)) = o.get("text") {
+                info.blocks.push(Block { heading: false, text: s.nfc().collect() });
+            }
+        }
     }
     info
 }
@@ -248,6 +260,24 @@ pub mod tests {
     }
 
     #[test]
+    fn finds_text_on_a_board() {
+        let d = Doc::new();
+        {
+            let mut t = d.transact_mut();
+            let m = t.get_or_insert_map("board:main");
+            m.insert(&mut t, "a", Any::from(std::collections::HashMap::from([("type".to_string(), Any::from("text")), ("text".to_string(), Any::from("sơ đồ quang hợp"))])));
+            m.insert(&mut t, "b~", vec![1u8, 2, 3]);
+            let meta = t.get_or_insert_map("meta");
+            meta.insert(&mut t, "kind", "board");
+        }
+        let bytes = d.transact().encode_state_as_update_v1(&yrs::StateVector::default());
+        let e = Doc::new();
+        e.transact_mut().apply_update(yrs::updates::decoder::Decode::decode_v1(&bytes).unwrap()).unwrap();
+        let info = info_of(&e);
+        assert_eq!((info.meta.kind.as_str(), info.blocks.len()), ("board", 1));
+        assert_eq!(search(std::iter::once((json!({}), &info)), "quang hop").len(), 1);
+    }
+    #[test]
     fn collects_links_and_cards() {
         let d = Doc::new();
         let f = d.get_or_insert_xml_fragment("content");
@@ -321,7 +351,7 @@ pub mod tests {
         let d = sample("x", &[]);
         set_meta(&d, &json!({"subject": "  Vật   lý ", "add": ["#ôn thi", "", "chương 3", 5]}));
         set_meta(&d, &json!({"remove": ["chương 3"]}));
-        assert_eq!(meta_of(&d), Meta { title: "x".into(), subject: "Vật lý".into(), tags: vec!["ôn thi".into()], pin: false, by: String::new() });
+        assert_eq!(meta_of(&d), Meta { title: "x".into(), subject: "Vật lý".into(), tags: vec!["ôn thi".into()], pin: false, ..Default::default() });
         set_meta(&d, &json!({"pin": true}));
         assert!(meta_of(&d).pin);
         assert_eq!(ask(&[info_of(&d)], "vat ly on thi").len(), 1);

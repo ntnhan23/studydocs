@@ -15,6 +15,7 @@ import { DOMSerializer, Node as PMNode } from '@tiptap/pm/model'
 import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap'
 import { mathExtensions, drawMath } from './math.js'
 import { studyBlocks } from './blocks.js'
+import { Board } from './board.js'
 
 export const contentExtensions = (getEditor = () => null) => [
   StarterKit.configure({ undoRedo: false, codeBlock: false, link: { openOnClick: false, autolink: true } }), // undo/redo do Collaboration lo
@@ -26,7 +27,8 @@ export const contentExtensions = (getEditor = () => null) => [
   TaskList, TaskItem.configure({ nested: true }),
   Subscript, Superscript,
   ...mathExtensions(getEditor),
-  ...studyBlocks()
+  ...studyBlocks(),
+  Board
 ]
 
 // ---------- Đọc một trang mà không cần mở trình soạn thảo ----------
