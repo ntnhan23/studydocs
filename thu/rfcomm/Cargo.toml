@@ -1,0 +1,15 @@
+[package]
+name = "thu-rfcomm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# đứng riêng, không thuộc app chính
+[workspace]
+
+[dependencies]
+crc32fast = "1.5"
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.62", features = ["Devices_Bluetooth_Rfcomm", "Devices_Enumeration", "Devices_Radios", "Foundation_Collections", "Networking_Sockets", "Storage_Streams"] }
+windows-future = "0.3"
