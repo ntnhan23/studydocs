@@ -7,10 +7,11 @@ import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 import { deriveKey, unhex, UP, DOWN } from './lock.js'
 
-export const SERVICE_UUID = '5d0c0001-7a3b-4c1e-9f52-5ad0c5000003'
-const RX_UUID = '5d0c0002-7a3b-4c1e-9f52-5ad0c5000003'
-const TX_UUID = '5d0c0003-7a3b-4c1e-9f52-5ad0c5000003'
+export const SERVICE_UUID = '5d0c0001-7a3b-4c1e-9f52-5ad0c5000004'
+const RX_UUID = '5d0c0002-7a3b-4c1e-9f52-5ad0c5000004'
+const TX_UUID = '5d0c0003-7a3b-4c1e-9f52-5ad0c5000004'
 const BROADCAST = 0xffff
+export const FILES = 0xfffe // phòng dành riêng cho các mẩu tệp đính kèm, không phải tài liệu nào
 const F_FIRST = 1; const F_LAST = 2
 // Làn "hàng nặng" (ảnh): được cắt xen kẽ với làn thường để người khác vẫn gõ được trong lúc ảnh đang gửi.
 // Mỗi mẩu của làn này mang thêm [mã u16][vị trí u32][tổng u32] để bên nhận chỉ xin lại đúng đoạn bị mất.
@@ -34,7 +35,7 @@ export function roomHash (name) {
   let h = 0x811c9dc5
   for (const c of new TextEncoder().encode(name)) h = Math.imul(h ^ c, 0x01000193) >>> 0
   h = (h ^ (h >>> 16)) & 0xffff
-  return h === 0 || h === BROADCAST ? 1 : h
+  return h === 0 || h === BROADCAST || h === FILES ? 1 : h
 }
 // Tách thông điệp "cập nhật Yjs" [0][2][varbytes] để gộp các cập nhật đang chờ gửi
 function parseUpdate (msg) {

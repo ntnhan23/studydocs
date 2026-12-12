@@ -9,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 pub const BROADCAST: u16 = 0xffff;
+pub const FILES: u16 = 0xfffe; // phòng dành riêng cho các mẩu tệp đính kèm, không phải tài liệu nào
 const FIRST: u8 = 1;
 const LAST: u8 = 2;
 const BULK: u8 = 4;
@@ -29,7 +30,7 @@ pub const UPDATE: u64 = 2;
 pub fn room_hash(name: &str) -> u16 {
     let h = name.bytes().fold(0x811c9dc5u32, |h, c| (h ^ c as u32).wrapping_mul(0x01000193));
     match (h ^ (h >> 16)) as u16 {
-        0 | BROADCAST => 1,
+        0 | BROADCAST | FILES => 1,
         h => h,
     }
 }
