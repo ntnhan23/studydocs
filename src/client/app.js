@@ -10,7 +10,9 @@ import { openFinder } from './finder.js'
 import { play, slideIn, pop, flash, shake, repaint, roll, num, openBook, openSheet, crossfade, slideSide, setMotion, holdButton } from './motion.js'
 import logo from '../../packaging/logo/vo.svg'
 import { mountReview, dueCards, allCards, onReview } from './review.js'
-import { renderEditor } from './editor.js'
+import { prosemirrorToYXmlFragment } from '@tiptap/y-tiptap'
+import { renderEditor, createPage } from './editor.js'
+import { readHead, fromMarkdown } from './markdown.js'
 
 const view = () => $('#view')
 const mKey = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
@@ -243,6 +245,22 @@ function renderHome () {
 // =====================================================================
 // MỘT MÔN (hoặc "chưa xếp môn"), và THƯ VIỆN (mọi trang)
 // =====================================================================
+async function importPages (files, subject) {
+  const pages = await Promise.all([...files].map(async (f) => ({ id: randomId(), ...readHead(await f.text(), f.name) })))
+  const key = (s) => s.normalize('NFC').toLowerCase()
+  const find = (name) => [...pages, ...lib.docs].find((d) => key(d.title || '') === key(name))?.id
+  let lost = 0; const bad = []
+  for (const p of pages) {
+    try {
+      const r = fromMarkdown(p.body, find); lost += r.lost
+      createPage(p.title, subject || p.subject, (ydoc) => { prosemirrorToYXmlFragment(r.doc, ydoc.getXmlFragment('content')); for (const x of p.tags) ydoc.getMap('meta').set('tag:' + x.replace(/^#/, ''), true) }, p.id)
+    } catch (e) { console.error(e); bad.push(p.title) }
+  }
+  setTimeout(() => lib.load(), 800)
+  const text = [bad.length && t('Không đọc được: {names}.', { names: bad.join(', ') }), lost && t('Có {n} ảnh nằm ngoài file .md nên chỉ còn lại tên ảnh. Dán lại ảnh vào trang nếu cần.', { n: lost })].filter(Boolean).join(' ')
+  if (text) await notice(t('Đã nhập {n} trang', { n: pages.length - bad.length }), text)
+  else if (pages.length === 1) location.hash = '#/d/' + pages[0].id
+}
 function renderList (subject) { // null = tất cả
   let tag = null
   const all = subject === null; const name = all ? t('Thư viện') : subject || t('Chưa xếp môn')
@@ -255,7 +273,7 @@ function renderList (subject) { // null = tất cả
     if (!tags.includes(tag)) tag = null
     const live = readers(); const shown = mine.filter((d) => !tag || d.tags?.includes(tag))
     const count = `<p>${t('{n} trang', { n: num(mine.length) })}</p>`
-    const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}${newButton()}</div>`
+    const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${t('Nhập file .md')}</button>${newButton()}</div>`
     return {
       '#banner': all ? `<div class="plain"><div><h1>${esc(name)}</h1>${count}</div>${tools}</div>` : `<div class="cover ${lib.chalk(subject)}"><div class="plate"><h1>${esc(name)}</h1>${count}</div>${tools}</div>`,
       '#filter': tags.map((x) => `<button class="tag" data-tag="${esc(x)}" aria-pressed="${x === tag}">#${esc(x)}</button>`).join(''),
@@ -267,6 +285,10 @@ function renderList (subject) { // null = tất cả
   view().onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return
     if (b.id === 'new') newDoc(subject || '')
+    if (b.id === 'import') {
+      const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = '.md,.markdown,.txt'
+      i.onchange = () => i.files.length && importPages(i.files, subject || ''); i.click()
+    }
     if (b.id === 'recolor') {
       popover(b, `<div class="swatches chalks">${CHALKS.map((c, i) => `<button class="sw c-${c}" data-c="${c}" aria-label="${t('Màu {n}', { n: i + 1 })}" aria-pressed="${'c-' + c === lib.chalk(subject)}"></button>`).join('')}</div>`,
         (el) => el.querySelectorAll('[data-c]').forEach((x) => { x.onclick = () => { closePopover(); lib.setChalk(subject, x.dataset.c); flash($('.cover')) } }))

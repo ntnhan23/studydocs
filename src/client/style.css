@@ -439,6 +439,7 @@ dialog::backdrop { opacity: 0; transition: opacity .13s, overlay .13s allow-disc
   .paper { border: 0; border-radius: 0; box-shadow: none; }
   .prose { padding: 0; min-height: 0; }
   .prose pre { white-space: pre-wrap; }
+  .prose mark, .prose [style*=background] { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .collaboration-carets__caret, .flash { display: none; }
   @page { margin: 2cm; }
 }

@@ -428,6 +428,8 @@ export const net = {
     if (this.mode === 'ws') return (await fetch('/api/search?q=' + encodeURIComponent(q))).json()
     return link.connected ? link.call({ t: 'find', q }) : { docs: [] }
   },
+  /// còn dữ liệu chưa gửi hết (chỉ khi mở bằng file HTML; app Rust thì nhận ngay)
+  busy () { return this.mode === 'ble' && link.connected && link.queue.length > 0 },
   // Lịch sử phiên bản: app chụp trên máy này, mở bằng file HTML thì không có
   hasHistory () { return this.mode === 'ws' },
   versions: async (id) => (await fetch('/api/docs/' + id + '/history')).json(),

@@ -118,6 +118,8 @@ const EN = {
   'Trong một trang, gõ / rồi chọn "Thẻ hỏi đáp". Bôi đen chữ trước thì chữ đó thành câu hỏi.': 'In a page, type / and choose "Flashcard". Select text first and it becomes the question.',
   'Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Thẻ nhớ được sẽ giãn dần: 1, 3, 7, 14, 30 rồi 60 ngày. Tiến độ chỉ lưu trên máy bạn.': 'Space flips, 1 is not yet, 2 is got it. Remembered cards return after 1, 3, 7, 14, 30, then 60 days. Progress stays on your computer.',
   'Hiệu ứng chuyển động': 'Animations', 'Thả ảnh vào đây': 'Drop the image here', 'Giữ để xoá': 'Hold to delete', 'Giữ để bỏ môn này': 'Hold to remove this subject',
+  // Markdown
+  'Tải về file Markdown (.md)': 'Download as Markdown (.md)', 'Nhập file .md': 'Import .md files', 'Không đọc được: {names}.': 'Could not read: {names}.', 'Có {n} ảnh nằm ngoài file .md nên chỉ còn lại tên ảnh. Dán lại ảnh vào trang nếu cần.': '{n} images live outside the .md file, so only their names were kept. Paste them into the page if you need them.', 'Đã nhập {n} trang': '{n} pages imported',
   // lịch sử
   'Lịch sử phiên bản': 'Version history', 'Đóng': 'Close', 'Đánh dấu bản này': 'Mark this version', 'Chọn một mốc ở bên trái để xem.': 'Pick a version on the left to view it.', 'Giữ để khôi phục': 'Hold to restore', 'bạn đánh dấu': 'marked by you',
   'Chưa có mốc nào. App tự chụp khi bạn sửa trang, cách nhau ít nhất 10 phút.': 'No versions yet. The app saves one as you edit, at least 10 minutes apart.', 'Vạch vàng: chỗ khác với bản hiện tại ({n}).': 'Yellow bar: differs from the current version ({n}).', 'Mọi đoạn ở đây vẫn còn trong bản hiện tại.': 'Everything here is still in the current version.',

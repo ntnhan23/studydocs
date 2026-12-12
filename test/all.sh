@@ -15,4 +15,9 @@ echo "== nhập mật khẩu phòng qua giao diện"
 T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
 "$EXE" --port 4395 --data "$T/a" --no-open --debug-bus >/dev/null & p=$!; "$EXE" --port 4396 --data "$T/b" --no-open --bus ws://127.0.0.1:4395/busdebug >/dev/null & q=$!; sleep 1
 out=$(node test/khoa.mjs http://127.0.0.1:4395 http://127.0.0.1:4396 "file:///${ROOT// /%20}/dist/StudyDocs.html?bus=ws://127.0.0.1:4395/busdebug" $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
-kill $p $q; exit $fail
+kill $p $q; sleep 1
+echo "== Markdown"
+T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
+"$EXE" --port 4398 --data "$T" --no-open >/dev/null & p=$!; sleep 1
+out=$(node test/markdown.mjs http://127.0.0.1:4398 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -40; fail=1; }
+kill $p; exit $fail

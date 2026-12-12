@@ -17,6 +17,7 @@ import { insertMath } from './math.js'
 import { roomState, transferText, takeJump, takeFresh, toggleSide } from './app.js'
 import { shake, repaint, glideCarets, imageProgress, TICK, SPIN } from './motion.js'
 import { openHistory } from './history.js'
+import { toMarkdown } from './markdown.js'
 import PACKED_FONTS from './fonts.json'
 
 // Ảnh đi qua Bluetooth rất chậm (vài chục KB mỗi giây) nên ép ảnh về dưới khoảng 120 KB:
@@ -81,11 +82,13 @@ const TEXT_COLORS = ['#000000', '#434343', '#666666', '#999999', '#cccccc', '#ff
 const HL_COLORS = ['#fff475', '#ccff90', '#a7ffeb', '#cbf0f8', '#aecbfa', '#d7aefb', '#fdcfe8', '#f28b82', '#fbbc04', '#e8eaed']
 
 /// Tạo một trang trống có sẵn tên (khi gõ [[Tên chưa có]]); trả về mã trang
-function createPage (title, subject) {
-  const id = randomId(); const ydoc = new Y.Doc(); const m = ydoc.getMap('meta')
-  ydoc.transact(() => { m.set('title', title); if (subject) m.set('subject', subject); if (user.name) m.set('by', user.name) })
+/// Tạo trang mà không mở nó. fill(ydoc) điền sẵn nội dung.
+export function createPage (title, subject, fill = null, id = randomId()) {
+  const ydoc = new Y.Doc(); const m = ydoc.getMap('meta')
+  ydoc.transact(() => { m.set('title', title); if (subject) m.set('subject', subject); if (user.name) m.set('by', user.name); fill?.(ydoc) })
   const p = net.provider(id, ydoc)
-  p.once('sync', () => setTimeout(() => { p.destroy(); ydoc.destroy(); lib.load() }, 1500)) // chờ gửi xong
+  const done = () => { if (net.busy()) return setTimeout(done, 1000); p.destroy(); ydoc.destroy(); lib.load() } // chờ gửi xong
+  p.once('sync', () => setTimeout(done, 1500))
   return id
 }
 
@@ -397,6 +400,7 @@ export function renderEditor (docId, view) {
   const fname = () => (meta.get('title') || 'tai-lieu').replace(/[\\/:*?"<>|]+/g, '_')
   $('[data-menu=file]').onclick = (e) => menu(e.currentTarget, [
     [t('In hoặc lưu thành PDF'), () => window.ipc ? window.ipc.postMessage('print') : window.print()],
+    [t('Tải về file Markdown (.md)'), () => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels() }))],
     [t('Tải về file HTML'), () => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor)}`)],
     [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', toText(editor))],
     [t('Môn học và thẻ'), () => askLabels(labels())],
