@@ -1,0 +1,58 @@
+// Bảng tra cứu: Ctrl+K ở bất kỳ đâu. Tìm tên, môn, thẻ và nội dung của mọi tài liệu, gõ không dấu cũng ra.
+import { net } from './net.js'
+import { t } from './prefs.js'
+import { icon } from './icons.js'
+import { lib } from './lib.js'
+import { esc } from './util.js'
+
+const marked = (parts) => parts.map(([s, on]) => on ? `<mark>${esc(s)}</mark>` : esc(s)).join('')
+
+// onPick(id, số thứ tự khối chữ hoặc null)
+export function openFinder (onPick) {
+  if (document.querySelector('dialog[open]')) return
+  const d = document.createElement('dialog'); d.className = 'finder'; d.setAttribute('aria-label', t('Tra cứu'))
+  d.innerHTML = `<label class="finder-box">${icon('search', 22)}<input type="text" role="combobox" aria-expanded="true" aria-controls="found" aria-label="${t('Tra cứu')}" placeholder="${t('Tìm công thức, định nghĩa, bài ghi…')}" autocomplete="off" spellcheck="false"></label>
+    <div id="found" role="listbox" aria-label="${t('Kết quả')}"></div>
+    <footer><span><kbd>↑</kbd><kbd>↓</kbd> ${t('chọn')}</span><span><kbd>Enter</kbd> ${t('mở')}</span><span><kbd>Esc</kbd> ${t('đóng')}</span></footer>`
+  document.body.append(d)
+  const input = d.querySelector('input'); const box = d.querySelector('#found')
+  let turn = 0; let timer; let at = 0
+  const rows = () => [...box.querySelectorAll('[role=option]')]
+  const mark = (i) => {
+    const r = rows(); if (!r.length) return input.removeAttribute('aria-activedescendant')
+    at = (i + r.length) % r.length
+    r.forEach((x, k) => { x.id = 'found-' + k; x.setAttribute('aria-selected', k === at) })
+    input.setAttribute('aria-activedescendant', 'found-' + at); r[at].scrollIntoView({ block: 'nearest' })
+  }
+  const row = (d, block, html) => `<button type="button" role="option" tabindex="-1" data-id="${esc(d.id)}"${block == null ? '' : ` data-block="${Number(block)}"`} class="${block == null ? 'f-doc' : 'f-hit'}">${html}</button>`
+  const run = async () => {
+    const q = input.value.trim(); const mine = ++turn; let docs; let note = ''
+    try {
+      if (q) {
+        const r = await net.search(q); docs = r.docs
+        if (r.partial) note = t('Chủ phòng chưa trả lời, mới tìm trên máy này.')
+        else if (!docs.length) note = t('Không thấy "{q}" trong tài liệu nào. Thử ít từ hơn.', { q })
+      } else {
+        docs = (await net.listDocs()).sort((a, b) => !!b.pin - !!a.pin).slice(0, 8)
+        if (!docs.length) note = t('Chưa có tài liệu nào để tra cứu.')
+      }
+    } catch { docs = []; note = t('Chưa tìm được. Thử lại sau.') }
+    if (mine !== turn || !d.open) return
+    box.innerHTML = docs.map((d) => row(d, null, `<i class="chip ${lib.chalk(d.subject)}"></i><span>${d.titleParts ? marked(d.titleParts) : esc(d.title || t('Chưa đặt tên'))}</span><small>${esc([d.subject, ...(d.tags || []).map((x) => '#' + x)].filter(Boolean).join(' '))}</small>`) +
+      (d.hits || []).map((h) => row(d, h.block, `${h.under ? `<b>${esc(h.under)}</b>` : ''}<span>${marked(h.parts)}</span>`)).join('')).join('') + (note ? `<p>${esc(note)}</p>` : '')
+    mark(0)
+  }
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 150) }
+  input.onkeydown = (e) => {
+    if (e.isComposing) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mark(at + (e.key === 'ArrowDown' ? 1 : -1)) }
+    if (e.key === 'Enter') { e.preventDefault(); rows()[at]?.click() }
+  }
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-id]'); if (!b) return
+    d.close(); onPick(b.dataset.id, b.dataset.block == null ? null : Number(b.dataset.block))
+  }
+  d.onclick = (e) => { if (e.target === d) d.close() }
+  d.onclose = () => { clearTimeout(timer); d.remove() }
+  d.showModal(); run()
+}

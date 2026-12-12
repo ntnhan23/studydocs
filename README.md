@@ -5,6 +5,10 @@
 Ghi chép chung kiểu Google Docs cho nhóm ngồi cùng phòng, nối với nhau bằng Bluetooth LE. Không cần wifi, mạng LAN, tài khoản hay máy chủ.
 
 - Nhiều người gõ cùng lúc, thấy con trỏ của nhau, mất sóng vẫn ghi được rồi tự gộp lại
+- Xếp trang theo môn học và thẻ, ghim trang hay dùng
+- Tra cứu toàn bộ bằng Ctrl+K, gõ không dấu vẫn ra, mở đúng đoạn tìm thấy
+- Công thức LaTeX: gõ `$...$` trong dòng, `$$...$$` thành khối, bấm để sửa
+- 13 phông chữ đủ dấu tiếng Việt đóng gói sẵn
 - Định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh, in/lưu PDF
 - Tiếng Việt và tiếng Anh, nền sáng và tối
 - Ẩn/hiện con trỏ của từng người
@@ -25,6 +29,8 @@ cd core
 cargo build --release    # ra core/target/release/studydocs
 ```
 
+Đóng gói kèm: phông chữ (giấy phép OFL), KaTeX (MIT), biểu tượng Lucide (ISC).
+
 Chạy test: `cargo test` trong `core/`. Test giao diện bằng đường truyền giả lập: chép file chạy vào `dist/`, đặt biến `PLAYWRIGHT_CORE` trỏ tới thư mục `playwright-core`, rồi `bash test/all.sh`.
 
 ## English
@@ -32,6 +38,10 @@ Chạy test: `cargo test` trong `core/`. Test giao diện bằng đường truy�
 Google Docs style shared notes for a group in the same room, connected over Bluetooth LE. No wifi, LAN, account or server.
 
 - Several people type at once and see each other's cursors. Lose the signal, keep writing, and it merges later
+- Pages sorted by subject and tag, with pins
+- Ctrl+K searches everything, with or without Vietnamese accents, and opens the matching passage
+- LaTeX formulas: `$...$` inline, `$$...$$` as a block, click to edit
+- 13 bundled fonts with full Vietnamese support
 - Text formatting, headings with an outline, lists, tables, pasted images, print/PDF
 - Vietnamese and English, light and dark
 - Show or hide each person's cursor

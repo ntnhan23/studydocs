@@ -379,6 +379,18 @@ export const net = {
     if (this.mode === 'ws') return (await fetch('/api/docs/' + id, { method: 'DELETE' })).json()
     return link.call({ t: 'del', id })
   },
+  // Tìm trong mọi tài liệu, có dấu hay không dấu đều được -> { docs: [{ id, title, subject, tags, titleParts, hits }], partial }
+  async search (q) {
+    if (this.mode === 'ws') return (await fetch('/api/search?q=' + encodeURIComponent(q))).json()
+    return link.connected ? link.call({ t: 'find', q }) : { docs: [] }
+  },
+  // Đổi môn/thẻ: patch = { subject, add: [], remove: [] }
+  async setMeta (id, patch) {
+    if (this.mode === 'ws') return post('/api/docs/' + id + '/meta', patch)
+    const r = await link.call({ t: 'meta', id, patch })
+    if (!r.ok) throw new Error(r.error || 'Không đổi được')
+    return r
+  },
   provider (docId, ydoc) {
     if (this.mode === 'ws') return new WebsocketProvider(`ws://${location.host}/ws`, docId, ydoc, { maxBackoffTime: 3000, resyncInterval: 20000, disableBc: true })
     const p = new WebsocketProvider('ble://studydocs', docId, ydoc, { WebSocketPolyfill: BleSocket, maxBackoffTime: 3000, resyncInterval: 15000, disableBc: true })

@@ -1,0 +1,14 @@
+[
+  { "name": "Nunito", "pkg": "@fontsource-variable/nunito", "kind": "sans-serif" },
+  { "name": "Inter", "pkg": "@fontsource-variable/inter", "kind": "sans-serif" },
+  { "name": "Open Sans", "pkg": "@fontsource-variable/open-sans", "kind": "sans-serif" },
+  { "name": "Montserrat", "pkg": "@fontsource-variable/montserrat", "kind": "sans-serif" },
+  { "name": "Quicksand", "pkg": "@fontsource-variable/quicksand", "kind": "sans-serif" },
+  { "name": "Lora", "pkg": "@fontsource-variable/lora", "kind": "serif" },
+  { "name": "Noto Serif", "pkg": "@fontsource-variable/noto-serif", "kind": "serif" },
+  { "name": "Playfair Display", "pkg": "@fontsource-variable/playfair-display", "kind": "serif" },
+  { "name": "Patrick Hand", "pkg": "@fontsource/patrick-hand", "kind": "cursive" },
+  { "name": "Itim", "pkg": "@fontsource/itim", "kind": "cursive" },
+  { "name": "Mali", "pkg": "@fontsource/mali", "kind": "cursive", "bold": true },
+  { "name": "JetBrains Mono", "pkg": "@fontsource-variable/jetbrains-mono", "kind": "monospace" }
+]

@@ -20,15 +20,21 @@ const ok = (t) => console.log('OK  ', t)
 const until = async (p, fn, arg, what) => { await p.waitForFunction(fn, arg, { timeout: 120000 }).catch(() => { throw new Error('Hết giờ chờ: ' + what) }); ok(what) }
 
 const a = await open(A, 'A'); await shot(a, '1-trang-dau')
-await a.click('#new'); assert.equal(await a.evaluate(() => location.hash), ''); ok('chưa có tên thì chưa cho tạo tài liệu')
-await a.fill('#name', 'Nguyễn An'); await a.click('#new'); await a.waitForSelector('.prose')
+await a.click('#new'); await a.waitForSelector('dialog[open]'); await a.keyboard.press('Escape'); assert.equal(await a.evaluate(() => location.hash), ''); ok('chưa có tên thì chưa cho tạo tài liệu')
+await a.fill('#name', 'Nguyễn An'); await a.keyboard.press('Enter'); await a.waitForSelector('h1:has-text("Chào An")')
+// môn học
+await a.click('#add-subject'); await a.fill('dialog input', 'Vật lý'); await a.keyboard.press('Enter'); await a.waitForSelector('.cover h1:has-text("Vật lý")')
+await a.click('#recolor'); await a.click('.sw[data-c=hong]'); await a.waitForSelector('.cover.c-hong'); ok('thêm môn, đổi màu')
+await a.click('#new'); await a.waitForSelector('.prose')
 await until(a, () => document.querySelector('#status').classList.contains('ok'), null, 'A mở tài liệu và đồng bộ')
 await a.fill('#title', 'Ôn tập chương 3'); await a.keyboard.press('Enter')
 await a.keyboard.type('Đường Bluetooth chậm'); await a.keyboard.press('Enter')
 const hash = await a.evaluate(() => location.hash)
 
-const b = await open(B, 'B'); await b.fill('#name', 'Trần Bình')
+const b = await open(B, 'B'); await b.fill('#name', 'Trần Bình'); await b.keyboard.press('Enter'); await b.click('nav a[href="#/room"]'); await b.waitForSelector('#room-actions button'); await shot(b, '1a-phong-hoc')
 if (await b.$('[data-a=ble]')) { await b.click('[data-a=ble]'); await b.waitForSelector('[data-a=leave]'); ok('B vào phòng bằng file HTML mở thẳng') }
+await until(b, () => document.querySelector('#people-list').textContent.includes('Nguyễn An') && document.querySelector('#people-list').textContent.includes('Ôn tập chương 3'), null, 'B thấy A đang trong phòng và đang mở bài nào')
+await shot(b, '1c-phong-hoc'); await b.click('.brand'); await until(b, () => document.querySelector('.book.c-hong b')?.textContent === 'Vật lý', null, 'kệ sách và màu môn sang B')
 await b.evaluate((h) => { location.hash = h }, hash); await b.waitForSelector('.prose')
 await until(b, () => document.querySelector('.prose').textContent.includes('Đường Bluetooth chậm') && document.querySelector('#title').value === 'Ôn tập chương 3', null, 'B thấy chữ và tên tài liệu của A')
 await b.click('.prose'); await b.keyboard.press('Control+End'); await b.keyboard.type('Bình gõ ở đây')
@@ -41,9 +47,9 @@ assert.equal(await seen(), true)
 await a.click('#carets'); await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), false); await shot(a, '1b-con-tro')
 await b.keyboard.type('!'); await until(a, () => document.querySelector('.prose').textContent.includes('ở đây!'), null, 'ẩn con trỏ của B vẫn thấy chữ của B'); assert.equal(await seen(), false)
 await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), true)
-await a.click('.switch:has-text("Hiện con trỏ")'); assert.equal(await seen(), false); assert.equal(await a.isDisabled('[data-k="0"]'), true)
+await a.click('.switch:has([data-k=all])'); assert.equal(await seen(), false); assert.equal(await a.isDisabled('[data-k="0"]'), true)
 assert.equal(await a.evaluate(() => JSON.parse(localStorage['studydocs-carets']).on), false)
-await a.click('.switch:has-text("Hiện con trỏ")'); assert.equal(await seen(), true); await a.keyboard.press('Escape'); ok('bật/tắt con trỏ từng người và tất cả')
+await a.click('.switch:has([data-k=all])'); assert.equal(await seen(), true); await a.keyboard.press('Escape'); ok('bật/tắt con trỏ từng người và tất cả')
 
 // ảnh to (nhiễu màu, khó nén) -> phải nhỏ hơn ngân sách rồi sang được B
 const paste = (p, kind) => p.evaluate(async (kind) => {
@@ -68,27 +74,49 @@ await until(a, () => document.querySelector('.prose table')?.textContent.include
 await a.waitForTimeout(200); await a.keyboard.press('Control+Home'); await a.waitForTimeout(200); await a.selectOption('#block', 'h1')
 await until(b, () => document.querySelector('.prose h1') && !document.querySelector('#outline').hidden, null, 'tiêu đề và mục lục sang B')
 await a.click('[data-cmd=more]'); await shot(a, '2-menu')
-await a.click('text=Đổi phông chữ'); await a.click('.dd-item:has-text("Georgia")'); ok('menu phông chữ lồng nhau mở được')
-await a.keyboard.press('Control+k'); await a.waitForSelector('dialog[open]'); await shot(a, '3-hop-thoai'); await a.keyboard.press('Escape')
+await a.keyboard.press('Escape'); await a.waitForTimeout(400); await a.keyboard.press('Home'); await a.waitForTimeout(200); await a.keyboard.press('Shift+End'); await a.waitForTimeout(400); await a.click('[data-cmd=font]'); await shot(a, '2b-phong-chu'); await a.click('.dd-item:has-text("Lora")')
+await until(a, () => document.querySelector('#font-name').textContent === 'Lora' && document.fonts.check('16px Lora', 'ế'), null, 'đổi phông đóng gói sẵn')
+// công thức: gõ $...$ và $$...$$, sửa bằng hộp thoại
+await a.click('.prose h1'); await a.keyboard.press('End'); await a.keyboard.press('Enter'); await a.keyboard.type('Giá $5 và $6 nhé. Lực $F=ma$ đúng'); await a.keyboard.press('Enter')
+await a.keyboard.type('$$E=mc^2$$'); await a.keyboard.type('Dưới công thức')
+await until(b, () => document.querySelector('[data-type=inline-math] .katex') && document.querySelector('[data-type=block-math] .katex-display'), null, 'công thức sang B')
+assert.equal(await b.$$eval('[data-type$=math]', (x) => x.map((e) => e.dataset.latex ?? '').join('|')).then(() => b.evaluate(() => { const r = []; editor.state.doc.descendants((n) => { if (n.attrs.latex) r.push(n.attrs.latex) }); return r.join('|') })), 'F=ma|E=mc^2')
+assert.ok(await b.evaluate(() => editor.getText().includes('Giá $5 và $6 nhé'))); ok('dấu $ chỉ tiền không bị hiểu nhầm')
+await a.click('[data-type=block-math]'); await a.fill('.math-dialog textarea', 'E=\\frac{1}{2}mv^2'); await shot(a, '3a-cong-thuc'); await a.keyboard.press('Enter')
+await until(b, () => { let x; editor.state.doc.descendants((n) => { if (n.type.name === 'blockMath') x = n.attrs.latex }); return x === 'E=\\frac{1}{2}mv^2' }, null, 'bấm công thức để sửa, B thấy bản mới')
+// thẻ
+await a.click('#tags .tag >> nth=-1'); await a.fill('dialog input[name=tags]', 'cơ học, #thi'); await a.keyboard.press('Enter')
+await until(b, () => document.querySelector('#tags').textContent.includes('#cơ học') && document.querySelector('#tags').textContent.includes('#thi') && document.querySelector('.tags .subject').textContent === 'Vật lý', null, 'môn và thẻ sang B')
+await a.click('.prose h1'); await a.keyboard.press('Control+Shift+k'); await a.waitForSelector('dialog[open]'); await shot(a, '3-hop-thoai'); await a.keyboard.press('Escape')
 await shot(a, '4-soan-thao'); await shot(b, '5-may-b')
 
 // về danh sách rồi mở lại
-await a.click('.doc-head a'); await a.waitForSelector('.doc a:has-text("Ôn tập chương 3")'); await shot(a, '6-danh-sach')
-await b.click('.doc-head a'); await b.waitForSelector('.docs')
+await a.click('#crumb a'); await a.waitForSelector('.cover'); await a.waitForSelector('.doc a:has-text("Ôn tập chương 3")'); await a.click('.doc [data-pin]'); await shot(a, '6a-mon')
+await a.click('.brand'); await a.waitForSelector('#pins a:has-text("Ôn tập chương 3")'); ok('ghim hiện ở thư viện'); await shot(a, '6-thu-vien')
+await b.click('.brand'); await b.waitForSelector('.docs'); await until(b, () => document.querySelector('#pins a'), null, 'ghim sang B')
+// tra cứu: không dấu, bấm phím, nhảy tới đúng đoạn
+await b.keyboard.press('Control+k'); await b.waitForSelector('.finder'); await b.keyboard.type('binh go o day')
+await until(b, () => document.querySelector('#found .f-hit mark'), null, 'Ctrl+K gõ không dấu vẫn ra'); await shot(b, '6b-tra-cuu')
+await b.keyboard.press('ArrowDown'); await b.keyboard.press('Enter'); await b.waitForSelector('.flash', { timeout: 30000 }); assert.ok(await b.evaluate(() => editor.state.selection.$from.parent.textContent.includes('Bình gõ ở đây'))); ok('mở đúng đoạn tìm thấy'); await shot(b, '6c-nhay-toi')
+await b.click('.brand'); await b.waitForSelector('.docs')
 await a.click('.doc a:has-text("Ôn tập chương 3")')
 await until(a, () => document.querySelector('.prose img[src]') && document.querySelector('.prose').textContent.includes('Bình gõ ở đây'), null, 'mở lại vẫn đủ chữ và ảnh')
 await a.setViewportSize({ width: 390, height: 780 }); await shot(a, '7-hep')
 assert.equal(await a.evaluate(() => document.documentElement.scrollWidth > innerWidth), false); ok('màn hình hẹp không tràn ngang')
 // sáng/tối và ngôn ngữ, nhớ qua lần tải lại
-await a.setViewportSize({ width: 1280, height: 860 }); const bg = () => a.evaluate(() => getComputedStyle(document.querySelector('.page')).backgroundColor)
-const light = await bg(); await a.click('#theme'); assert.notEqual(await bg(), light); for (const f of [() => a.click('.prose h1'), () => a.keyboard.press('Home'), () => a.keyboard.press('Shift+End')]) { await f(); await a.waitForTimeout(400) }
+await a.setViewportSize({ width: 1280, height: 860 }); const bg = () => a.evaluate(() => getComputedStyle(document.querySelector('.paper')).backgroundColor)
+const light = await bg(); const setting = async (p, sel) => { await p.click('#settings'); await p.click(`label:has(${sel})`); await p.keyboard.press('Escape') }; await setting(a, '#theme'); assert.notEqual(await bg(), light); for (const f of [() => a.click('.prose h1'), () => a.keyboard.press('Home'), () => a.keyboard.press('Shift+End')]) { await f(); await a.waitForTimeout(400) }
 await a.click('[data-cmd=color]'); await a.click('.sw[data-c="#000000"]')
 const lum = (c) => { const [r, g, b] = c.match(/\d+/g).map(Number); return (r * 3 + g * 6 + b) / 10 }
 assert.ok(lum(await a.evaluate(() => getComputedStyle(document.querySelector('.prose h1 span')).color)) > 150); ok('chữ tô đen vẫn đọc được trên nền tối')
 await shot(a, '8-toi')
-await a.click('.doc-head a'); await a.click('#lang'); await a.waitForSelector('text=New document'); await shot(a, '9-en-toi')
-await a.reload(); await a.waitForSelector('text=New document'); assert.equal(await a.evaluate(() => document.documentElement.dataset.theme + document.documentElement.lang), 'darken'); ok('nhớ ngôn ngữ và nền tối sau khi tải lại')
-await a.click('.doc a'); await a.waitForSelector('.prose'); await a.click('[data-cmd=more]'); await shot(a, '10-en-menu')
-assert.equal(await a.evaluate(() => /[À-ỹđĐ]/.test([...document.querySelectorAll('.toolbar, .dropdown, .doc-head .icon-btn, .status, .count')].map((e) => e.textContent + e.title + [...e.querySelectorAll('[title]')].map((x) => x.title)).join(''))), false); ok('bản tiếng Anh không sót tiếng Việt')
+await a.click('.brand'); await shot(a, '9a-toi'); await a.click('#settings'); await a.selectOption('#lang', 'en'); await a.waitForSelector('dialog h2:has-text("Settings")'); await shot(a, '9c-cai-dat'); await a.keyboard.press('Escape'); await a.waitForSelector('text=New page'); await shot(a, '9-en-toi')
+// ẩn viên trạng thái: chỉ trong Phòng học, nhớ qua lần tải lại
+assert.equal(await a.isVisible('#pill'), true); assert.equal(await a.isVisible('#room-dot'), false); await setting(a, '#pill-switch'); assert.equal(await a.isVisible('#pill'), false); assert.equal(await a.isVisible('#room-dot'), true); await a.reload(); await a.waitForSelector('#shelf .book'); assert.equal(await a.isVisible('#pill'), false); ok('ẩn viên Bluetooth trong Cài đặt, vẫn nhớ')
+await a.click('nav a[href="#/room"]'); await a.waitForSelector('#people-list'); await shot(a, '9b-phong-toi')
+await a.click('.brand'); await a.waitForSelector('.docs')
+await a.reload(); await a.waitForSelector('text=New page'); assert.equal(await a.evaluate(() => document.documentElement.dataset.theme + document.documentElement.lang), 'darken'); ok('nhớ ngôn ngữ và nền tối sau khi tải lại')
+await a.click('.doc a[href^="#/d/"]'); await a.waitForSelector('.prose'); await a.click('[data-cmd=more]'); await shot(a, '10-en-menu')
+assert.equal(await a.evaluate(() => /[À-ỹđĐ]/.test([...document.querySelectorAll('#side > :not(.me-btn, #side-subjects), .toolbar, .dropdown, .doc-head .icon-btn, .status, .count')].map((e) => e.textContent + e.title + [...e.querySelectorAll('[title]')].map((x) => x.title)).join(''))), false); ok('bản tiếng Anh không sót tiếng Việt')
 console.log(errors.length ? 'LỖI CONSOLE:\n' + [...new Set(errors)].join('\n') : 'Không có lỗi console')
 await browser.close(); process.exit(errors.length ? 1 : 0)

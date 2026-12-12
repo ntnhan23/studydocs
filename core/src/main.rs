@@ -3,11 +3,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ble;
 mod hub;
+mod library;
 mod window;
 mod wire;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -100,16 +101,49 @@ async fn info(State(app): Ctx) -> Json<Value> {
 async fn docs(State(app): Ctx) -> Json<Value> {
     Json(json!(app.hub().list()))
 }
+/// Chờ chủ phòng trả lời một việc
+async fn from_host(rx: tokio::sync::oneshot::Receiver<Value>, secs: u64) -> Result<Value, String> {
+    match tokio::time::timeout(Duration::from_secs(secs), rx).await {
+        Ok(Ok(m)) => Ok(m),
+        _ => Err("Chủ phòng không trả lời. Thử lại sau.".into()),
+    }
+}
 async fn del(State(app): Ctx, Path(id): Path<String>) -> Response {
     let remote = app.hub().delete_remote(&id);
     if let Some(rx) = remote {
-        match tokio::time::timeout(Duration::from_secs(15), rx).await {
-            Ok(Ok(m)) if m["ok"] == true => {}
-            Ok(Ok(m)) => return reply(Err(m["error"].as_str().unwrap_or("Không xoá được").into())),
-            _ => return reply(Err("Chủ phòng không trả lời. Thử lại sau.".into())),
+        match from_host(rx, 15).await {
+            Ok(m) if m["ok"] == true => {}
+            Ok(m) => return reply(Err(m["error"].as_str().unwrap_or("Không xoá được").into())),
+            Err(e) => return reply(Err(e)),
         }
     }
     reply(app.hub().delete_local(&id).map(|_| json!({"ok": true})).map_err(String::from))
+}
+/// Đổi môn/thẻ: {"subject": "...", "add": [...], "remove": [...]}
+async fn set_meta(State(app): Ctx, Path(id): Path<String>, Json(patch): Json<Value>) -> Response {
+    let remote = app.hub().set_meta_remote(&id, &patch);
+    reply(match remote {
+        Some(rx) => from_host(rx, 15).await.and_then(|m| if m["ok"] == true { Ok(json!({"ok": true})) } else { Err(m["error"].as_str().unwrap_or("Không đổi được").into()) }),
+        None => app.hub().set_meta(&id, &patch).map(|_| json!({"ok": true})).map_err(String::from),
+    })
+}
+/// Tìm trên máy này; đang ở phòng người khác thì tìm cả kho của chủ phòng. `partial` = chủ phòng không kịp trả lời.
+async fn search(State(app): Ctx, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let q = q.get("q").map(String::as_str).unwrap_or("").trim().to_string();
+    if q.is_empty() { return Json(json!({"docs": [], "partial": false})) }
+    let remote = app.hub().search_remote(&q);
+    let (mut docs, mut partial) = (vec![], false);
+    if let Some(rx) = remote {
+        match from_host(rx, 6).await {
+            Ok(m) => docs = m["docs"].as_array().cloned().unwrap_or_default(),
+            Err(_) => partial = true,
+        }
+    }
+    for d in app.hub().search(&q) {
+        if !docs.iter().any(|x| x["id"] == d["id"]) { docs.push(d) }
+    }
+    library::rank(&mut docs);
+    Json(json!({"docs": docs, "partial": partial}))
 }
 async fn host(State(app): Ctx) -> Response {
     ble::become_host(&app).await;
@@ -346,6 +380,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
     let router = Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/info", get(info)).route("/api/docs", get(docs)).route("/api/docs/{id}", delete(del))
+        .route("/api/docs/{id}/meta", post(set_meta)).route("/api/search", get(search))
         .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave))
         .route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
     let router = if app.cfg.debug_bus { router.route("/busdebug", get(busdebug)) } else { router };

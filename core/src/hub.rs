@@ -1,6 +1,7 @@
 //! Giữ tài liệu (CRDT Yjs), lưu xuống ổ cứng và chuyển thay đổi giữa các bên:
 //! cửa sổ giao diện trên máy này (WebSocket), các máy khách Bluetooth (khi làm chủ phòng),
 //! và chủ phòng (khi làm khách).
+use crate::library::{self, Info, Meta};
 use crate::wire::*;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{mpsc, oneshot, Notify};
 use yrs::updates::{decoder::Decode, encoder::Encode};
-use yrs::{Doc, Map, ReadTxn, StateVector, Transact, Update};
+use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 const SESSION_TIMEOUT: Duration = Duration::from_secs(20);
 /// Payload lớn nhất vừa một gói LE (251 byte) khi hai bên thương lượng được MTU lớn
@@ -64,7 +65,7 @@ struct Link {
 pub struct Hub {
     dir: PathBuf,
     rooms: HashMap<String, Room>,
-    titles: HashMap<String, (SystemTime, u64, String)>,
+    index: HashMap<String, (SystemTime, u64, Info)>, // chữ của các tài liệu không mở, đọc lại khi file đổi
     next_conn: u64,
     pub host_name: String,
     pub role: Role,
@@ -85,9 +86,14 @@ pub fn valid_id(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
-fn title_of(doc: &Doc) -> String {
-    let txn = doc.transact();
-    txn.get_map("meta").and_then(|m| m.get(&txn, "title")).map(|v| v.to_string(&txn)).unwrap_or_default()
+fn entry(id: &str, m: &Meta, updated: SystemTime, online: usize) -> Value {
+    let mut v = json!({"id": id, "title": m.title, "updatedAt": millis(updated), "online": online});
+    // để trống thì không gửi, đỡ tốn sóng
+    if !m.subject.is_empty() { v["subject"] = json!(m.subject) }
+    if !m.tags.is_empty() { v["tags"] = json!(m.tags) }
+    if !m.by.is_empty() { v["by"] = json!(m.by) }
+    if m.pin { v["pin"] = json!(true) }
+    v
 }
 fn load(bytes: &[u8]) -> Result<Doc, String> {
     let doc = Doc::new();
@@ -107,7 +113,7 @@ impl Hub {
         Ok(Self {
             dir,
             rooms: HashMap::new(),
-            titles: HashMap::new(),
+            index: HashMap::new(),
             next_conn: 1,
             host_name,
             role: Role::None,
@@ -174,33 +180,66 @@ impl Hub {
         }
     }
 
-    fn local_docs(&mut self) -> Vec<Value> {
+    /// Cập nhật `index` theo ổ cứng, trả về (mã, giờ sửa) của mọi file tài liệu
+    fn scan_files(&mut self) -> Vec<(String, SystemTime)> {
         let mut out = vec![];
-        let mut seen = HashSet::new();
         for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let Some(id) = name.strip_suffix(".ydoc").filter(|i| valid_id(i)) else { continue };
+            let Some(id) = name.strip_suffix(".ydoc").filter(|i| valid_id(i) && !i.starts_with('_')) else { continue }; // "_..." là dữ liệu chung của nhóm, không phải bài ghi
             let Ok(md) = e.metadata() else { continue };
             let (mtime, len) = (md.modified().unwrap_or(SystemTime::now()), md.len());
-            let title = if let Some(r) = self.rooms.get(id) {
-                title_of(&r.doc)
-            } else if let Some((_, _, t)) = self.titles.get(id).filter(|(m, l, _)| *m == mtime && *l == len) {
-                t.clone()
-            } else {
-                let t = std::fs::read(e.path()).ok().and_then(|b| load(&b).ok()).map(|d| title_of(&d)).unwrap_or_default();
-                self.titles.insert(id.into(), (mtime, len, t.clone()));
-                t
-            };
-            seen.insert(id.to_string());
-            out.push(json!({"id": id, "title": title, "updatedAt": millis(mtime), "online": self.online(id)}));
+            let fresh = self.index.get(id).is_some_and(|(m, l, _)| *m == mtime && *l == len);
+            if !fresh && !self.rooms.contains_key(id) {
+                let read = || Some(library::info_of(&std::fs::read(e.path()).ok().and_then(|b| load(&b).ok())?));
+                let info = std::panic::catch_unwind(read).ok().flatten().unwrap_or_default();
+                self.index.insert(id.into(), (mtime, len, info));
+            }
+            out.push((id.to_string(), mtime));
         }
+        self.index.retain(|id, _| out.iter().any(|(o, _)| o == id));
+        // tài liệu vừa tạo, chưa kịp ghi xuống ổ cứng
         for (id, r) in &self.rooms {
-            if !seen.contains(id) && r.doc.transact().state_vector() != StateVector::default() {
-                out.push(json!({"id": id, "title": title_of(&r.doc), "updatedAt": millis(SystemTime::now()), "online": self.online(id)}));
+            if !id.starts_with('_') && r.doc.transact().state_vector() != StateVector::default() && !out.iter().any(|(o, _)| o == id) {
+                out.push((id.clone(), SystemTime::now()));
             }
         }
+        out
+    }
+    fn local_docs(&mut self) -> Vec<Value> {
+        let mut out: Vec<_> = self.scan_files().into_iter().map(|(id, at)| {
+            let meta = match self.rooms.get(&id) {
+                Some(r) => library::meta_of(&r.doc),
+                None => self.index.get(&id).map(|i| i.2.meta.clone()).unwrap_or_default(),
+            };
+            entry(&id, &meta, at, self.online(&id))
+        }).collect();
         out.sort_by_key(|d| std::cmp::Reverse(d["updatedAt"].as_u64()));
         out
+    }
+    /// Tìm trong mọi tài liệu nằm trên máy này
+    pub fn search(&mut self, query: &str) -> Vec<Value> {
+        let files = self.scan_files();
+        let open: HashMap<&String, Info> = self.rooms.iter().map(|(id, r)| (id, library::info_of(&r.doc))).collect();
+        let docs = files.iter().filter_map(|(id, at)| {
+            let info = open.get(id).or_else(|| self.index.get(id).map(|i| &i.2))?;
+            Some((entry(id, &info.meta, *at, self.online(id)), info))
+        });
+        library::search(docs, query)
+    }
+    /// Đổi môn/thẻ của một tài liệu trên máy này rồi báo cho mọi người đang mở nó
+    pub fn set_meta(&mut self, id: &str, patch: &Value) -> Result<(), &'static str> {
+        if !valid_id(id) || id.starts_with('_') || !(self.rooms.contains_key(id) || self.file(id).exists()) {
+            return Err("Không có tài liệu này");
+        }
+        let r = self.room(id);
+        library::set_meta(&r.doc, patch);
+        r.idle_since = Instant::now();
+        let deltas = std::mem::take(&mut *r.delta.lock().unwrap_or_else(|e| e.into_inner()));
+        r.dirty |= !deltas.is_empty();
+        for d in deltas {
+            self.broadcast(id, sync_msg(UPDATE, &d), 0);
+        }
+        Ok(())
     }
     fn online(&self, id: &str) -> usize {
         self.rooms.get(id).map_or(0, |r| r.conns.values().filter(|c| !matches!(c.kind, Kind::Uplink)).count())
@@ -223,7 +262,7 @@ impl Hub {
     }
 
     pub fn delete_local(&mut self, id: &str) -> Result<(), &'static str> {
-        if !valid_id(id) {
+        if !valid_id(id) || id.starts_with('_') {
             return Err("Mã tài liệu không hợp lệ");
         }
         if self.rooms.get(id).is_some_and(|r| !r.conns.is_empty()) {
@@ -237,18 +276,31 @@ impl Hub {
         }
         Ok(())
     }
-    /// Khi đang ở phòng người khác: nhờ chủ phòng xoá. None = tài liệu không có bên chủ phòng.
+    /// Nhờ chủ phòng làm một việc và chờ trả lời
+    fn ask_host(&mut self, mut m: Value) -> oneshot::Receiver<Value> {
+        let (tx, rx) = oneshot::channel();
+        self.link.next_rpc += 1;
+        let n = self.link.next_rpc;
+        self.link.waiters.insert(n, tx);
+        m["n"] = json!(n);
+        self.send_up(0, m.to_string().into_bytes());
+        rx
+    }
+    fn at_host(&self, id: &str) -> bool {
+        self.role == Role::Client && self.link.connected && self.link.docs.iter().any(|d| d["id"] == id)
+    }
+    /// Các việc dưới đây trả None khi không phải việc của chủ phòng (cứ làm trên máy này)
     pub fn delete_remote(&mut self, id: &str) -> Option<oneshot::Receiver<Value>> {
-        let there = self.role == Role::Client && self.link.connected && self.link.docs.iter().any(|d| d["id"] == id);
-        there.then(|| {
-            let (tx, rx) = oneshot::channel();
-            self.link.next_rpc += 1;
-            let n = self.link.next_rpc;
-            self.link.waiters.insert(n, tx);
+        self.at_host(id).then(|| {
             self.link.docs.retain(|d| d["id"] != id);
-            self.send_up(0, json!({"t": "del", "n": n, "id": id}).to_string().into_bytes());
-            rx
+            self.ask_host(json!({"t": "del", "id": id}))
         })
+    }
+    pub fn set_meta_remote(&mut self, id: &str, patch: &Value) -> Option<oneshot::Receiver<Value>> {
+        self.at_host(id).then(|| self.ask_host(json!({"t": "meta", "id": id, "patch": patch})))
+    }
+    pub fn search_remote(&mut self, query: &str) -> Option<oneshot::Receiver<Value>> {
+        (self.role == Role::Client && self.link.connected).then(|| self.ask_host(json!({"t": "find", "q": query})))
     }
 
     // ---------------------------------------------------------------- gửi
@@ -488,6 +540,14 @@ impl Hub {
                 let r = self.delete_local(m["id"].as_str().unwrap_or(""));
                 self.ctrl(sid, json!({"t": "del", "n": m["n"], "ok": r.is_ok(), "error": r.err()}));
             }
+            "meta" => {
+                let r = self.set_meta(m["id"].as_str().unwrap_or(""), &m["patch"]);
+                self.ctrl(sid, json!({"t": "meta", "n": m["n"], "ok": r.is_ok(), "error": r.err()}));
+            }
+            "find" => {
+                let docs = self.search(m["q"].as_str().unwrap_or(""));
+                self.ctrl(sid, json!({"t": "find", "n": m["n"], "docs": docs}));
+            }
             "ping" => self.ctrl(sid, json!({"t": "pong"})),
             "slow" => self.slow_down(),
             "miss" => {
@@ -610,7 +670,7 @@ impl Hub {
                     }
                     "hello" => self.peer_name = m["name"].as_str().map(String::from),
                     "list" => self.link.docs = m["docs"].as_array().cloned().unwrap_or_default(),
-                    "del" => {
+                    "del" | "meta" | "find" => {
                         if let Some(w) = m["n"].as_u64().and_then(|n| self.link.waiters.remove(&n)) {
                             let _ = w.send(m);
                         }
@@ -924,5 +984,39 @@ mod tests {
         assert_eq!(text(&mut h, "hong"), "vẫn chạy");
         assert!(std::fs::read_dir(&h.dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".hong-")));
         assert!(!valid_id("../x") && !valid_id("") && valid_id("abc-1_Z"));
+    }
+
+    #[test]
+    fn search_and_labels_reach_every_machine() {
+        let (mut h, mut a, mut b) = (hub("CHU"), hub("A"), hub("B"));
+        h.set_role(Role::Host, "on");
+        let put = |h: &mut Hub, id: &str, title: &str, text: &str| {
+            let d = library::tests::sample(title, &[("paragraph", text)]);
+            std::fs::write(h.file(id), d.transact().encode_state_as_update_v1(&StateVector::default())).unwrap();
+        };
+        put(&mut h, "sinh", "Quang hợp", "Diệp lục hấp thụ ánh sáng");
+        put(&mut a, "rieng", "Ghi chú riêng", "ánh sáng trắng");
+        join(&mut a);
+        join(&mut b);
+        let _ub = ui(&mut b, "sinh"); // B đang mở tài liệu đó
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        // A nhờ chủ phòng gắn môn và thẻ dù chưa từng mở tài liệu
+        let mut rx = a.set_meta_remote("sinh", &json!({"subject": "Sinh học", "add": ["ôn thi"]})).unwrap();
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!(rx.try_recv().unwrap()["ok"], true);
+        assert_eq!(library::meta_of(&b.room("sinh").doc).tags, ["ôn thi"]);
+        assert_eq!(h.list()[0]["subject"], "Sinh học");
+        // tìm bên chủ phòng và tìm trên máy mình
+        let mut rx = a.search_remote("sinh hoc anh sang").unwrap();
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!(rx.try_recv().unwrap()["docs"][0]["id"], "sinh");
+        assert_eq!(a.search("anh sang")[0]["id"], "rieng");
+        // thẻ còn nguyên sau khi lưu và mở lại; file đổi thì tìm ra chữ mới
+        h.save_all();
+        let mut again = Hub::new(h.dir.clone(), "CHU".into()).unwrap();
+        assert_eq!(again.search("on thi").len(), 1);
+        put(&mut again, "sinh", "Quang hợp", "nội dung dài hơn hẳn: lục lạp");
+        assert_eq!(again.search("luc lap").len(), 1);
+        assert!(again.set_meta("khong-co", &json!({})).is_err() && again.set_meta("../x", &json!({})).is_err());
     }
 }

@@ -13,6 +13,7 @@ serde_json = "1.0.157"
 tao = "0.38"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "io-util"] }
 tokio-tungstenite = "0.29"
+unicode-normalization = "0.1.26"
 uuid = { version = "1", features = ["v4"] }
 wry = "0.58"
 yrs = { version = "0.28.2", features = ["sync"] }

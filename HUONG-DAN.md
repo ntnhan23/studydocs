@@ -17,17 +17,29 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 ## Ghi chung
 
 1. Cả nhóm bật Bluetooth, mở app và ghi tên mình.
-2. **Một** máy bấm **Tạo phòng**. Nên chọn máy pin khoẻ và ngồi giữa nhóm. Máy này phải mở suốt buổi.
-3. Các máy còn lại bấm **Vào phòng**, chờ khoảng 5 giây rồi chọn tên máy chủ phòng. Không cần ghép đôi trong cài đặt Bluetooth.
-4. Bấm **Tài liệu mới**, hoặc mở tài liệu trong danh sách. Ai gõ gì, cả nhóm cùng thấy.
+2. **Một** máy mở **Phòng học**, bấm **Tạo phòng**. Nên chọn máy pin khoẻ và ngồi giữa nhóm. Máy này phải mở suốt buổi.
+3. Các máy còn lại mở **Phòng học**, bấm **Vào phòng**, chờ khoảng 5 giây rồi chọn tên máy chủ phòng. Không cần ghép đôi trong cài đặt Bluetooth.
+4. Bấm **Trang mới**, hoặc mở một trang trong danh sách. Ai gõ gì, cả nhóm cùng thấy.
 
-Trong tài liệu có định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh bằng Ctrl+V. Menu ba chấm ở góc phải có in/lưu PDF, tải về HTML và tải về file chữ. Nút hình con trỏ ở góc phải để ẩn/hiện con trỏ của người khác: một công tắc chung và một công tắc cho từng người. Nó chỉ đổi trên máy bạn và được nhớ cho lần sau. Trang đầu có nút đổi tiếng Việt/Anh và nền sáng/tối.
+Trong trang có định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh bằng Ctrl+V. Menu ba chấm ở góc phải có in/lưu PDF, tải về HTML và tải về file chữ. Nút hình con trỏ ở góc phải để ẩn/hiện con trỏ của người khác: một công tắc chung và một công tắc cho từng người. Nó chỉ đổi trên máy bạn và được nhớ cho lần sau. Bấm tên bạn ở góc dưới bên trái để mở **Cài đặt**: đổi tên, tiếng Việt/Anh, nền sáng/tối, ẩn/hiện trạng thái Bluetooth và con trỏ.
 
 Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi gộp phần của mọi người.
 
+## Xếp và tra cứu bài
+
+- **Môn học:** bấm dấu cộng cạnh "Môn học" để thêm một cuốn vở. Mở cuốn vở rồi bấm **Trang mới** thì trang nằm luôn trong môn đó. Màu vở đổi được, cả nhóm cùng thấy.
+- **Thẻ và ghim:** mỗi trang gắn được nhiều thẻ (ví dụ #thi, #chương3). Trang ghim nằm ở Tổng quan. Ghim và thẻ là chung cho cả nhóm.
+- **Tra cứu:** bấm **Ctrl+K** ở bất kỳ đâu. App tìm trong tên, môn, thẻ, nội dung và công thức của mọi trang. Gõ không dấu cũng ra. Dùng phím mũi tên và Enter để mở đúng đoạn. Khi đang ở trong phòng, app tìm cả ở máy chủ phòng.
+
+## Công thức và phông chữ
+
+- Gõ `$F=ma$` để có công thức trong dòng. Gõ `$$E=mc^2$$` ở đầu dòng để có công thức nằm riêng. Hoặc bấm nút Σ, có xem trước. Bấm vào công thức để sửa.
+- Nút phông chữ có 13 phông đóng gói sẵn, máy nào mở cũng giống nhau. Nhóm "Phông của máy" ở dưới thì máy khác có thể không có.
+- Chèn liên kết: **Ctrl+Shift+K**.
+
 ## Chưa cài app mà vẫn muốn vào phòng
 
-Mở file `StudyDocs.html` bằng Chrome hoặc Edge, rồi bấm **Vào phòng**. Cách này chỉ vào phòng được, không tạo phòng được. Trên Linux, Chrome thường cần bật `chrome://flags/#enable-experimental-web-platform-features`.
+Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồi bấm **Vào phòng**. Cách này chỉ vào phòng được, không tạo phòng được. Trên Linux, Chrome thường cần bật `chrome://flags/#enable-experimental-web-platform-features`.
 
 ## Giới hạn nên biết
 

@@ -1,0 +1,458 @@
+// Trang soạn thảo một tài liệu (TipTap + Yjs)
+import { Editor } from '@tiptap/core'
+import StarterKit from '@tiptap/starter-kit'
+import Collaboration from '@tiptap/extension-collaboration'
+import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
+import Image from '@tiptap/extension-image'
+import { TextStyle, Color, FontFamily, FontSize, BackgroundColor } from '@tiptap/extension-text-style'
+import TextAlign from '@tiptap/extension-text-align'
+import Highlight from '@tiptap/extension-highlight'
+import { TableKit } from '@tiptap/extension-table'
+import { TaskList, TaskItem } from '@tiptap/extension-list'
+import Placeholder from '@tiptap/extension-placeholder'
+import Subscript from '@tiptap/extension-subscript'
+import Superscript from '@tiptap/extension-superscript'
+import * as Y from 'yjs'
+import { IndexeddbPersistence } from 'y-indexeddb'
+import { icon } from './icons.js'
+import { net } from './net.js'
+import { prefs, t } from './prefs.js'
+import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
+import { lib, setMeta, askLabels } from './lib.js'
+import { caretSwitches } from './carets.js'
+import { mathExtensions, insertMath, mathToHTML, mathText } from './math.js'
+import { roomState, transferText, takeJump, takeFresh, toggleSide } from './app.js'
+import PACKED_FONTS from './fonts.json'
+
+// Ảnh đi qua Bluetooth rất chậm (vài chục KB mỗi giây) nên ép ảnh về dưới khoảng 120 KB:
+// thử lần lượt cạnh dài và chất lượng nhỏ dần tới khi vừa.
+const IMG_BUDGET = 120 * 1024
+const readDataURL = (file) => new Promise((resolve, reject) => {
+  const r = new FileReader(); r.onerror = () => reject(r.error); r.onload = () => resolve(r.result); r.readAsDataURL(file)
+})
+async function compressImage (file) {
+  const original = await readDataURL(file)
+  const img = new window.Image()
+  img.src = original
+  try { await img.decode() } catch { throw new Error(t('Không đọc được ảnh này. Thử ảnh PNG hoặc JPG.')) }
+  if (original.length <= IMG_BUDGET / 2) return original // ảnh đã nhỏ (kể cả GIF động) thì giữ nguyên
+  const W = img.naturalWidth || 800; const H = img.naturalHeight || 600
+  const c = document.createElement('canvas'); let best = original
+  for (const [side, q] of [[1100, 0.75], [1100, 0.55], [900, 0.55], [700, 0.5], [500, 0.45]]) {
+    const k = Math.min(1, side / Math.max(W, H))
+    c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k))
+    const ctx = c.getContext('2d')
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height)
+    ctx.drawImage(img, 0, 0, c.width, c.height)
+    let out = c.toDataURL('image/webp', q)
+    if (!out.startsWith('data:image/webp')) out = c.toDataURL('image/jpeg', q)
+    if (out.length < best.length) best = out
+    if (best.length <= IMG_BUDGET) break
+  }
+  return best
+}
+
+async function insertImages (editor, files, pos) {
+  for (const f of files) {
+    if (!f.type.startsWith('image/')) continue
+    try {
+      const src = await compressImage(f)
+      if (editor.isDestroyed) return
+      const chain = editor.chain().focus()
+      if (pos != null) chain.insertContentAt(Math.min(pos, editor.state.doc.content.size), { type: 'image', attrs: { src } })
+      else chain.setImage({ src })
+      chain.run()
+    } catch (e) { await notice(t('Chưa chèn được ảnh'), e.message) }
+  }
+}
+// Dán từ Word/Excel có cả chữ lẫn ảnh chụp của chính nó: ưu tiên chữ. Chỉ lấy ảnh khi không có chữ.
+function imagesToPaste (data) {
+  const files = [...(data?.files || [])].filter((f) => f.type.startsWith('image/'))
+  if (!files.length) return []
+  const html = data.getData('text/html')
+  return html && new DOMParser().parseFromString(html, 'text/html').body.textContent.trim() ? [] : files
+}
+// Ảnh trỏ ra ngoài mạng không tải được (app không dùng mạng) nên bỏ khi dán
+function dropRemoteImages (html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll('img').forEach((i) => { if (!(i.getAttribute('src') || '').startsWith('data:image/')) i.remove() })
+  return doc.body.innerHTML
+}
+
+// Phông gói sẵn (fonts.json) máy nào cũng có; phông dưới đây tuỳ máy, thiếu thì trình duyệt tự thay
+const SYSTEM_FONTS = ['Arial', 'Times New Roman', 'Georgia', 'Verdana', 'Tahoma', 'Courier New', 'Comic Sans MS']
+const TEXT_COLORS = ['#000000', '#434343', '#666666', '#999999', '#cccccc', '#ffffff', '#e6194b', '#f58231', '#ffe119', '#3cb44b', '#4363d8', '#911eb4', '#c5221f', '#b45f06', '#bf9000', '#38761d', '#1155cc', '#741b47']
+const HL_COLORS = ['#fff475', '#ccff90', '#a7ffeb', '#cbf0f8', '#aecbfa', '#d7aefb', '#fdcfe8', '#f28b82', '#fbbc04', '#e8eaed']
+
+export function renderEditor (docId, view) {
+  const ydoc = new Y.Doc()
+  const meta = ydoc.getMap('meta')
+  // App Rust tự lưu xuống ổ cứng. Chỉ khi mở thẳng file HTML mới cần bản sao trong trình duyệt.
+  const local = net.mode === 'ble' ? new IndexeddbPersistence('studydocs-' + docId, ydoc) : null
+  const provider = net.provider(docId, ydoc)
+  const ac = new AbortController() // gỡ mọi trình nghe toàn cục khi rời trang
+
+  view.className = 'doc-view'
+  view.innerHTML = `
+    <div class="doc-head">
+      <button class="icon-btn" id="fold" aria-label="${t('Ẩn/hiện thanh bên')}" title="${t('Ẩn/hiện thanh bên')}">${icon('side')}</button>
+      <p class="crumb" id="crumb"></p>
+      <span id="status" class="status" role="status"></span>
+      <span id="transfer" class="transfer" hidden><span id="transfer-text"></span><progress id="transfer-bar" max="100"></progress></span>
+      <div id="people" class="people"></div>
+      <button class="icon-btn" id="carets" aria-label="${t('Con trỏ của người khác')}" title="${t('Con trỏ của người khác')}">${icon('cursor', 20)}</button>
+      <button class="icon-btn" data-menu="file" aria-label="${t('Tuỳ chọn tài liệu')}" title="${t('Tuỳ chọn tài liệu')}">${icon('more', 20)}</button>
+    </div>
+    <div class="toolbar" id="toolbar" role="toolbar" aria-label="${t('Định dạng')}"></div>
+    <div class="workspace">
+      <nav class="outline" aria-label="${t('Mục lục')}"><div id="outline" hidden></div></nav>
+      <div class="canvas">
+        <div class="paper">
+          <input id="title" class="doc-title" placeholder="${t('Chưa đặt tên')}" aria-label="${t('Tên trang')}" spellcheck="false" autocomplete="off">
+          <div class="tags" id="tags"></div>
+          <div id="page" style="position:relative"></div>
+        </div><p class="count" id="count"></p>
+      </div>
+      <aside class="aside"><div id="related" hidden></div></aside>
+    </div>
+    <input type="file" id="file" accept="image/*" multiple hidden>`
+
+  $('#fold').onclick = toggleSide
+  const editor = new Editor({
+    element: $('#page'),
+    extensions: [
+      StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true } }), // undo/redo do Collaboration lo
+      Collaboration.configure({ document: ydoc, field: 'content' }),
+      CollaborationCaret.configure({ provider,
+        user: { name: user.name, color: user.color },
+        render: (u) => { // gắn tên vào để ẩn/hiện theo từng người bằng CSS (xem prefs.js)
+          const caret = document.createElement('span'); caret.className = 'collaboration-carets__caret'; caret.dataset.user = u.name || ''; caret.style.borderColor = u.color
+          const label = document.createElement('div'); label.className = 'collaboration-carets__label'; label.style.backgroundColor = u.color; label.textContent = u.name || t('Không tên')
+          caret.append(label)
+          return caret
+        },
+        selectionRender: (u) => ({ class: 'collaboration-carets__selection', 'data-user': u.name || '', style: `background-color: ${u.color}70` })
+      }),
+      TextStyle, Color, FontFamily, FontSize, BackgroundColor,
+      Highlight.configure({ multicolor: true }),
+      TextAlign.configure({ types: ['heading', 'paragraph'] }),
+      Image.configure({ allowBase64: true, resize: { enabled: true, directions: ['bottom-right', 'bottom-left', 'top-right', 'top-left'], minWidth: 60, minHeight: 40, alwaysPreserveAspectRatio: true } }),
+      TableKit.configure({ table: { resizable: true } }),
+      TaskList, TaskItem.configure({ nested: true }),
+      Subscript, Superscript,
+      ...mathExtensions(() => editor),
+      Placeholder.configure({ placeholder: t('Ghi ở đây. Dán ảnh bằng Ctrl + V.') })
+    ],
+    editorProps: {
+      attributes: { class: 'prose', spellcheck: 'false', 'aria-label': t('Nội dung tài liệu') },
+      transformPastedHTML: dropRemoteImages,
+      handlePaste (view, event) {
+        const files = imagesToPaste(event.clipboardData)
+        if (!files.length) return false
+        event.preventDefault()
+        insertImages(editor, files)
+        return true
+      },
+      handleDrop (view, event) {
+        const files = [...(event.dataTransfer?.files || [])].filter((f) => f.type.startsWith('image/'))
+        if (!files.length) return false
+        event.preventDefault()
+        const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+        insertImages(editor, files, pos)
+        return true
+      }
+    }
+  })
+  window.editor = editor // để kiểm thử
+
+  // ----- Tiêu đề đồng bộ -----
+  const titleEl = $('#title')
+  const labels = () => ({ id: docId, subject: String(meta.get('subject') || ''), tags: [...meta.keys()].filter((k) => k.startsWith('tag:')).map((k) => k.slice(4)).sort() })
+  const drawLabels = () => {
+    const { subject, tags } = labels(); const name = esc(subject || t('Chưa xếp môn'))
+    $('#crumb').innerHTML = `<a href="${esc(subject ? '#/m/' + encodeURIComponent(subject) : '#/')}"><i class="chip ${lib.chalk(subject)}"></i>${subject ? name : t('Thư viện')}</a> / <span>${esc(meta.get('title') || t('Chưa đặt tên'))}</span>`
+    $('#tags').innerHTML = `<button class="tag subject ${lib.chalk(subject)}">${name}</button>${tags.map((x) => `<button class="tag">#${esc(x)}</button>`).join('')}<button class="tag">+ ${t('Môn, thẻ')}</button>`
+  }
+  $('#tags').onclick = (e) => { if (e.target.closest('button')) askLabels(labels()) }
+  const offLib = lib.onChange(() => { drawLabels(); drawRelated() })
+  const syncTitle = (_, txn) => {
+    if (ac.signal.aborted) return
+    const local = txn?.local // chính mình đang gõ
+    const title = meta.get('title') || ''
+    if (titleEl.value !== title && !(local && document.activeElement === titleEl)) titleEl.value = title
+    document.title = (title || t('Chưa đặt tên')) + ' | StudyDocs'
+    drawLabels()
+  }
+  meta.observe(syncTitle)
+  titleEl.addEventListener('input', () => meta.set('title', titleEl.value))
+  titleEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); editor.view.focus(); editor.commands.setTextSelection(1) } })
+  titleEl.addEventListener('blur', () => syncTitle())
+
+  // ----- Người sửa cuối (hiện ở thư viện), ghi tối đa mỗi phút một lần cho đỡ tốn sóng -----
+  let signed = 0
+  const sign = (update, origin, d, txn) => {
+    if (!txn.local || origin === 'by' || !user.name || Date.now() - signed < 60000) return
+    signed = Date.now()
+    if (meta.get('by') !== user.name) queueMicrotask(() => ydoc.transact(() => meta.set('by', user.name), 'by'))
+  }
+  ydoc.on('update', sign)
+
+  // ----- Bài cùng môn hoặc cùng thẻ -----
+  const drawRelated = () => {
+    if (ac.signal.aborted) return
+    const { subject, tags } = labels()
+    const list = lib.docs.filter((d) => d.id !== docId).map((d) => [(subject && d.subject === subject) + (d.tags || []).filter((x) => tags.includes(x)).length * 2, d]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).slice(0, 8)
+    $('#related').hidden = !list.length
+    $('#related').innerHTML = `<h2>${t('Trang liên quan')}</h2>` + list.map(([, d]) => `<a href="#/d/${esc(d.id)}" title="${esc(d.title || '')}">${esc(d.title || t('Chưa đặt tên'))}</a>`).join('')
+  }
+
+  // ----- Trạng thái -----
+  const statusEl = $('#status')
+  const drawStatus = () => {
+    if (ac.signal.aborted) return // đã rời trang, kết nối mới đóng xong
+    const s = net.status
+    let cls = ''; let text = t('Đang mở...')
+    if (!s.alive || (s.role === 'host' && s.ble === 'error') || (s.role === 'client' && !s.connected)) ({ cls, text } = roomState(s))
+    else if (provider.wsconnected && provider.synced) { cls = 'ok'; text = s.role === 'none' ? t('Đã lưu trên máy này') : t('Đã lưu, đang ghi chung') }
+    if (statusEl.textContent !== text) statusEl.textContent = text
+    statusEl.className = 'status ' + cls
+    const p = transferText(s)
+    $('#transfer').hidden = !p
+    if (p) { $('#transfer-text').textContent = p.text; $('#transfer-bar').value = p.value }
+  }
+  provider.on('status', drawStatus); provider.on('sync', drawStatus)
+  const offStatus = net.onStatus(drawStatus); drawStatus()
+
+  // ----- Người đang mở -----
+  const rename = askName
+  const offRename = onRename(() => { if (!editor.isDestroyed) editor.commands.updateUser({ name: user.name, color: user.color }) })
+  const renderPeople = () => {
+    if (ac.signal.aborted) return
+    $('#people').innerHTML = [...provider.awareness.getStates()].filter(([, s]) => s.user)
+      .sort(([a], [b]) => (a === ydoc.clientID) - (b === ydoc.clientID))
+      .map(([id, s]) => {
+        const color = hex(s.user.color); const name = esc(s.user.name || t('Không tên'))
+        return id === ydoc.clientID
+          ? `<button class="avatar" data-me style="background:${color}" title="${t('{name} (bạn). Bấm để đổi tên', { name })}">${esc(initial(s.user.name))}</button>`
+          : `<span class="avatar" style="background:${color}" title="${name}">${esc(initial(s.user.name))}</span>`
+      }).join('')
+  }
+  $('#people').onclick = (e) => { if (e.target.closest('[data-me]')) rename() }
+  provider.awareness.on('change', renderPeople); renderPeople()
+
+  // ----- Bật/tắt con trỏ của người khác -----
+  const readersHere = () => [...new Map([...provider.awareness.getStates()].filter(([id, s]) => s.user && id !== ydoc.clientID).map(([, s]) => [s.user.name || '', { name: s.user.name || '', color: s.user.color }])).values()]
+  const drawCarets = () => {
+    if (ac.signal.aborted) return
+    $('#carets').classList.toggle('off', !prefs.carets.on)
+    const box = $('#caret-menu'); if (box) caretSwitches(box, readersHere(), t('Chưa có ai khác mở tài liệu này.'), drawCarets)
+  }
+  $('#carets').onclick = (e) => popover(e.currentTarget, '<div id="caret-menu" class="caret-menu switches"></div>', drawCarets)
+  provider.awareness.on('change', drawCarets); drawCarets()
+  if (!user.name) rename()
+
+  // ----- Thanh công cụ -----
+  const tb = $('#toolbar')
+  const B = (cmd, ic, title) => `<button class="tb" data-cmd="${cmd}" title="${title}" aria-label="${title}">${icon(ic)}</button>`
+  const SEP = '<span class="sep"></span>'
+  tb.innerHTML = [
+    B('undo', 'undo', t('Hoàn tác (Ctrl+Z)')), B('redo', 'redo', t('Làm lại (Ctrl+Y)')), SEP,
+    `<select id="block" aria-label="${t('Kiểu đoạn')}">
+      <option value="p">${t('Chữ thường')}</option><option value="h1">${t('Tiêu đề 1')}</option><option value="h2">${t('Tiêu đề 2')}</option>
+      <option value="h3">${t('Tiêu đề 3')}</option><option value="h4">${t('Tiêu đề 4')}</option></select>`,
+    `<button class="font" data-cmd="font" title="${t('Phông chữ')}" aria-label="${t('Phông chữ')}"><span id="font-name"></span></button>`,
+    `<input id="size" class="size" inputmode="numeric" aria-label="${t('Cỡ chữ')}" title="${t('Cỡ chữ, gõ số rồi Enter')}">`, SEP,
+    B('bold', 'bold', t('Đậm (Ctrl+B)')), B('italic', 'italic', t('Nghiêng (Ctrl+I)')), B('underline', 'underline', t('Gạch chân (Ctrl+U)')),
+    B('color', 'color', t('Màu chữ')), B('highlight', 'highlight', t('Tô sáng')), SEP,
+    B('bullet', 'bullet', t('Danh sách chấm')), B('ordered', 'numbered', t('Danh sách số')), B('task', 'checklist', t('Việc cần làm')), B('align', 'alignLeft', t('Căn lề')), SEP,
+    B('image', 'image', t('Chèn ảnh (hoặc Ctrl+V)')), B('table', 'table', t('Bảng')), B('link', 'link', t('Liên kết (Ctrl+Shift+K)')), B('math', 'formula', t('Công thức LaTeX')), SEP,
+    B('more', 'more', t('Định dạng khác'))
+  ].join('')
+
+  const ch = () => editor.chain().focus()
+  const listType = () => editor.isActive('taskItem') ? 'taskItem' : 'listItem'
+  const curSize = () => parseFloat(editor.getAttributes('textStyle').fontSize) || 11
+  const setSize = (pt) => { pt = Math.max(6, Math.min(96, Math.round(pt))); ch().setFontSize(pt + 'pt').run() }
+
+  const actions = {
+    undo: () => ch().undo().run(),
+    redo: () => ch().redo().run(),
+    bold: () => ch().toggleBold().run(),
+    italic: () => ch().toggleItalic().run(),
+    underline: () => ch().toggleUnderline().run(),
+    color: (btn) => palette(btn, TEXT_COLORS, (c) => c ? ch().setColor(c).run() : ch().unsetColor().run()),
+    highlight: (btn) => palette(btn, HL_COLORS, (c) => c ? ch().setHighlight({ color: c }).run() : ch().unsetHighlight().run()),
+    link: async () => {
+      const empty = editor.state.selection.empty
+      const r = await dialog({ title: t('Liên kết'), fields: [{ name: 'url', label: t('Địa chỉ (để trống để bỏ liên kết)'), value: editor.getAttributes('link').href || '' }], ok: t('Lưu liên kết') })
+      if (!r) return
+      const url = r.url.trim()
+      if (!url) return ch().extendMarkRange('link').unsetLink().run()
+      const href = /^(https?:|mailto:)/i.test(url) ? url : 'http://' + url
+      if (empty && !editor.isActive('link')) ch().insertContent({ type: 'text', text: url, marks: [{ type: 'link', attrs: { href } }] }).run()
+      else ch().extendMarkRange('link').setLink({ href }).run()
+    },
+    image: () => $('#file').click(),
+    math: () => insertMath(editor),
+    font: (btn) => fontMenu(btn),
+    table: (btn) => tableMenu(btn),
+    align: (btn) => menu(btn, [[t('Căn trái'), 'left'], [t('Căn giữa'), 'center'], [t('Căn phải'), 'right'], [t('Căn đều hai bên'), 'justify']].map(([t, v]) => [t, () => ch().setTextAlign(v).run()])),
+    task: () => ch().toggleTaskList().run(),
+    bullet: () => ch().toggleBulletList().run(),
+    ordered: () => ch().toggleOrderedList().run(),
+    more: (btn) => menu(btn, [
+      [t('Gạch ngang chữ'), () => ch().toggleStrike().run()],
+      [t('Chỉ số trên (x²)'), () => ch().toggleSuperscript().run()],
+      [t('Chỉ số dưới (H₂O)'), () => ch().toggleSubscript().run()],
+      [t('Trích dẫn'), () => ch().toggleBlockquote().run()],
+      [t('Khối code'), () => ch().toggleCodeBlock().run()],
+      [t('Đường kẻ ngang'), () => ch().setHorizontalRule().run()],
+      [t('Thụt vào (trong danh sách)'), () => ch().sinkListItem(listType()).run()],
+      [t('Thụt ra (trong danh sách)'), () => ch().liftListItem(listType()).run()],
+      [t('Chèn ngày giờ'), () => ch().insertContent(new Date().toLocaleString(prefs.locale)).run()],
+      [t('Xoá định dạng'), () => ch().unsetAllMarks().clearNodes().run()]
+    ])
+  }
+  tb.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault() }) // giữ vùng chọn
+  tb.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cmd]'); if (!b) return
+    actions[b.dataset.cmd]?.(b)
+  })
+  $('#block').onchange = (e) => {
+    const v = e.target.value
+    if (v === 'p') ch().setParagraph().run()
+    else ch().setHeading({ level: Number(v[1]) }).run()
+  }
+  $('#size').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setSize(parseFloat(e.target.value) || 11) } })
+  $('#file').onchange = (e) => { insertImages(editor, [...e.target.files]); e.target.value = '' }
+
+  // Phím tắt thêm
+  window.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); actions.link() }
+  }, { signal: ac.signal })
+
+  function fontMenu (anchor) {
+    const it = (f, kind) => `<button class="dd-item" data-f="${esc(f)}" style="font-weight:400;font-family:'${f}'${kind ? ',' + kind : ''}">${esc(f)}</button>`
+    popover(anchor, `<button class="dd-item" data-f="" style="font-weight:400;font-family:'Be Vietnam Pro'">Be Vietnam Pro</button>${PACKED_FONTS.map((f) => it(f.name, f.kind)).join('')}<div class="grid-label">${t('Phông của máy, máy khác có thể không có')}</div>${SYSTEM_FONTS.map((f) => it(f)).join('')}`,
+      (el) => el.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { closePopover(); b.dataset.f ? ch().setFontFamily(b.dataset.f).run() : ch().unsetFontFamily().run() } }))
+  }
+  function palette (anchor, colors, cb) {
+    popover(anchor, `<button class="dd-item" data-c="">${t('Không màu / mặc định')}</button><div class="swatches">${colors.map((c) => `<button class="sw" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>`,
+      (el) => el.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { cb(b.dataset.c); closePopover() }))
+  }
+  function tableMenu (anchor) {
+    if (!editor.isActive('table')) {
+      // lưới chọn kích thước như Google Docs
+      let cells = ''
+      for (let r = 1; r <= 8; r++) for (let c = 1; c <= 10; c++) cells += `<span class="gc" data-r="${r}" data-c="${c}"></span>`
+      popover(anchor, `<div class="grid-label">${t('Chèn bảng')}</div><div class="grid">${cells}</div>`, (el) => {
+        const label = $('.grid-label', el)
+        el.querySelectorAll('.gc').forEach((g) => {
+          g.onmouseenter = () => {
+            const R = +g.dataset.r, C = +g.dataset.c
+            el.querySelectorAll('.gc').forEach((x) => x.classList.toggle('on', +x.dataset.r <= R && +x.dataset.c <= C))
+            label.textContent = `${C} x ${R}`
+          }
+          g.onclick = () => { ch().insertTable({ rows: +g.dataset.r, cols: +g.dataset.c, withHeaderRow: true }).run(); closePopover() }
+        })
+      })
+      return
+    }
+    const items = [
+      ['addRowBefore', t('Chèn hàng phía trên')], ['addRowAfter', t('Chèn hàng phía dưới')], ['addColumnBefore', t('Chèn cột bên trái')], ['addColumnAfter', t('Chèn cột bên phải')],
+      ['deleteRow', t('Xoá hàng')], ['deleteColumn', t('Xoá cột')], ['mergeOrSplit', t('Gộp / tách ô')], ['toggleHeaderRow', t('Bật/tắt hàng tiêu đề')], ['deleteTable', t('Xoá bảng')]
+    ]
+    popover(anchor, items.map(([c, t]) => `<button class="dd-item" data-t="${c}">${t}</button>`).join(''),
+      (el) => el.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { ch()[b.dataset.t]().run(); closePopover() }))
+  }
+
+  // ----- Menu tài liệu -----
+  window.savedNotice = () => notice(t('Đã tải về'), t('File nằm trong thư mục Downloads (Tải về) của máy.')) // app gọi trên macOS/Linux
+  const download = (name, mime, text) => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: mime })); a.download = name; a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  }
+  const fname = () => (meta.get('title') || 'tai-lieu').replace(/[\\/:*?"<>|]+/g, '_')
+  $('[data-menu=file]').onclick = (e) => menu(e.currentTarget, [
+    [t('In hoặc lưu thành PDF'), () => window.ipc ? window.ipc.postMessage('print') : window.print()],
+    [t('Tải về file HTML'), () => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}</style><h1>${esc(meta.get('title') || '')}</h1>${mathToHTML(editor.getHTML())}`)],
+    [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', editor.getText({ blockSeparator: '\n\n', textSerializers: mathText }))],
+    [t('Môn học và thẻ'), () => askLabels(labels())],
+    [meta.get('pin') ? t('Bỏ ghim') : t('Ghim'), () => setMeta(docId, { pin: !meta.get('pin') })],
+    [t('Đổi tên của tôi'), rename]
+  ])
+
+  // ----- Đến từ tra cứu: cuộn tới đoạn tìm thấy (chờ tối đa 15 giây cho nội dung về tới) -----
+  const doJump = async () => {
+    const want = takeJump(docId); if (!want) return
+    for (let i = 0; i < 75 && !ac.signal.aborted; i++, await new Promise((resolve) => setTimeout(resolve, 200))) {
+      let n = 0; let pos = null // thứ tự khối trùng với core/src/library.rs
+      editor.state.doc.descendants((node, p) => {
+        if (['paragraph', 'heading', 'codeBlock', 'blockMath'].includes(node.type.name) && n++ === want.block) pos = p
+        return pos == null
+      })
+      if (pos == null || !provider.synced) continue
+      const el = editor.view.nodeDOM(pos); const flash = document.createElement('div'); flash.className = 'flash'
+      if (editor.state.doc.nodeAt(pos).isTextblock) editor.commands.setTextSelection(pos + 1)
+      el.scrollIntoView({ block: 'center' })
+      const page = $('#page').getBoundingClientRect(); const r = el.getBoundingClientRect()
+      flash.style.top = r.top - page.top - 4 + 'px'; flash.style.height = r.height + 8 + 'px'
+      $('#page').append(flash); setTimeout(() => flash.remove(), 2400)
+      return
+    }
+  }
+  window.addEventListener('studydocs-jump', doJump, { signal: ac.signal }); doJump()
+
+  // ----- Cập nhật trạng thái nút + mục lục + đếm từ -----
+  const updateToolbar = () => {
+    if (ac.signal.aborted) return
+    const is = (n, a) => editor.isActive(n, a)
+    const on = { bold: is('bold'), italic: is('italic'), underline: is('underline'), link: is('link'), task: is('taskList'), bullet: is('bulletList'), ordered: is('orderedList'), table: is('table') }
+    tb.querySelectorAll('[data-cmd]').forEach((b) => b.classList.toggle('active', !!on[b.dataset.cmd]))
+    let blk = 'p'
+    for (let l = 1; l <= 4; l++) if (is('heading', { level: l })) blk = 'h' + l
+    $('#block').value = blk
+    $('#font-name').textContent = (editor.getAttributes('textStyle').fontFamily || '').split(',')[0].replace(/["']/g, '').trim() || 'Be Vietnam Pro'
+    if (document.activeElement !== $('#size')) $('#size').value = curSize()
+  }
+  let outlineTimer
+  const updateOutline = () => {
+    if (ac.signal.aborted) return
+    clearTimeout(outlineTimer)
+    outlineTimer = setTimeout(() => {
+      const items = []
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'heading') items.push({ level: node.attrs.level, text: node.textContent, pos })
+        return node.type.name !== 'heading'
+      })
+      const nav = $('#outline'); nav.hidden = !items.length // chưa có tiêu đề thì không chiếm chỗ
+      nav.innerHTML = `<h2>${t('Mục lục')}</h2>` + items.map((h, i) => `<button class="ol l${h.level}" data-i="${i}">${esc(h.text || t('(trống)'))}</button>`).join('')
+      nav.querySelectorAll('[data-i]').forEach((a) => a.onclick = () => {
+        const h = items[+a.dataset.i]
+        const dom = editor.view.nodeDOM(h.pos)
+        dom?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        editor.commands.setTextSelection(h.pos + 1)
+      })
+      const text = editor.getText()
+      $('#count').textContent = t('{n} từ', { n: (text.match(/\S+/g) || []).length })
+    }, 200)
+  }
+  editor.on('selectionUpdate', updateToolbar)
+  editor.on('transaction', updateToolbar)
+  editor.on('update', updateOutline)
+  local?.on('synced', () => { updateOutline(); syncTitle() })
+  provider.on('sync', () => { updateOutline(); syncTitle() })
+  updateToolbar(); updateOutline(); syncTitle()
+
+  // Tài liệu mới: đặt con trỏ vào ô tên
+  const fresh = takeFresh(docId)
+  if (fresh) provider.once('sync', () => { if (fresh.subject) meta.set('subject', fresh.subject); if (user.name) titleEl.focus() })
+  lib.here(docId)
+
+  return () => {
+    ac.abort(); clearTimeout(outlineTimer); offStatus(); offLib(); offRename(); lib.here(null)
+    provider.awareness.off('change', renderPeople); provider.awareness.off('change', drawCarets)
+    editor.destroy(); provider.destroy(); local?.destroy(); ydoc.destroy()
+  }
+}
