@@ -7,8 +7,10 @@ edition = "2021"
 axum = { version = "0.8.9", features = ["ws"] }
 ble-peripheral-rust = "0.2.0"
 btleplug = "0.13.5"
+chacha20poly1305 = "0.10"
 crc32fast = "1.5.6"
 futures-util = "0.3.34"
+scrypt = { version = "0.11", default-features = false }
 serde_json = "1.0.157"
 tao = "0.38"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "io-util"] }

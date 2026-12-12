@@ -31,6 +31,9 @@ export function roomState (s) {
   if (s.role === 'client') {
     const n = lib.people().length
     if (s.connected) return { cls: 'ok', short: n ? t('{n} bạn trong phòng', { n }) : t('đã vào phòng'), text: t('Đã vào phòng của {name}', { name: s.room || t('chủ phòng') }) }
+    if (s.locked === 'need') return { cls: '', short: t('cần mật khẩu'), text: t('Phòng của {name} có khoá. Nhập mật khẩu để vào.', { name: s.room || t('chủ phòng') }) }
+    if (s.locked === 'wrong') return { cls: 'bad', short: t('sai mật khẩu'), text: t('Sai mật khẩu. Hỏi lại chủ phòng rồi nhập lần nữa.') }
+    if (s.locked === 'open') return { cls: 'bad', short: t('phòng mất khoá'), text: t('Phòng này vừa nãy có mật khẩu, giờ thì không. Hỏi chủ phòng xem có đúng là họ mở lại không, rồi rời phòng và vào lại.') }
     return { cls: 'bad', short: t('mất kết nối'), text: t(s.error || t('Mất Bluetooth với chủ phòng. Vẫn ghi được, app đang tự nối lại.')) }
   }
   return { cls: '', short: t('chưa vào phòng'), text: t('Chưa vào phòng nào') }
@@ -301,8 +304,8 @@ function renderRoom () {
   view().className = 'page-room'
   view().innerHTML = `<div class="wrap narrow"><h1>${t('Phòng học')}</h1>
     <div class="two">
-      <section class="card pad"><h2>${t('Kết nối')}</h2><p id="room" role="status"></p><div class="row" id="room-actions"></div><div id="scan" class="scan" hidden></div>
-        <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Phòng không có mật khẩu: ai ở gần có app đều đọc và sửa được tài liệu của chủ phòng.')}</p></section>
+      <section class="card pad"><h2>${t('Kết nối')}</h2><p id="room" role="status"></p><p class="locked" id="room-lock" hidden>${icon('lock', 18)}<span>${t('Có mật khẩu, dữ liệu trên sóng được mã hoá.')}</span></p><div class="row" id="room-actions"></div><div id="scan" class="scan" hidden></div>
+        <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.')}</p></section>
       <section class="card pad"><h2>${t('Trong phòng')}</h2><ul id="people-list" class="folk"></ul></section>
     </div></div>`
   const run = async (btn, busy, fn) => {
@@ -332,7 +335,8 @@ function renderRoom () {
       people.map((p) => person(p, p.name || t('Không tên'), p.doc ? t('đang mở "{title}"', { title: lib.docs.find((d) => d.id === p.doc)?.title || t('Chưa đặt tên') }) : t('đang xem danh sách'))).join('') +
       (people.length ? '' : `<li>${empty(t('Chưa có ai khác. Tạo phòng hoặc vào phòng để ghi cùng nhau.'))}</li>`)
     const box = $('#people-list'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
-    const key = s.role + net.mode + s.connected
+    $('#room-lock').hidden = !s.lock || (s.role === 'client' && !s.connected)
+    const key = [s.role, net.mode, s.connected, s.locked === 'need' || s.locked === 'wrong'].join()
     if (key === lastKey) return
     lastKey = key
     if (s.role === 'none') {
@@ -341,18 +345,23 @@ function renderRoom () {
         : `<button class="btn primary" data-a="host">${t('Tạo phòng')}</button><button class="btn" data-a="scan">${t('Vào phòng')}</button>`
     } else {
       if (s.ble !== 'starting') scanBox.hidden = true
-      $('#room-actions').innerHTML = `<button class="btn" data-a="leave">${s.role === 'host' ? t('Đóng phòng') : t('Rời phòng')}</button>`
+      $('#room-actions').innerHTML = (s.locked === 'need' || s.locked === 'wrong' ? `<form id="unlock"><label>${t('Mật khẩu phòng')}<input name="password" autocomplete="off" spellcheck="false"></label><button class="btn primary">${t('Mở khoá')}</button></form>` : '') + `<button class="btn" data-a="leave">${s.role === 'host' ? t('Đóng phòng') : t('Rời phòng')}</button>`
+      $('#unlock input')?.focus()
     }
   }
   view().onclick = async (e) => {
     const b = e.target.closest('[data-a]'); if (!b) return
     const a = b.dataset.a
     if (a !== 'leave' && !user.name && !await askName()) return
-    if (a === 'host') run(b, t('Đang mở...'), () => net.host())
+    if (a === 'host') {
+      const r = await dialog({ title: t('Tạo phòng'), text: t('Đặt mật khẩu thì chỉ bạn nào biết mới vào được, và dữ liệu trên sóng được mã hoá. Nên dài từ 8 ký tự. Bỏ trống thì ai ở gần cũng vào được.'), fields: [{ name: 'password', label: t('Mật khẩu phòng (không bắt buộc)') }], ok: t('Tạo phòng') })
+      if (r) run(b, t('Đang mở...'), () => net.host(r.password))
+    }
     if (a === 'scan') doScan(b)
     if (a === 'ble') run(b, t('Đang vào...'), () => net.bleConnect())
     if (a === 'leave') run(b, t('Đang đóng...'), () => net.leave())
   }
+  view().onsubmit = (e) => { e.preventDefault(); const i = e.target.elements.password; if (i.value.trim()) net.unlock(i.value).catch((x) => notice(t('Chưa làm được'), t(x.message))); else i.focus() }
   const offs = [net.onStatus(draw), lib.onChange(draw), onRename(draw)]; draw(); lib.load()
   return () => offs.forEach((f) => f())
 }

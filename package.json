@@ -22,6 +22,8 @@
     "@fontsource/itim": "^5.3.1",
     "@fontsource/mali": "^5.3.1",
     "@fontsource/patrick-hand": "^5.3.1",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-code-block": "^3.35.2",
     "@tiptap/extension-code-block-lowlight": "^3.35.2",

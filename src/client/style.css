@@ -166,6 +166,8 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 .tag:hover, .tag[aria-pressed=true] { background: var(--marker); color: var(--on-marker); }
 .page-room h1 { margin-bottom: 20px; } .page-room h2 { margin-bottom: 10px; }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+.locked { display: flex; align-items: center; gap: 8px; margin: -8px 0 16px; color: var(--text-soft); font-size: 14px; } .locked[hidden] { display: none; }
+#unlock { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; width: 100%; } #unlock label { flex: 1 1 180px; font-weight: 600; } #unlock input { display: block; width: 100%; margin-top: 6px; }
 .room-state { margin: 0 0 16px; font-weight: 600; } .room-state.bad { color: var(--red); }
 .row, .scan { display: flex; flex-wrap: wrap; gap: 12px; } .row p { margin: 0; }
 .scan { margin-top: 16px; } .scan p { margin: 0; flex: 1 0 100%; }

@@ -3,6 +3,7 @@
 //! và chủ phòng (khi làm khách).
 use crate::history::History;
 use crate::library::{self, Info, Meta};
+use crate::lock::{self, Key};
 use crate::wire::*;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -50,12 +51,23 @@ struct Session {
     seen: Instant,
     chunk: usize,
     rooms: HashMap<u16, (String, u64)>,
+    known: bool, // đã chứng minh biết mật khẩu
+}
+
+impl Session {
+    fn new() -> Self {
+        Self { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), known: false }
+    }
 }
 
 #[derive(Default)]
 struct Link {
     sid: u16,
-    connected: bool,
+    up: bool,        // đã có đường sóng
+    connected: bool, // chủ phòng đã cho vào
+    salt: Vec<u8>,
+    password: String, // nhớ trong lúc chạy để tự vào lại khi mất sóng
+    locked: &'static str, // "" | need (chờ mật khẩu) | wrong | open (phòng bỗng mất khoá)
     chunk: usize,
     docs: Vec<Value>,
     waiters: HashMap<u64, oneshot::Sender<Value>>,
@@ -75,6 +87,8 @@ pub struct Hub {
     pub error: Option<String>,
     pub peer_name: Option<String>,
     sessions: HashMap<u16, Session>,
+    lock: Option<(Arc<Key>, Vec<u8>)>, // chủ phòng: khoá và muối của lần mở phòng này
+    next_try: Instant,
     link: Link,
     pub out: Outbox,
     inbox: Inbox,
@@ -127,6 +141,8 @@ impl Hub {
             error: None,
             peer_name: None,
             sessions: HashMap::new(),
+            lock: None,
+            next_try: Instant::now(),
             link: Link::default(),
             out: Outbox::default(),
             inbox: Inbox::default(),
@@ -335,7 +351,100 @@ impl Hub {
         self.wake.notify_one();
     }
     fn ctrl(&mut self, sid: u16, v: Value) {
+        if self.lock.is_some() && !self.sessions.get(&sid).is_some_and(|s| s.known) {
+            return self.say_hello(sid); // người chưa vào phòng chỉ được nghe lời chào
+        }
         self.queue(sid, 0, v.to_string().into_bytes());
+    }
+    fn plain(&mut self, sid: u16, v: Value) {
+        self.out.push_plain(sid, v.to_string().into_bytes());
+        self.wake.notify_one();
+    }
+
+    // ---------------------------------------------------------------- mật khẩu phòng
+    /// Chủ phòng đặt mật khẩu ("" = không khoá). Mỗi lần mở phòng một muối mới nên một khoá mới.
+    pub fn lock_room(&mut self, password: &str) {
+        let salt = lock::new_salt();
+        self.lock = (!password.trim().is_empty()).then(|| (Arc::new(Key::derive(password, &salt)), salt));
+        self.out.key = self.lock.as_ref().map(|(k, _)| (k.clone(), lock::DOWN));
+    }
+    fn say_hello(&mut self, sid: u16) {
+        let mut v = json!({"t": "hello", "name": self.host_name});
+        if let Some((_, salt)) = &self.lock { v["lock"] = json!(lock::hex(salt)) }
+        self.plain(sid, v);
+    }
+    /// Mở thư của khách. None = không hợp lệ, đã trả lời nếu cần.
+    fn unseal(&mut self, sid: u16, room: u16, msg: Vec<u8>) -> Option<Vec<u8>> {
+        let Some((key, _)) = self.lock.clone() else { return Some(msg) };
+        if self.sessions.get(&sid).is_some_and(|s| s.known) {
+            if let Some(m) = key.open(lock::UP, room, &msg) { return Some(m) }
+        }
+        let m: Value = (room == 0).then(|| serde_json::from_slice(&msg).ok()).flatten().unwrap_or_default();
+        match m["t"].as_str() {
+            Some("hello") => {
+                if let Some(s) = self.sessions.get_mut(&sid) { s.known = false }
+                return Some(msg);
+            }
+            Some("auth") => {
+                // mỗi giây chỉ thử được một mật khẩu
+                let ok = Instant::now() >= self.next_try && key.check(sid, m["p"].as_str().unwrap_or(""));
+                if ok {
+                    self.sessions.entry(sid).or_insert_with(Session::new).known = true;
+                    self.ctrl(sid, json!({"t": "in"}));
+                } else {
+                    self.next_try = Instant::now() + Duration::from_secs(1);
+                    self.plain(sid, json!({"t": "denied"}));
+                }
+            }
+            _ => self.say_hello(sid),
+        }
+        None
+    }
+    /// Khách nhập mật khẩu
+    pub fn unlock(&mut self, password: &str) {
+        self.link.password = password.trim().into();
+        self.prove();
+    }
+    fn prove(&mut self) {
+        if !self.link.up || self.link.connected || self.link.salt.is_empty() { return }
+        if self.link.password.is_empty() {
+            if self.link.locked.is_empty() { self.link.locked = "need" }
+            return;
+        }
+        let key = Arc::new(Key::derive(&self.link.password, &self.link.salt));
+        let p = key.proof(self.link.sid);
+        self.out.key = Some((key, lock::UP));
+        self.link.locked = "";
+        self.plain(self.link.sid, json!({"t": "auth", "p": p}));
+    }
+    /// Thư từ chủ phòng. Khi đã có khoá thì chỉ lời chào và lời từ chối được phép không mã hoá.
+    fn unseal_link(&mut self, room: u16, msg: Vec<u8>) -> Option<Vec<u8>> {
+        let Some((key, _)) = self.out.key.clone() else { return Some(msg) };
+        if let Some(m) = key.open(lock::DOWN, room, &msg) { return Some(m) }
+        let m: Value = (room == 0).then(|| serde_json::from_slice(&msg).ok()).flatten()?;
+        matches!(m["t"].as_str(), Some("hello" | "denied")).then_some(msg)
+    }
+    fn on_hello(&mut self, m: &Value) {
+        self.peer_name = m["name"].as_str().map(String::from);
+        match m["lock"].as_str().and_then(lock::unhex) {
+            Some(salt) => {
+                if self.link.connected && salt == self.link.salt { return } // lời chào tới trễ
+                if self.link.connected { self.lost_room() }
+                if salt != self.link.salt || self.out.key.is_none() {
+                    self.link.salt = salt;
+                    self.prove();
+                }
+            }
+            // vào bằng mật khẩu mà giờ phòng không khoá: có thể là máy khác giả tên, không tự vào
+            None if !self.link.password.is_empty() => self.link.locked = "open",
+            None => self.enter(),
+        }
+    }
+    fn enter(&mut self) {
+        if std::mem::replace(&mut self.link.connected, true) { return }
+        self.link.locked = "";
+        self.send_up(0, json!({"t": "list", "n": 0}).to_string().into_bytes());
+        self.reopen_rooms();
     }
     fn send_up(&mut self, room: u16, msg: Vec<u8>) {
         self.queue(self.link.sid, room, msg);
@@ -516,7 +625,14 @@ impl Hub {
             }
         }
         let Some((from, _)) = address(data) else { return };
-        match self.inbox.feed(from, data) {
+        let got = match self.inbox.feed(from, data) {
+            Got::Message { id, room, msg } => {
+                let Some(msg) = self.unseal(id, room, msg) else { return };
+                Got::Message { id, room, msg }
+            }
+            g => g,
+        };
+        match got {
             Got::None => {}
             Got::Missing { from, mid, ranges } => self.ctrl(from, json!({"t": "miss", "m": mid, "r": ranges})),
             Got::Broken { id, .. } => self.ctrl(id, json!({"t": "reset"})),
@@ -534,14 +650,14 @@ impl Hub {
     fn host_ctrl(&mut self, sid: u16, m: Value) {
         let t = m["t"].as_str().unwrap_or("");
         if t != "bye" {
-            self.sessions.entry(sid).or_insert_with(|| Session { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new() });
+            self.sessions.entry(sid).or_insert_with(Session::new);
         }
         match t {
             "hello" => {
                 if let (Some(mtu), Some(s)) = (m["mtu"].as_u64(), self.sessions.get_mut(&sid)) {
                     s.chunk = (mtu as usize).saturating_sub(3).clamp(20, CHUNK_MAX);
                 }
-                self.ctrl(sid, json!({"t": "hello", "name": self.host_name}));
+                self.say_hello(sid);
             }
             "open" => {
                 let Some(id) = m["room"].as_str().filter(|r| valid_id(r)).map(String::from) else { return };
@@ -619,16 +735,26 @@ impl Hub {
         self.out.clear();
         self.inbox.clear();
         self.link.sid = 1 + (uuid::Uuid::new_v4().as_u128() % 0xfffd) as u16;
-        self.link.connected = true;
+        self.link.up = true;
+        self.link.connected = false;
+        self.link.salt.clear();
+        self.link.locked = "";
+        self.out.key = None;
         self.link.last_rx = Some(Instant::now());
         self.link.chunk = mtu.map_or(CHUNK_DEFAULT, |m| (m as usize).saturating_sub(3).clamp(20, CHUNK_MAX));
         self.ble = "on";
         self.error = None;
-        self.send_up(0, json!({"t": "hello", "mtu": mtu}).to_string().into_bytes());
-        self.send_up(0, json!({"t": "list", "n": 0}).to_string().into_bytes());
-        self.reopen_rooms();
+        self.greet();
+    }
+    fn greet(&mut self) {
+        let mtu = self.link.chunk + 3;
+        self.plain(self.link.sid, json!({"t": "hello", "mtu": mtu}));
     }
     pub fn link_down(&mut self) {
+        self.link.up = false;
+        self.lost_room();
+    }
+    fn lost_room(&mut self) {
         self.link.connected = false;
         self.link.waiters.clear();
         self.out.clear();
@@ -677,7 +803,14 @@ impl Hub {
         if id != sid && !(id == BROADCAST && self.by_hash(room).is_some()) {
             return; // của máy khác hoặc phòng mình không mở
         }
-        match self.inbox.feed(0, data) {
+        let got = match self.inbox.feed(0, data) {
+            Got::Message { id, room, msg } => {
+                let Some(msg) = self.unseal_link(room, msg) else { return };
+                Got::Message { id, room, msg }
+            }
+            g => g,
+        };
+        match got {
             Got::None => {}
             Got::Missing { mid, ranges, .. } => self.send_up(0, json!({"t": "miss", "m": mid, "r": ranges}).to_string().into_bytes()),
             Got::Broken { room, .. } => {
@@ -697,7 +830,13 @@ impl Hub {
                             self.send_step1(&name);
                         }
                     }
-                    "hello" => self.peer_name = m["name"].as_str().map(String::from),
+                    "hello" => self.on_hello(&m),
+                    "in" => self.enter(),
+                    "denied" => {
+                        self.link.password.clear();
+                        self.out.key = None;
+                        self.link.locked = "wrong";
+                    }
                     "list" => self.link.docs = m["docs"].as_array().cloned().unwrap_or_default(),
                     "del" | "meta" | "find" => {
                         if let Some(w) = m["n"].as_u64().and_then(|n| self.link.waiters.remove(&n)) {
@@ -760,6 +899,11 @@ impl Hub {
                 }
             }
         }
+        // chưa được vào (lời chào rơi mất, hoặc đang chờ mật khẩu): chào lại, cũng là để giữ đường nối
+        if self.role == Role::Client && self.link.up && !self.link.connected && n.is_multiple_of(3) {
+            self.greet();
+            if self.out.key.is_some() { self.prove() } // lời xin vào có thể đã rơi
+        }
         if self.role == Role::Client && self.link.connected && n.is_multiple_of(5) {
             self.send_up(0, br#"{"t":"ping"}"#.to_vec());
             if self.list_wanted.is_some_and(|t| t.elapsed() < Duration::from_secs(16)) {
@@ -780,6 +924,8 @@ impl Hub {
         self.out.clear();
         self.inbox.clear();
         self.link = Link::default();
+        self.lock = None;
+        self.out.key = None;
         self.gap = self.base_gap;
         self.role = role;
         self.ble = ble;
@@ -791,8 +937,8 @@ impl Hub {
         let p = |v: Option<(usize, usize)>| v.map(|(done, total)| json!({"done": done, "total": total}));
         json!({
             "role": match self.role { Role::None => "none", Role::Host => "host", Role::Client => "client" },
-            "ble": self.ble, "error": self.error, "room": self.peer_name, "peers": self.sessions.len(),
-            "connected": self.link.connected,
+            "ble": self.ble, "error": self.error, "room": self.peer_name, "peers": self.sessions.values().filter(|s| s.known || self.lock.is_none()).count(),
+            "connected": self.link.connected, "locked": self.link.locked, "lock": self.out.key.is_some(),
             "tx": p(self.out.progress),
             "rx": p(self.inbox.progress()),
         })
@@ -898,6 +1044,53 @@ mod tests {
         h.save_all();
         let mut again = Hub::new(h.dir.clone(), "CHU".into()).unwrap();
         assert_eq!(t, text(&mut again, "r1"));
+    }
+
+    #[test]
+    fn password_keeps_strangers_out() {
+        let (mut h, mut a, mut b) = (hub("CHU"), hub("A"), hub("B"));
+        h.set_role(Role::Host, "on");
+        h.lock_room("phòng lớp 12");
+        join(&mut a);
+        join(&mut b);
+        let ua = ui(&mut a, "r");
+        let _ub = ui(&mut b, "r");
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!((a.link.connected, a.link.locked), (false, "need"));
+        a.unlock("phòng lớp 12");
+        b.unlock("đoán bừa");
+        let mut seen: Vec<u8> = vec![]; // mọi thứ đi trên sóng
+        typed(&mut a, "r", &ua, "chuyện riêng");
+        for _ in 0..400 {
+            for c in [a.next_chunk(), b.next_chunk()].into_iter().flatten() { seen.extend(&c); h.host_chunk(&c) }
+            if let Some(c) = h.next_chunk() { seen.extend(&c); a.link_chunk(&c); b.link_chunk(&c) }
+        }
+        assert_eq!(text(&mut h, "r"), "chuyện riêng");
+        assert_eq!((b.link.connected, b.link.locked, text(&mut b, "r")), (false, "wrong", String::new()));
+        assert!(!seen.windows(6).any(|w| w == "riêng".as_bytes()));
+        // người ngoài gửi lệnh không mã hoá: không có tác dụng
+        h.save_all();
+        b.enter();
+        b.send_up(0, json!({"t": "del", "id": "r"}).to_string().into_bytes());
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert!(h.file("r").exists() && !b.link.docs.iter().any(|d| d["id"] == "r"));
+        // nhập lại cho đúng, rồi chủ phòng mở lại phòng (muối mới): khách cũ tự vào lại
+        std::thread::sleep(Duration::from_millis(1050));
+        b.link_up(Some(100));
+        b.unlock("phòng lớp 12");
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!(text(&mut b, "r"), "chuyện riêng");
+        h.set_role(Role::Host, "on");
+        h.lock_room("phòng lớp 12");
+        a.tick(5);
+        b.tick(5);
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert!(a.link.connected && b.link.connected && h.peers() == 2);
+        // phòng trùng tên nhưng không khoá: không tự vào
+        h.lock_room("");
+        a.link_up(None);
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!((a.link.connected, a.link.locked), (false, "open"));
     }
 
     #[test]

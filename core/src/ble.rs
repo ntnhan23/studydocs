@@ -18,9 +18,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-const SERVICE: Uuid = Uuid::from_u128(0x5d0c0001_7a3b_4c1e_9f52_5ad0c5000002);
-const RX: Uuid = Uuid::from_u128(0x5d0c0002_7a3b_4c1e_9f52_5ad0c5000002); // khách ghi vào đây
-const TX: Uuid = Uuid::from_u128(0x5d0c0003_7a3b_4c1e_9f52_5ad0c5000002); // chủ phòng phát ở đây; đọc = tên máy
+const SERVICE: Uuid = Uuid::from_u128(0x5d0c0001_7a3b_4c1e_9f52_5ad0c5000003);
+const RX: Uuid = Uuid::from_u128(0x5d0c0002_7a3b_4c1e_9f52_5ad0c5000003); // khách ghi vào đây
+const TX: Uuid = Uuid::from_u128(0x5d0c0003_7a3b_4c1e_9f52_5ad0c5000003); // chủ phòng phát ở đây; đọc = tên máy
 const OFF: &str = "Bluetooth đang tắt. Bật Bluetooth trong cài đặt máy, app sẽ tự thử lại.";
 
 type Res<T> = Result<T, String>;
@@ -383,9 +383,13 @@ pub async fn leave(app: &Arc<App>) {
     app.hub().set_role(Role::None, "off");
 }
 
-pub async fn become_host(app: &Arc<App>) {
+pub async fn become_host(app: &Arc<App>, password: &str) {
     leave(app).await;
-    app.hub().set_role(Role::Host, "starting");
+    {
+        let mut h = app.hub();
+        h.set_role(Role::Host, "starting");
+        h.lock_room(password);
+    }
     let (tx, rx) = watch::channel(false);
     *app.task.lock().await = Some((tx, tokio::spawn(host_loop(app.clone(), rx))));
 }

@@ -21,7 +21,7 @@ Ghi chép chung kiểu Google Docs cho nhóm ngồi cùng phòng, nối với nh
 
 Cách dùng và các giới hạn: [HUONG-DAN.md](HUONG-DAN.md).
 
-**Tình trạng:** bản đầu. Đồng bộ nhiều máy mới được kiểm tra bằng đường truyền giả lập, kể cả khi sóng chậm và mất mẩu. Trên Windows đã phát phòng và quét bằng Bluetooth thật. Chưa thử nhiều máy thật cùng lúc; macOS và Linux chưa chạy thử. Phòng không có mật khẩu và dữ liệu không mã hoá.
+**Tình trạng:** bản đầu. Đồng bộ nhiều máy mới được kiểm tra bằng đường truyền giả lập, kể cả khi sóng chậm và mất mẩu. Trên Windows đã phát phòng và quét bằng Bluetooth thật. Chưa thử nhiều máy thật cùng lúc; macOS và Linux chưa chạy thử. Phòng có thể đặt mật khẩu: khi đó dữ liệu trên sóng được mã hoá (scrypt và ChaCha20-Poly1305). Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.
 
 ## Tự build
 
@@ -57,7 +57,7 @@ Google Docs style shared notes for a group in the same room, connected over Blue
 
 **How to use it:** everyone turns Bluetooth on and opens the app. One computer presses **Create room**, the others press **Join room** and pick it. On macOS, allow Bluetooth when asked. Expect about 5 to 7 computers per room, and slow images.
 
-**Status:** first version. Multi-computer sync has only been tested over a simulated link, including slow and lossy ones. Broadcasting and scanning have run on real Bluetooth on Windows. Several real computers together, macOS and Linux are untested. Rooms have no password and data is not encrypted, so anyone nearby with the app can read, edit and delete the host's documents.
+**Status:** first version. Multi-computer sync has only been tested over a simulated link, including slow and lossy ones. Broadcasting and scanning have run on real Bluetooth on Windows. Several real computers together, macOS and Linux are untested. A room can have a password, which also encrypts data over the air (scrypt and ChaCha20-Poly1305). Without one, anyone nearby with the app can read, edit and delete the host's documents.
 
 **How it works:** documents are [Yjs](https://github.com/yjs/yjs) CRDTs, with [yrs](https://github.com/y-crdt/y-crdt) in the Rust core. The host is a BLE peripheral and everyone else connects to it. Messages are cut into small chunks, checked with CRC32, and only lost chunks are sent again.
 

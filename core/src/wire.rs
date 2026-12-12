@@ -4,6 +4,7 @@
 //! Làn nặng (BULK, thông điệp >= 2 KB): sau 5 byte đầu, mỗi mẩu mang thêm [mã u16][vị trí u32][tổng u32].
 //! Nó được gửi xen kẽ với làn thường để mọi người vẫn gõ được trong lúc một tấm ảnh đang đi, và nhờ có
 //! vị trí nên bên nhận chỉ xin lại đúng các đoạn bị mất (lệnh `miss`) thay vì cả tấm ảnh.
+use crate::lock::{Key, EXTRA};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -77,6 +78,7 @@ struct Item {
     id: u16,
     room: u16,
     msg: Vec<u8>,
+    plain: bool,        // lúc bắt tay thì chưa mã hoá
     bulk: Option<Bulk>, // có giá trị = thông điệp nặng đã bắt đầu gửi
     pos: usize,
 }
@@ -97,12 +99,16 @@ pub struct Outbox {
     items: VecDeque<Item>,
     sent: VecDeque<(u16, u16, std::sync::Arc<Vec<u8>>)>, // (mã, phòng, nội dung)
     next_mid: u16,
+    pub key: Option<(std::sync::Arc<Key>, u8)>, // phòng có mật khẩu: khoá và hướng gửi
     pub progress: Option<(usize, usize)>,
 }
 
-fn with_crc(msg: &[u8]) -> Vec<u8> {
-    let mut b = msg.to_vec();
-    b.extend_from_slice(&crc32fast::hash(msg).to_be_bytes());
+fn pack(key: &Option<(std::sync::Arc<Key>, u8)>, room: u16, plain: bool, msg: &[u8]) -> Vec<u8> {
+    let mut b = match key {
+        Some((k, dir)) if !plain => k.seal(*dir, room, msg),
+        _ => msg.to_vec(),
+    };
+    b.extend_from_slice(&crc32fast::hash(&b).to_be_bytes());
     b
 }
 fn update_of(msg: &[u8]) -> Option<&[u8]> {
@@ -112,7 +118,7 @@ fn update_of(msg: &[u8]) -> Option<&[u8]> {
 
 impl Outbox {
     pub fn push(&mut self, id: u16, room: u16, msg: Vec<u8>) {
-        if let Some(last) = self.items.back_mut().filter(|l| l.id == id && l.room == room && room != 0 && l.pos == 0 && l.bulk.is_none()) {
+        if let Some(last) = self.items.back_mut().filter(|l| l.id == id && l.room == room && room != 0 && l.pos == 0 && l.bulk.is_none() && !l.plain) {
             // vị trí con trỏ: chỉ cần cái mới nhất (chỉ gộp khi cùng một người, tức cùng nội dung ngoài trạng thái)
             if last.msg[0] == 1 && msg[0] == 1 && same_single_client(&last.msg, &msg) {
                 last.msg = msg;
@@ -128,7 +134,11 @@ impl Outbox {
                 }
             }
         }
-        self.items.push_back(Item { id, room, msg, bulk: None, pos: 0 });
+        self.items.push_back(Item { id, room, msg, plain: false, bulk: None, pos: 0 });
+    }
+    /// Lời bắt tay, gửi nguyên văn kể cả khi phòng có khoá
+    pub fn push_plain(&mut self, id: u16, msg: Vec<u8>) {
+        self.items.push_back(Item { id, room: 0, msg, plain: true, bulk: None, pos: 0 });
     }
 
     /// Đang có hàng nặng riêng cho máy này trong phòng này (đừng gửi lặp lại khi nó hỏi đồng bộ lần nữa)
@@ -136,7 +146,7 @@ impl Outbox {
         self.items.iter().any(|i| i.id == id && i.room == room && !i.light())
     }
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self { key: self.key.take(), ..Self::default() };
     }
     pub fn drop_for(&mut self, id: u16) {
         self.items.retain(|i| i.id != id);
@@ -153,7 +163,7 @@ impl Outbox {
         let Some((_, room, body)) = self.sent.iter().find(|s| s.0 == mid) else { return false };
         let todo: VecDeque<_> = missing.iter().filter(|(a, b)| a < b && *b <= body.len()).copied().collect();
         if !todo.is_empty() {
-            self.items.push_back(Item { id, room: *room, msg: vec![], bulk: Some(Bulk { mid, body: body.clone(), todo }), pos: 0 });
+            self.items.push_back(Item { id, room: *room, msg: vec![], plain: false, bulk: Some(Bulk { mid, body: body.clone(), todo }), pos: 0 });
         }
         true
     }
@@ -168,7 +178,7 @@ impl Outbox {
         if it.light() {
             // làn thường
             if it.pos == 0 {
-                it.msg = with_crc(&it.msg);
+                it.msg = pack(&self.key, it.room, it.plain, &it.msg);
             }
             let end = (it.pos + size - HEAD).min(it.msg.len());
             let done = end == it.msg.len();
@@ -181,7 +191,7 @@ impl Outbox {
             return Some(c);
         }
         if it.bulk.is_none() {
-            let body = std::sync::Arc::new(with_crc(&it.msg));
+            let body = std::sync::Arc::new(pack(&self.key, it.room, it.plain, &it.msg));
             self.next_mid = self.next_mid.wrapping_add(1);
             self.sent.push_back((self.next_mid, it.room, body.clone()));
             if self.sent.len() > KEEP_SENT {
@@ -300,7 +310,7 @@ impl Inbox {
         }
         let Some(p) = self.parts.get_mut(&id) else { return Got::None };
         // mẩu của phòng khác chen vào = mất mẩu đầu/cuối ở giữa
-        if p.room != room || p.buf.len() > BULK_MIN + 4 {
+        if p.room != room || p.buf.len() > BULK_MIN + 4 + EXTRA {
             self.parts.remove(&id);
             return Got::Broken { id, room };
         }

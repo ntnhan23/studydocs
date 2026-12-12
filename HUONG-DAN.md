@@ -56,7 +56,7 @@ Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồ
 - **Khoảng 5 đến 7 máy vào một phòng** là mức thường gặp của Bluetooth trên laptop. Con số thật tuỳ card Bluetooth của máy chủ phòng.
 - **Chữ đi nhanh, ảnh đi chậm.** App nén mỗi ảnh xuống khoảng 120 KB. Ảnh của một bạn phải tới chủ phòng trước, rồi mới phát cho cả nhóm, nên có thể mất từ vài giây đến cả chục giây. Trong lúc đó chữ vẫn đi bình thường.
 - **Ngồi gần nhau**, tốt nhất trong vòng 10 m. Tường và thân người làm yếu sóng.
-- **Phòng không có mật khẩu và dữ liệu không được mã hoá.** Ai ở gần và có app đều vào phòng được, xem, sửa và xoá được mọi tài liệu trong danh sách của chủ phòng. Đừng ghi mật khẩu hay chuyện riêng tư.
+- **Nên đặt mật khẩu khi tạo phòng,** từ 8 ký tự trở lên và đừng dùng thứ dễ đoán. Khi có mật khẩu, dữ liệu trên sóng được mã hoá. Bỏ trống thì ai ở gần và có app đều vào phòng được, xem, sửa và xoá được mọi tài liệu trong danh sách của chủ phòng. Đừng ghi mật khẩu hay chuyện riêng tư.
 - Một số card Bluetooth cũ vào phòng được nhưng không làm chủ phòng được. App sẽ báo, lúc đó để máy khác tạo phòng.
 
 ## Tài liệu nằm ở đâu

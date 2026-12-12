@@ -5,6 +5,7 @@ mod ble;
 mod history;
 mod hub;
 mod library;
+mod lock;
 mod window;
 mod wire;
 
@@ -156,8 +157,9 @@ async fn version(State(app): Ctx, Path((id, at)): Path<(String, u64)>) -> Respon
 async fn mark_version(State(app): Ctx, Path(id): Path<String>, Json(b): Json<Value>) -> Response {
     reply(app.hub().mark_version(&id, b["keep"] == true).map(|_| json!({"ok": true})).map_err(String::from))
 }
-async fn host(State(app): Ctx) -> Response {
-    ble::become_host(&app).await;
+/// Mở phòng: {"password": "..."}; bỏ trống = ai ở gần cũng vào được
+async fn host(State(app): Ctx, Json(b): Json<Value>) -> Response {
+    ble::become_host(&app, b["password"].as_str().unwrap_or("")).await;
     reply(Ok(json!({"ok": true})))
 }
 async fn scan(State(app): Ctx) -> Response {
@@ -166,6 +168,11 @@ async fn scan(State(app): Ctx) -> Response {
 async fn join(State(app): Ctx, Json(b): Json<Value>) -> Response {
     let id = b["id"].as_str().unwrap_or("").to_string();
     reply(ble::become_client(&app, id).await.map(|_| json!({"ok": true})))
+}
+/// Khách nhập mật khẩu phòng; kết quả xem ở trạng thái (`locked`)
+async fn unlock(State(app): Ctx, Json(b): Json<Value>) -> Response {
+    app.hub().unlock(b["password"].as_str().unwrap_or(""));
+    reply(Ok(json!({"ok": true})))
 }
 async fn leave(State(app): Ctx) -> Response {
     ble::leave(&app).await;
@@ -393,7 +400,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         .route("/api/info", get(info)).route("/api/docs", get(docs)).route("/api/docs/{id}", delete(del))
         .route("/api/docs/{id}/meta", post(set_meta))
         .route("/api/docs/{id}/history", get(versions).post(mark_version)).route("/api/docs/{id}/history/{at}", get(version)).route("/api/search", get(search))
-        .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave))
+        .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave)).route("/api/unlock", post(unlock))
         .route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
     let router = if app.cfg.debug_bus { router.route("/busdebug", get(busdebug)) } else { router };
     let router = router.layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app.clone());
@@ -412,7 +419,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
             if alone.elapsed() > Duration::from_secs(15) { b.quit.notify_one(); return }
         }
     });
-    if host_now { let b = app.clone(); tokio::spawn(async move { ble::become_host(&b).await }); }
+    if host_now { let b = app.clone(); tokio::spawn(async move { ble::become_host(&b, "").await }); }
     Some((app, url))
 }
 
