@@ -1,0 +1,39 @@
+{
+  "name": "studydocs",
+  "version": "0.1.0",
+  "description": "Ghi chép chung qua Bluetooth LE / Shared notes over Bluetooth LE",
+  "scripts": {
+    "build": "node build.mjs",
+    "test:i18n": "node test/i18n.mjs",
+    "test": "bash test/all.sh"
+  },
+  "author": "ntnhan23",
+  "dependencies": {
+    "@fontsource/be-vietnam-pro": "^5.3.1",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-collaboration": "^3.35.2",
+    "@tiptap/extension-collaboration-caret": "^3.35.2",
+    "@tiptap/extension-highlight": "^3.35.2",
+    "@tiptap/extension-image": "^3.35.2",
+    "@tiptap/extension-list": "^3.35.2",
+    "@tiptap/extension-placeholder": "^3.35.2",
+    "@tiptap/extension-subscript": "^3.35.2",
+    "@tiptap/extension-superscript": "^3.35.2",
+    "@tiptap/extension-table": "^3.35.2",
+    "@tiptap/extension-text-align": "^3.35.2",
+    "@tiptap/extension-text-style": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
+    "@tiptap/y-tiptap": "^3.3.2",
+    "lib0": "^0.2.121",
+    "y-indexeddb": "^9.0.12",
+    "y-protocols": "^1.0.7",
+    "y-websocket": "^3.1.0",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "ws": "^8.23.2"
+  },
+  "private": true
+}

@@ -1,0 +1,71 @@
+# Build cho Windows, macOS, Linux. Tải kết quả ở mục Artifacts của mỗi lần chạy;
+# đẩy tag dạng v0.1.0 thì các file được đưa lên trang Releases.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: studydocs-windows }
+          - { os: macos-latest, name: studydocs-macos }
+          - { os: ubuntu-22.04, name: studydocs-linux }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Thư viện Bluetooth cho Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Giao diện (phải xong trước, vì lõi Rust nhúng file này)
+        run: npm ci && npm run build && npm run test:i18n
+      - name: Lõi Rust
+        working-directory: core
+        run: rustup toolchain install stable --profile minimal && cargo +stable test --locked && cargo +stable build --release --locked
+      - name: Đóng gói Windows
+        if: runner.os == 'Windows'
+        run: mkdir out && cp core/target/release/studydocs.exe dist/StudyDocs.html HUONG-DAN.md out/
+      - name: Đóng gói Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p out studydocs
+          cp core/target/release/studydocs dist/StudyDocs.html HUONG-DAN.md studydocs/
+          tar czf out/studydocs-linux-x64.tar.gz studydocs
+      - name: Đóng gói macOS (chạy cả chip Apple lẫn Intel)
+        if: runner.os == 'macOS'
+        env: { MACOSX_DEPLOYMENT_TARGET: '11.0' }
+        run: |
+          rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do (cd core && cargo +stable build --release --locked --target $t); done
+          app=StudyDocs.app/Contents; mkdir -p $app/MacOS out
+          cp packaging/Info.plist $app/
+          lipo -create -output $app/MacOS/studydocs core/target/{aarch64,x86_64}-apple-darwin/release/studydocs
+          codesign --force --sign - StudyDocs.app
+          ditto -c -k --keepParent StudyDocs.app out/StudyDocs-macos.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: '${{ matrix.name }}', path: out/, if-no-files-found: error }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "StudyDocs $GITHUB_REF_NAME" --generate-notes
+        env: { GH_TOKEN: '${{ github.token }}' }

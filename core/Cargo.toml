@@ -1,0 +1,22 @@
+[package]
+name = "studydocs"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+ble-peripheral-rust = "0.2.0"
+btleplug = "0.13.5"
+crc32fast = "1.5.6"
+futures-util = "0.3.34"
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "io-util"] }
+tokio-tungstenite = "0.29"
+uuid = { version = "1", features = ["v4"] }
+yrs = { version = "0.28.2", features = ["sync"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

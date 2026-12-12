@@ -1,0 +1,44 @@
+# StudyDocs
+
+*[English below](#english)*
+
+Ghi chép chung kiểu Google Docs cho nhóm ngồi cùng phòng, nối với nhau bằng Bluetooth LE. Không cần wifi, mạng LAN, tài khoản hay máy chủ.
+
+- Nhiều người gõ cùng lúc, thấy con trỏ của nhau, mất sóng vẫn ghi được rồi tự gộp lại
+- Định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh, in/lưu PDF
+- Tiếng Việt và tiếng Anh, nền sáng và tối
+- Một file chạy duy nhất, lõi Rust, cho Windows, macOS và Linux
+
+Cách dùng và các giới hạn: [HUONG-DAN.md](HUONG-DAN.md).
+
+**Tình trạng:** bản đầu. Đồng bộ nhiều máy mới được kiểm tra bằng đường truyền giả lập, kể cả khi sóng chậm và mất mẩu. Trên Windows đã phát phòng và quét bằng Bluetooth thật. Chưa thử nhiều máy thật cùng lúc; macOS và Linux chưa chạy thử. Phòng không có mật khẩu và dữ liệu không mã hoá.
+
+## Tự build
+
+Cần Node 22 và Rust bản ổn định. Linux cần thêm `libdbus-1-dev` và `pkg-config`.
+
+```sh
+npm ci
+npm run build            # phải chạy trước, lõi Rust nhúng file giao diện này
+cd core
+cargo build --release    # ra core/target/release/studydocs
+```
+
+Chạy test: `cargo test` trong `core/`. Test giao diện bằng đường truyền giả lập: chép file chạy vào `dist/`, đặt biến `PLAYWRIGHT_CORE` trỏ tới thư mục `playwright-core`, rồi `bash test/all.sh`.
+
+## English
+
+Google Docs style shared notes for a group in the same room, connected over Bluetooth LE. No wifi, LAN, account or server.
+
+- Several people type at once and see each other's cursors. Lose the signal, keep writing, and it merges later
+- Text formatting, headings with an outline, lists, tables, pasted images, print/PDF
+- Vietnamese and English, light and dark
+- A single executable with a Rust core for Windows, macOS and Linux
+
+**How to use it:** everyone turns Bluetooth on and opens the app. One computer presses **Create room**, the others press **Join room** and pick it. On macOS, allow Bluetooth when asked. Expect about 5 to 7 computers per room, and slow images.
+
+**Status:** first version. Multi-computer sync has only been tested over a simulated link, including slow and lossy ones. Broadcasting and scanning have run on real Bluetooth on Windows. Several real computers together, macOS and Linux are untested. Rooms have no password and data is not encrypted, so anyone nearby with the app can read, edit and delete the host's documents.
+
+**How it works:** documents are [Yjs](https://github.com/yjs/yjs) CRDTs, with [yrs](https://github.com/y-crdt/y-crdt) in the Rust core. The host is a BLE peripheral and everyone else connects to it. Messages are cut into small chunks, checked with CRC32, and only lost chunks are sent again.
+
+**Build:** use the commands above (Node 22, stable Rust, plus `libdbus-1-dev` and `pkg-config` on Linux).

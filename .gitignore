@@ -1,0 +1,13 @@
+node_modules/
+core/target/
+dist/
+data/
+*.log
+.DS_Store
+
+# ghi chú nội bộ và bản nháp cũ, chỉ để trên máy
+HANDOFF.md
+_ban-goc-*/
+host/
+src/server.js
+test/dev-server.mjs

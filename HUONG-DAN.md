@@ -1,0 +1,57 @@
+# Hướng dẫn dùng StudyDocs
+
+StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối với nhau bằng Bluetooth, không cần wifi, mạng LAN hay dây cáp.
+
+## Mở app
+
+**Windows 10/11:** bấm đúp `studydocs.exe`. Cửa sổ ghi chép mở bằng Edge hoặc Chrome có sẵn trên máy. Cửa sổ đen đi kèm là lõi của app, cứ để yên. Lần đầu Windows có thể hiện "Windows protected your PC" vì app chưa mua chữ ký số: bấm **More info**, rồi **Run anyway**.
+
+**macOS 11 trở lên:** giải nén, kéo `StudyDocs.app` vào Applications rồi mở.
+- Nếu máy chặn vì app chưa có chữ ký Apple: vào **System Settings > Privacy & Security**, kéo xuống và bấm **Open Anyway**.
+- Khi máy hỏi quyền Bluetooth, bấm **Allow**. Lỡ bấm từ chối thì bật lại ở **System Settings > Privacy & Security > Bluetooth**, rồi mở lại app.
+
+**Linux:** cần BlueZ đang chạy và thư viện `libdbus-1` (đa số bản có sẵn). Giải nén, rồi chạy `./studydocs`.
+
+Đóng hết cửa sổ thì app tự lưu và tắt sau khoảng 15 giây.
+
+## Ghi chung
+
+1. Cả nhóm bật Bluetooth, mở app và ghi tên mình.
+2. **Một** máy bấm **Tạo phòng**. Nên chọn máy pin khoẻ và ngồi giữa nhóm. Máy này phải mở suốt buổi.
+3. Các máy còn lại bấm **Vào phòng**, chờ khoảng 5 giây rồi chọn tên máy chủ phòng. Không cần ghép đôi trong cài đặt Bluetooth.
+4. Bấm **Tài liệu mới**, hoặc mở tài liệu trong danh sách. Ai gõ gì, cả nhóm cùng thấy.
+
+Trong tài liệu có định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh bằng Ctrl+V. Menu ba chấm ở góc phải có in/lưu PDF, tải về HTML và tải về file chữ. Trang đầu có nút đổi tiếng Việt/Anh và nền sáng/tối.
+
+Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi gộp phần của mọi người.
+
+## Chưa cài app mà vẫn muốn vào phòng
+
+Mở file `StudyDocs.html` bằng Chrome hoặc Edge, rồi bấm **Vào phòng**. Cách này chỉ vào phòng được, không tạo phòng được. Trên Linux, Chrome thường cần bật `chrome://flags/#enable-experimental-web-platform-features`.
+
+## Giới hạn nên biết
+
+- **Khoảng 5 đến 7 máy vào một phòng** là mức thường gặp của Bluetooth trên laptop. Con số thật tuỳ card Bluetooth của máy chủ phòng.
+- **Chữ đi nhanh, ảnh đi chậm.** App nén mỗi ảnh xuống khoảng 120 KB. Ảnh của một bạn phải tới chủ phòng trước, rồi mới phát cho cả nhóm, nên có thể mất từ vài giây đến cả chục giây. Trong lúc đó chữ vẫn đi bình thường.
+- **Ngồi gần nhau**, tốt nhất trong vòng 10 m. Tường và thân người làm yếu sóng.
+- **Phòng không có mật khẩu và dữ liệu không được mã hoá.** Ai ở gần và có app đều vào phòng được, xem, sửa và xoá được mọi tài liệu trong danh sách của chủ phòng. Đừng ghi mật khẩu hay chuyện riêng tư.
+- Một số card Bluetooth cũ vào phòng được nhưng không làm chủ phòng được. App sẽ báo, lúc đó để máy khác tạo phòng.
+
+## Tài liệu nằm ở đâu
+
+Trong thư mục `StudyDocs` ở thư mục cá nhân, ví dụ `C:\Users\<tên bạn>\StudyDocs`. Mỗi tài liệu là một file `.ydoc`. Muốn giữ bản dự phòng thì chép cả thư mục.
+
+## App chạy thế nào
+
+**Bluetooth.** Bluetooth kiểu cũ (tai nghe, loa) thường nối 1-1. StudyDocs dùng Bluetooth Low Energy: một máy ở giữa (chủ phòng) nối cùng lúc với nhiều máy, theo hình ngôi sao. Mỗi lần chỉ gửi được một mẩu rất nhỏ, cỡ 20 đến 244 byte, nên app cắt dữ liệu thành mẩu, ghép lại ở đầu kia, kiểm tra mã CRC và chỉ xin lại đúng mẩu bị mất.
+
+**CRDT.** Thay vì gửi cả trang mỗi lần sửa, app gửi từng thay đổi nhỏ. Mỗi chữ có một mã riêng, gồm máy nào gõ và là chữ thứ mấy. Nhờ vậy các máy nhận thay đổi theo thứ tự nào thì cuối cùng cũng ra cùng một trang, không ai đè mất chữ của ai. Phần này dùng thư viện Yjs ở giao diện và yrs ở lõi Rust.
+
+## Khi gặp trục trặc
+
+| Hiện tượng | Cách xử lý |
+|---|---|
+| Không thấy phòng nào | Kiểm tra chủ phòng đã bấm Tạo phòng, lại gần hơn, bấm Vào phòng lần nữa |
+| Không phát được Bluetooth | Tắt bật lại Bluetooth, hoặc để máy khác làm chủ phòng |
+| Vào được nhưng hay rớt | Ngồi gần hơn, bớt tai nghe/chuột Bluetooth trên máy chủ phòng |
+| Mac không thấy ai | Kiểm tra quyền Bluetooth trong Privacy & Security |
