@@ -9,6 +9,7 @@ import { lib } from './lib.js'
 import { t } from './prefs.js'
 import { esc, randomId } from './util.js'
 import { smallNote } from './images.js'
+import { fileLine } from './pdf.js'
 
 // ---------- Trang -> Markdown ----------
 const clean = (s) => s.replace(/[\\`*_[\]<$~]/g, '\\$&')
@@ -50,7 +51,7 @@ function list (node, bullet) {
 }
 function table (node) {
   const rows = []
-  node.forEach((r) => { const cells = []; r.forEach((c) => { const parts = []; c.descendants((n) => { if (n.isTextblock) { parts.push(inline(n, true)); return false } if (n.type.name === 'blockMath') parts.push('$' + n.attrs.latex + '$'); if (n.type.name === 'image') parts.push(image(n)) }); cells.push(parts.join('<br>')); for (let i = 1; i < (c.attrs.colspan || 1); i++) cells.push('') }); rows.push(cells) })
+  node.forEach((r) => { const cells = []; r.forEach((c) => { const parts = []; c.descendants((n) => { if (n.isTextblock) { parts.push(inline(n, true)); return false } if (n.type.name === 'blockMath') parts.push('$' + n.attrs.latex + '$'); if (n.type.name === 'image') parts.push(image(n)); if (n.type.name === 'file') parts.push(clean(fileLine(n.attrs)).replace(/\|/g, '\\|')) }); cells.push(parts.join('<br>')); for (let i = 1; i < (c.attrs.colspan || 1); i++) cells.push('') }); rows.push(cells) })
   const w = Math.max(...rows.map((r) => r.length)); const line = (r) => '| ' + Array.from({ length: w }, (_, i) => r[i] || ' ').join(' | ') + ' |'
   return [line(rows[0]), '|' + ' --- |'.repeat(w), ...rows.slice(1).map(line)].join('\n')
 }
@@ -71,6 +72,7 @@ function block (n) {
     case 'image': return image(n)
     case 'table': return table(n)
     case 'board': return boards[n.attrs.bid] ? `![${t('Bảng vẽ')}](data:image/svg+xml;base64,${b64(boards[n.attrs.bid])})` : ''
+    case 'file': return '> ' + clean(fileLine(n.attrs)) // chỉ ghi tên, không kèm ruột tệp
     default: return n.isTextblock ? inline(n) : blocks(n)
   }
 }

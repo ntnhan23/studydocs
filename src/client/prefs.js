@@ -139,7 +139,7 @@ const EN = {
   'Xong! Hôm nay bạn đã ôn {n} thẻ.': 'Done! Cards reviewed today: {n}.', 'Hôm nay không còn thẻ nào cần ôn.': 'No cards are due today.', 'Đợt ôn tiếp theo: ngày mai.': 'Next review: tomorrow.', 'Đợt ôn tiếp theo: {n} ngày nữa.': 'Next review: in {n} days.', 'Chưa có thẻ hỏi đáp nào.': 'No flashcards yet.',
   'Trong một trang, gõ / rồi chọn "Thẻ hỏi đáp". Bôi đen chữ trước thì chữ đó thành câu hỏi.': 'In a page, type / and choose "Flashcard". Select text first and it becomes the question.',
   'Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Thẻ nhớ được sẽ giãn dần: 1, 3, 7, 14, 30 rồi 60 ngày. Tiến độ chỉ lưu trên máy bạn.': 'Space flips, 1 is not yet, 2 is got it. Remembered cards return after 1, 3, 7, 14, 30, then 60 days. Progress stays on your computer.',
-  'Hiệu ứng chuyển động': 'Animations', 'Thả ảnh vào đây': 'Drop the image here', 'Giữ để xoá': 'Hold to delete', 'Giữ để bỏ môn này': 'Hold to remove this subject',
+  'Hiệu ứng chuyển động': 'Animations', 'Thả ảnh hoặc tệp vào đây': 'Drop images or files here', 'Giữ để xoá': 'Hold to delete', 'Giữ để bỏ môn này': 'Hold to remove this subject',
   // bảng vẽ
   'Bảng vẽ': 'Drawing board', 'vẽ tay, sơ đồ': 'sketches, diagrams', 'Mở bảng': 'Open board', 'Đang mở bảng...': 'Opening board...', 'Không mở được bảng vẽ.': 'Could not open the board.', 'Bút mực': 'Ink pen', 'Bút dạ quang': 'Highlighter', 'Bút đỏ': 'Red pen', 'Bảng vẽ còn trống.': 'The board is empty.', 'Bảng vẽ còn trống. Bấm để vẽ.': 'The board is empty. Click to draw.', 'Vẽ thoải mái, nhấc bút là cả nhóm thấy.': 'Draw freely. Everyone sees it when you lift the pen.',
   'Bảng trắng': 'Whiteboard', 'Tải ảnh PNG': 'Download PNG', 'Tải ảnh SVG': 'Download SVG', 'Bảng còn trống, chưa có gì để tải.': 'The board is empty, there is nothing to download.',
@@ -166,7 +166,27 @@ const EN = {
   'Không có tài liệu này': 'That document does not exist', 'Không đổi được': 'Could not change it',
   'Không xoá được': 'Could not delete', 'Không xoá được file': 'Could not delete the file', 'Mã tài liệu không hợp lệ': 'Invalid document code', 'Đang có người mở tài liệu này': 'Someone has this document open',
   'Mất Bluetooth': 'Bluetooth lost', 'Chủ phòng đã ngắt kết nối': 'The host disconnected', 'Chủ phòng không nhận dữ liệu': 'The host is not accepting data', 'Không còn tín hiệu từ chủ phòng': 'No signal from the host',
-  'máy chủ không trả lời': 'the host did not respond', 'chưa kết nối': 'not connected', 'không mở được bus': 'could not open the test bus'
+  'máy chủ không trả lời': 'the host did not respond', 'chưa kết nối': 'not connected', 'không mở được bus': 'could not open the test bus',
+  // tệp đính kèm, trình xem PDF (pdf.js, pdfview.js)
+  'Tệp PDF': 'PDF file', 'hoặc tệp khác': 'or any other file', 'Tệp': 'File',
+  '{n} giây': '{n} s', '{n} phút': '{n} min', '{n} giờ': '{n} h',
+  'Chưa đính kèm được': 'Not attached', 'Tệp trống, không có gì để đính kèm.': 'The file is empty, there is nothing to attach.', 'Tệp nặng {size}, quá mức 64 MB.': 'The file is {size}, over the 64 MB limit.',
+  'Đính kèm tệp {size}?': 'Attach a {size} file?', 'Đính kèm': 'Attach', 'Chưa đo được tốc độ Bluetooth nên chưa biết gửi cho một máy mất bao lâu.': 'Bluetooth speed has not been measured yet, so the time to send it to one computer is unknown.',
+  'Gửi cho một máy khác mất khoảng {time}.': 'Sending it to one computer takes about {time}.', 'Máy khác chỉ tải khi có người bấm.': 'Other computers only download it when someone asks.', 'Đang đọc {name}...': 'Reading {name}...',
+  'Không đọc được tệp. Nếu tệp nằm trên USB, kiểm tra USB còn cắm.': 'The file could not be read. If it is on a USB drive, check that the drive is still plugged in.', 'Tệp PDF này hỏng hoặc không đúng dạng nên không đọc được.': 'This PDF is damaged or not a real PDF, so it cannot be read.', 'PDF này khoá bằng mật khẩu nên không mở được. Bỏ mật khẩu rồi đính kèm lại.': 'This PDF is locked with a password and cannot be opened. Remove the password, then attach it again.',
+  'Tiến độ tải': 'Download progress', 'Chưa đo được tốc độ nên chưa biết tải mất bao lâu.': 'Speed has not been measured yet, so the download time is unknown.', 'Tải mất khoảng {time}.': 'Downloading takes about {time}.',
+  'Lấy từ USB': 'Get from USB', 'Mở': 'Open', 'Lưu ra máy': 'Save to computer',
+  'Đã tải {have} trong {size}.': 'Downloaded {have} of {size}.', 'Đang đo tốc độ...': 'Measuring speed...', 'Còn khoảng {time}.': 'About {time} left.',
+  'Dừng': 'Stop', 'Chưa dừng được': 'Could not pause the download', 'Đang chờ một máy có tệp này gửi sang.': 'Waiting for a computer that has this file.', 'Tạm dừng ở {have} trong {size}.': 'Paused at {have} of {size}.',
+  'Tiếp tục': 'Resume', 'Chưa có trên máy này.': 'Not on this computer yet.', 'Tải': 'Download',
+  'Thẻ tệp này bị hỏng.': 'This file card is damaged.', 'Chưa tải được': 'Not downloaded', 'Chưa mở được': 'Not opened',
+  'Không phải cùng một tệp': 'Not the same file', '"{name}" có nội dung khác với tệp trong bài nên không dùng thay được. Tên giống nhau chưa chắc là cùng bản.': '"{name}" has different content from the file in this page, so it cannot be used instead. The same name does not mean the same version.', 'Chưa lấy được tệp': 'Could not get the file',
+  'Trang': 'Page', 'Số trang': 'Page number',
+  'Thu nhỏ (Ctrl -)': 'Zoom out (Ctrl -)', 'Phóng to (Ctrl +)': 'Zoom in (Ctrl +)', 'Mức phóng': 'Zoom level',
+  'Vừa bề ngang': 'Fit width', 'Vừa bề ngang (Ctrl 0)': 'Fit width (Ctrl 0)', 'Tìm trong tệp (Ctrl+F)': 'Find in file (Ctrl+F)',
+  'Tìm trong tệp, gõ không dấu cũng được': 'Find in file', 'Kết quả trước': 'Previous result', 'Kết quả sau': 'Next result',
+  'Đóng tìm kiếm': 'Close search', 'Đang mở tệp...': 'Opening file...', 'Không vẽ được trang này.': 'This page could not be drawn.',
+  '{n} trên {all}': '{n} of {all}', 'Không thấy': 'Not found', 'Tệp này không có chữ để tìm, có lẽ là bản quét.': 'This file has no text to search. It is probably a scan.'
 }
 
 const read = (k) => { try { return localStorage.getItem(k) } catch { return null } }

@@ -48,11 +48,11 @@ export function transferText (s) {
 }
 
 // ---------- Tra cứu và mở tài liệu ----------
-let jump = null // { id, block, file, page }: mở xong thì cuộn tới khối chữ này, hoặc tới trang `page` của PDF `file`
+let jump = null // { id, block } hoặc { id, page, file, find }: mở xong thì cuộn tới khối chữ này, hoặc mở PDF ở trang này
 export const takeJump = (id) => { const j = jump?.id === id ? jump : null; if (j) jump = null; return j }
 async function openDoc (id, block = null, inFile = null) {
   if (!user.name && !await askName()) return
-  jump = block == null && !inFile ? null : { id, block, ...inFile }
+  jump = inFile ? { id, ...inFile } : block == null ? null : { id, block }
   if (location.hash === '#/d/' + id) window.dispatchEvent(new Event('studydocs-jump')); else location.hash = '#/d/' + id
 }
 const find = () => openFinder(openDoc)

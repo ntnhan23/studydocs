@@ -8,7 +8,7 @@ import { play } from './motion.js'
 
 const marked = (parts) => parts.map(([s, on]) => on ? `<mark>${esc(s)}</mark>` : esc(s)).join('')
 
-// onPick(id, số thứ tự khối chữ hoặc null, { file, page } nếu thấy trong một PDF)
+// onPick(id, số thứ tự khối chữ hoặc null, { page, file, find } nếu chỗ khớp nằm trong một tệp PDF)
 export function openFinder (onPick) {
   if (document.querySelector('dialog[open]')) return
   const d = document.createElement('dialog'); d.className = 'finder'; d.setAttribute('aria-label', t('Tra cứu'))
@@ -26,7 +26,8 @@ export function openFinder (onPick) {
     input.setAttribute('aria-activedescendant', 'found-' + at); r[at].scrollIntoView({ block: 'nearest' })
     const m = box.querySelector('.f-mark'); m.style.transform = `translateY(${r[at].offsetTop}px)`; m.style.height = r[at].offsetHeight + 'px'
   }
-  const row = (d, block, html, h) => `<button type="button" role="option" tabindex="-1" data-id="${esc(d.id)}"${block == null ? '' : ` data-block="${Number(block)}"`}${h?.file ? ` data-file="${esc(h.file)}" data-page="${Number(h.page)}"` : ''} class="${h ? 'f-hit' : 'f-doc'}">${html}</button>`
+  const row = (d, block, html, h = {}) => `<button type="button" role="option" tabindex="-1" data-id="${esc(d.id)}"${h.page ? ` data-page="${Number(h.page)}" data-file="${esc(h.file || '')}"` : ''}${block == null ? '' : ` data-block="${Number(block)}"`} class="${block == null && !h.page ? 'f-doc' : 'f-hit'}">${html}</button>`
+  const tag = (x) => [x.dataset.id, x.dataset.block, x.dataset.file, x.dataset.page].join('/')
   const run = async () => {
     const q = input.value.trim(); const mine = ++turn; let docs; let note = ''
     try {
@@ -40,11 +41,11 @@ export function openFinder (onPick) {
       }
     } catch { docs = []; note = t('Chưa tìm được. Thử lại sau.') }
     if (mine !== turn || !d.open) return
-    const had = new Set(rows().map((x) => x.dataset.id + '/' + x.dataset.block + x.dataset.page)); const mk = box.querySelector('.f-mark') || Object.assign(document.createElement('i'), { className: 'f-mark' })
+    const had = new Set(rows().map(tag)); const mk = box.querySelector('.f-mark') || Object.assign(document.createElement('i'), { className: 'f-mark' })
     box.innerHTML = docs.map((d) => row(d, null, `<i class="chip ${lib.chalk(d.subject)}"></i><span>${d.titleParts ? marked(d.titleParts) : esc(d.title || t('Chưa đặt tên'))}</span><small>${esc([d.subject, ...(d.tags || []).map((x) => '#' + x)].filter(Boolean).join(' '))}</small>`) +
-      (d.hits || []).map((h) => row(d, h.block, `${h.under ? `<b>${esc(h.under)}${h.page ? ', ' + t('trang {n}', { n: Number(h.page) }) : ''}</b>` : ''}<span>${marked(h.parts)}</span>`, h)).join('')).join('') + (note ? `<p>${esc(note)}</p>` : '')
+      (d.hits || []).map((h) => row(d, h.block, `${h.page ? `<b>${esc(h.name || h.under || 'PDF')}, ${t('trang {n}', { n: Number(h.page) })}</b>` : h.under ? `<b>${esc(h.under)}</b>` : ''}<span>${marked(h.parts)}</span>`, h)).join('')).join('') + (note ? `<p>${esc(note)}</p>` : '')
     box.prepend(mk); mk.hidden = !docs.length; mark(0)
-    rows().filter((x) => !had.has(x.dataset.id + '/' + x.dataset.block + x.dataset.page)).slice(0, 10).forEach((x, i) => play(x, [{ transform: 'translateY(6px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 160, delay: i * 18 }))
+    rows().filter((x) => !had.has(tag(x))).slice(0, 10).forEach((x, i) => play(x, [{ transform: 'translateY(6px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 160, delay: i * 18 }))
   }
   input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 150) }
   input.onkeydown = (e) => {
@@ -54,7 +55,7 @@ export function openFinder (onPick) {
   }
   box.onclick = (e) => {
     const b = e.target.closest('[data-id]'); if (!b) return
-    d.close(); onPick(b.dataset.id, b.dataset.block == null ? null : Number(b.dataset.block), b.dataset.file ? { file: b.dataset.file, page: Number(b.dataset.page) } : null)
+    d.close(); onPick(b.dataset.id, b.dataset.block == null ? null : Number(b.dataset.block), b.dataset.page ? { page: Number(b.dataset.page), file: b.dataset.file, find: input.value.trim() } : null)
   }
   d.onclick = (e) => { if (e.target === d) d.close() }
   d.onclose = () => { clearTimeout(timer); dropDialog(d) }

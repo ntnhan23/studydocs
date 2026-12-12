@@ -11,6 +11,8 @@ echo "== đo tốc độ, sóng 40 KB/giây"
 EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T"); air="--no-open --bus-delay 0 --bus-rate 40000 --bus-rtt 30 --bus-mtu 527"
 "$EXE" --port 4570 --data "$T/a" --host --debug-bus $air >/dev/null & p=$!; "$EXE" --port 4571 --data "$T/b" --bus ws://127.0.0.1:4570/busdebug $air >/dev/null & q=$!; "$EXE" --port 4572 --data "$T/c" --bus ws://127.0.0.1:4570/busdebug $air >/dev/null & r=$!; sleep 1.5
 out=$(node test/toc-do.mjs http://127.0.0.1:4570 http://127.0.0.1:4571 http://127.0.0.1:4572 40000 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
+echo "== tệp PDF, hai máy, sóng 40 KB/giây"
+out=$(node test/pdf-hai.mjs http://127.0.0.1:4570/ http://127.0.0.1:4571/ 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 kill $p $q $r; sleep 1
 echo "== file StudyDocs.html mở thẳng, mất 1/60 mẩu"
 EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T"); ROOT=$(pwd -W 2>/dev/null || pwd)
@@ -32,4 +34,9 @@ T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
 "$EXE" --port 4400 --data "$T/a" --no-open --host --debug-bus --bus-drop 40 >/dev/null & p=$!; "$EXE" --port 4401 --data "$T/b" --no-open --bus ws://127.0.0.1:4400/busdebug >/dev/null & q=$!; sleep 1.5
 curl -s -X POST -H 'Content-Type: application/json' -d '{"id":"bus"}' http://127.0.0.1:4401/api/join >/dev/null
 out=$(node test/bang.mjs http://127.0.0.1:4400/ http://127.0.0.1:4401/ $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
-kill $p $q; exit $fail
+kill $p $q; sleep 1
+echo "== tệp PDF, một máy"
+T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
+"$EXE" --port 4405 --data "$T" --no-open >/dev/null & p=$!; sleep 1
+out=$(node test/pdf.mjs http://127.0.0.1:4405 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
+kill $p; exit $fail

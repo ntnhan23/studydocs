@@ -23,6 +23,7 @@ import { lib } from './lib.js'
 import { esc, randomId } from './util.js'
 import { mathToHTML, mathText } from './math.js'
 import { smallNote } from './images.js'
+import { pickFiles, fileLine } from './pdf.js'
 
 // ---------- Khối ghi nhớ ----------
 export const CALLOUTS = { def: () => t('Định nghĩa'), thm: () => t('Định lý'), ex: () => t('Ví dụ'), note: () => t('Lưu ý') }
@@ -163,7 +164,7 @@ export const studyBlocks = () => [Callout, PageLink, CardQ, CardA, Flashcard, Co
 
 // ---------- Xuất ra ngoài ----------
 const labelled = (label) => ({ node }) => label(node) + ': ' + getText(node, TEXT)
-const TEXT = { blockSeparator: '\n\n', textSerializers: { ...mathText, callout: labelled((n) => CALLOUTS[kindOf(n.attrs.kind)]()), cardQ: labelled(() => t('Hỏi')), cardA: labelled(() => t('Đáp')) } }
+const TEXT = { blockSeparator: '\n\n', textSerializers: { ...mathText, callout: labelled((n) => CALLOUTS[kindOf(n.attrs.kind)]()), cardQ: labelled(() => t('Hỏi')), cardA: labelled(() => t('Đáp')), file: ({ node }) => fileLine(node.attrs) } }
 export const toText = (editor) => editor.getText(TEXT)
 /// HTML đọc được ở nơi khác: nhãn khối thành chữ thật, liên kết trang chỉ còn tên trang
 export function toHTML (editor, boards = {}, photos = new Map()) {
@@ -177,6 +178,7 @@ export function toHTML (editor, boards = {}, photos = new Map()) {
     img.src = p.url; if (w) img.setAttribute('width', w); img.removeAttribute('height')
     if (p.small) { const s = doc.createElement('small'); s.textContent = `(${smallNote()})`; img.after(s) }
   })
+  doc.querySelectorAll('[data-type=file]').forEach((f) => { const p = doc.createElement('p'); p.textContent = f.textContent; f.replaceWith(p) })
   return doc.body.innerHTML
 }
 
@@ -230,6 +232,7 @@ export function insertables (actions) {
     { name: t('Thẻ hỏi đáp'), note: t('để ôn tập'), key: 'flashcard the hoi dap on tap', run: c((x) => x.insertFlashcard()), main: true },
     { name: t('Liên kết tới trang'), note: '[[', key: 'lien ket trang link page', run: c((x) => x.insertContent('[[')), main: true },
     { name: t('Bảng vẽ'), note: t('vẽ tay, sơ đồ'), key: 'bang ve draw sketch whiteboard so do hinh', run: c((x) => x.insertBoard()), main: true },
+    { name: t('Tệp PDF'), note: t('hoặc tệp khác'), key: 'tep pdf file dinh kem attach usb tai lieu sach', run: (editor, range) => { c((ch) => ch)(editor, range); pickFiles(editor) }, main: true },
     { name: t('Khối code'), key: 'code ma nguon', run: c((x) => x.toggleCodeBlock()), main: true },
     { name: t('Công thức'), note: '$…$', key: 'cong thuc latex toan math formula', run: after(() => actions.math()) },
     { name: t('Ảnh'), key: 'anh hinh image picture', run: after(() => actions.image()) },

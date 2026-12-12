@@ -21,6 +21,7 @@ import { validFile } from './files.js'
 import { openHistory } from './history.js'
 import { toMarkdown } from './markdown.js'
 import { openBoard, boardElements, boardSVG, boardPNG } from './board.js'
+import { attachFiles } from './pdf.js'
 import PACKED_FONTS from './fonts.json'
 
 async function insertImages (editor, files, pos) {
@@ -92,7 +93,7 @@ export function renderEditor (docId, view) {
     <div class="workspace">
       <nav class="outline" aria-label="${t('Mục lục')}"><div id="outline" hidden></div></nav>
       <div class="canvas">
-        <div class="paper" data-drop="${t('Thả ảnh vào đây')}">
+        <div class="paper" data-drop="${t('Thả ảnh hoặc tệp vào đây')}">
           <input id="title" class="doc-title" placeholder="${t('Chưa đặt tên')}" aria-label="${t('Tên trang')}" spellcheck="false" autocomplete="off">
           <div class="tags" id="tags"></div>
           <div id="page" style="position:relative"></div>
@@ -152,7 +153,7 @@ export function renderEditor (docId, view) {
   paper.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault() })
   paper.addEventListener('drop', (e) => {
     overs = 0; paper.classList.remove('dropping')
-    if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); insertImages(editor, [...e.dataTransfer.files], null) } // thả ngoài vùng chữ
+    if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); const files = [...e.dataTransfer.files]; insertImages(editor, files, null); attachFiles(editor, files.filter((f) => !f.type.startsWith('image/'))) } // thả ngoài vùng chữ
   })
   const glide = glideCarets($('#page')); editor.on('transaction', glide)
 
@@ -331,6 +332,7 @@ export function renderEditor (docId, view) {
 
   // Phím tắt thêm
   window.addEventListener('keydown', (e) => {
+    if ($('#app').inert) return
     const mod = e.ctrlKey || e.metaKey
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'p' && !isBoard) { e.preventDefault(); print() }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); actions.link() }
@@ -421,19 +423,24 @@ export function renderEditor (docId, view) {
   const doJump = async () => {
     const want = takeJump(docId); if (!want) return
     for (let i = 0; i < 75 && !ac.signal.aborted; i++, await new Promise((resolve) => setTimeout(resolve, 200))) {
+      if (!provider.synced) continue
+      const inFile = want.file || want.page
       let n = 0; let pos = null // thứ tự khối trùng với core/src/library.rs
       editor.state.doc.descendants((node, p) => {
-        if (want.file ? node.type.name === 'file' && node.attrs.file === want.file : ['paragraph', 'heading', 'codeBlock', 'blockMath'].includes(node.type.name) && n++ === want.block) pos = p
+        if (pos != null) return false
+        if (inFile) {
+          if (node.type.name === 'file' && (want.file ? node.attrs.file === want.file : node.attrs.pages >= want.page)) pos = p
+        } else if (['paragraph', 'heading', 'codeBlock', 'blockMath'].includes(node.type.name) && n++ === want.block) pos = p
         return pos == null
       })
-      if (pos == null || !provider.synced) continue
+      if (pos == null) continue
       const el = editor.view.nodeDOM(pos); const flash = document.createElement('div'); flash.className = 'flash'
       if (editor.state.doc.nodeAt(pos).isTextblock) editor.commands.setTextSelection(pos + 1)
       el.scrollIntoView({ block: 'center' })
       const page = $('#page').getBoundingClientRect(); const r = el.getBoundingClientRect()
       flash.style.top = r.top - page.top - 4 + 'px'; flash.style.height = r.height + 8 + 'px'
       $('#page').append(flash); setTimeout(() => flash.remove(), 2400)
-      if (want.file) window.dispatchEvent(new CustomEvent('studydocs-file', { detail: { file: want.file, page: want.page } })) // khối PDF mở đúng trang
+      if (inFile) el.dispatchEvent(new CustomEvent('open-file', { detail: { page: want.page || 1, find: want.find || '' } }))
       return
     }
   }

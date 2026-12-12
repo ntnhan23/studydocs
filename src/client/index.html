@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Chặn mọi truy cập mạng: trang chỉ được nói chuyện với app trên chính máy này -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; worker-src blob:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*">
 <title>StudyDocs</title>
 <link rel="icon" href="data:image/svg+xml,/*ICON*/">
 <style>/*CSS*/</style>
@@ -12,6 +12,7 @@
 <body>
 <div id="app"></div>
 <script type="text/plain" id="board-pack">/*BOARD*/</script>
+<script type="text/plain" id="pdf-pack">/*PDF*/</script>
 <script>/*JS*/</script>
 </body>
 </html>

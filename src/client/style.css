@@ -410,6 +410,40 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 .board-host .excalidraw input:checked + .ToolIcon__icon .ToolIcon__keybinding { color: var(--on-marker); }
 .pens { display: flex; gap: 6px; } .pen { display: grid; place-items: center; width: 40px; height: 40px; border: var(--line); border-radius: var(--r); background: var(--surface); color: #2a2470; } .pen-red { color: var(--red); } .pen-marker { background: var(--marker); color: var(--on-marker); } [data-theme=dark] .pen-ink { color: var(--ink); }
 
+/* ---------- Tệp đính kèm ---------- */
+.file-block { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; margin: 14px 0; padding: 12px 14px; border: var(--line); border-radius: var(--r-big); background: var(--paper); font-size: 15px; line-height: 1.45; cursor: default; }
+.file-block.ProseMirror-selectednode { outline: 3px solid var(--marker); outline-offset: 2px; }
+.file-pic { flex: none; width: 64px; height: 84px; display: grid; place-items: center; padding: 0; overflow: hidden; border: 1.5px solid var(--ink); border-radius: 4px 12px 5px 6px; background: var(--surface); color: var(--ink); cursor: default; } [data-state=ready]:not(.plain-file) > .file-pic { cursor: pointer; }
+.plain-file .file-pic { height: 64px; border-style: dashed; } .prose .file-pic img { width: 100%; height: 100%; object-fit: contain; background: #fff; border-radius: 0; }
+.file-info { flex: 1 1 200px; min-width: 0; } .file-info b { display: block; color: var(--ink); font-size: 16px; overflow-wrap: anywhere; } .file-info small { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--text-soft); font-size: 13.5px; }
+.prose .file-state { margin: 4px 0 0; font-size: 13.5px; color: var(--text); font-variant-numeric: tabular-nums; } .file-state:empty { display: none; } .file-info progress { display: block; width: 100%; max-width: 320px; margin-top: 7px; }
+.file-acts { display: flex; flex-wrap: wrap; gap: 10px; } .file-acts:empty { display: none; } .file-acts .btn { padding: 5px 13px; font-size: 14.5px; }
+.file-busy { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 60; max-width: min(520px, calc(100vw - 32px)); padding: 9px 18px; border: var(--line); border-radius: var(--r); background: var(--marker); color: var(--on-marker); font-weight: 600; box-shadow: var(--shadow); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prose [data-type=file] { margin: 14px 0; padding: 10px 14px; border: var(--line); border-radius: var(--r); background: var(--paper); } /* bản chỉ đọc: lịch sử, ôn tập */
+
+/* ---------- Trình xem PDF ---------- */
+.pdf-full { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; background: var(--paper); }
+.pdf-full header { display: flex; align-items: center; gap: 10px 18px; padding: 8px 16px; border-bottom: var(--line); background: var(--surface); flex: none; }
+.pdf-full h2 { flex: 1 1 0; min-width: 0; font-size: 24px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pdf-ends { flex: 1 1 0; display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+.pdf-tools { display: flex; align-items: center; gap: 2px; } .pdf-tools .sep { margin: 0 12px; } .pdf-tools .icon-btn, .pdf-ends .icon-btn, .pdf-find .icon-btn { color: var(--text); } .pdf-full .icon-btn:hover { color: var(--on-marker); }
+.pdf-page { display: flex; align-items: center; gap: 7px; white-space: nowrap; font-variant-numeric: tabular-nums; } .pdf-page input { width: 54px; padding: 3px 4px; text-align: center; border: var(--line); border-radius: var(--r); background: var(--paper); }
+.pdf-zoom { min-width: 62px; border: 0; background: none; padding: 6px 4px; border-radius: var(--r); font-weight: 500; font-variant-numeric: tabular-nums; } .pdf-zoom:hover { background: var(--marker); color: var(--on-marker); }
+.pdf-find { position: absolute; z-index: 2; top: 66px; right: 24px; display: flex; align-items: center; gap: 4px; max-width: calc(100vw - 32px); padding: 4px 6px 4px 12px; border: var(--line); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow); }
+.pdf-find input { width: 250px; min-width: 80px; border: 0; padding: 6px; background: none; } .pdf-find input:focus { outline: 0; box-shadow: none; } .pdf-find span { font-size: 13.5px; color: var(--text-soft); max-width: 220px; }
+.pdf-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; } .pdf-scroll:focus-visible { outline: 0; box-shadow: none; }
+.pdf-pages { position: relative; display: flex; flex-direction: column; align-items: center; gap: 18px; width: max-content; min-width: 100%; padding: 18px; --scale-round-x: 1px; --scale-round-y: 1px; }
+.pdf-sheet { position: relative; flex: none; width: calc(var(--w) * var(--total-scale-factor) * 1px); height: calc(var(--h) * var(--total-scale-factor) * 1px); background: #fff; color: #16114d; outline: 2px solid #2a2470; box-shadow: 4px 5px 0 1px var(--rule); }
+.pdf-sheet > canvas { position: absolute; inset: 0; width: 100%; height: 100%; } .pdf-sheet > .bad { padding: 20px; color: #c8102e; }
+.textLayer { position: absolute; inset: 0; mix-blend-mode: multiply; /* màu tô không che mờ chữ */ overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0; color-scheme: only light; text-size-adjust: none; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size, 1)); --min-font-size-inv: calc(1 / var(--min-font-size, 1)); }
+.textLayer :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; }
+.textLayer > span { z-index: 1; font-size: calc(var(--text-scale-factor) * var(--font-height, 0px)); transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(var(--min-font-size-inv)); }
+.textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); } .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); } .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.textLayer ::selection { background: #b9cff6; } .textLayer br::selection { background: transparent; }
+.endOfContent { position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; } .selecting .endOfContent { top: 0; } /* chặn vùng chọn nhảy lung tung khi kéo qua chỗ trống */
+::highlight(pdf-hit) { background: #ffe789; } ::highlight(pdf-now) { background: #ffab5c; }
+@media (max-width: 900px) { .pdf-full header { flex-wrap: wrap; } .pdf-full h2 { font-size: 20px; } .pdf-tools { order: 3; flex: 1 0 100%; justify-content: center; } .pdf-ends { flex: none; } .pdf-find { top: 112px; right: 16px; } .pdf-find input { width: 150px; } }
+@media (max-width: 640px) { .pdf-tools .sep { margin: 0 3px; } .pdf-page > span:first-child { display: none; } }
+
 /* ---------- Chuyển động (phần chạy bằng JS ở motion.js) ---------- */
 [data-motion=on] .btn, [data-motion=on] .book, [data-motion=on] .find { transition: transform .15s cubic-bezier(.2,.8,.2,1), box-shadow .15s cubic-bezier(.2,.8,.2,1); }
 [data-motion=on] :is(.btn:not(:disabled), .book):hover { transform: translate(-1px, -2px); }
@@ -466,7 +500,7 @@ dialog::backdrop { opacity: 0; transition: opacity .13s, overlay .13s allow-disc
   .paper { border: 0; border-radius: 0; box-shadow: none; }
   .prose { padding: 0; min-height: 0; }
   .prose pre { white-space: pre-wrap; }
-  .board-block > .btn { display: none; } .board-block, .board-pic svg { break-inside: avoid; }
+  .board-block > .btn, .file-acts, .file-state, .file-info progress, .pdf-full, .file-busy { display: none !important; } .file-block { break-inside: avoid; } .board-block, .board-pic svg { break-inside: avoid; }
   .prose mark, .prose [style*=background] { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .collaboration-carets__caret, .flash, .img-wait { display: none; } .prose img.img-small { filter: none; }
   @page { margin: 2cm; }

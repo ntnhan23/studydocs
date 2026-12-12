@@ -16,6 +16,7 @@ import { mathExtensions, drawMath } from './math.js'
 import { studyBlocks } from './blocks.js'
 import { Board } from './board.js'
 import { Picture } from './images.js'
+import { File } from './pdf.js'
 
 export const contentExtensions = (getEditor = () => null) => [
   StarterKit.configure({ undoRedo: false, codeBlock: false, link: { openOnClick: false, autolink: true } }), // undo/redo do Collaboration lo
@@ -28,7 +29,8 @@ export const contentExtensions = (getEditor = () => null) => [
   Subscript, Superscript,
   ...mathExtensions(getEditor),
   ...studyBlocks(),
-  Board
+  Board,
+  File
 ]
 
 // ---------- Đọc một trang mà không cần mở trình soạn thảo ----------

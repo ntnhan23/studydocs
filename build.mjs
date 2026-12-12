@@ -54,10 +54,30 @@ if (fontLists < 5 || langs !== 1) throw new Error('Excalidraw đổi cách viế
 const part = (ext) => bp.outputFiles.find((f) => f.path.endsWith(ext)).text
 const pack = zlib.deflateRawSync(JSON.stringify({ js: part('.js'), css: part('.css').replace(/@font-face\s*\{[^}]*\}/g, '') }), { level: 9 }).toString('base64')
 
+// Đọc PDF: pdf.js cũng là một gói nén riêng. Bản legacy để chạy được trên WebView cũ (máy không có mạng ít khi cập nhật).
+// Trang không cho tải mã hay WebAssembly lúc chạy, nên bộ giải ảnh JBIG2 và JPEG 2000 (PDF quét hay dùng) gói sẵn bản JavaScript.
+let lazy = 0
+const pdfWorker = {
+  name: 'pdf',
+  setup (b) {
+    b.onLoad({ filter: /pdf\.worker\.mjs$/ }, (a) => ({
+      contents: 'import jbig2JS from "../../wasm/jbig2_nowasm_fallback.js"\nimport openjpegJS from "../../wasm/openjpeg_nowasm_fallback.js"\n' + fs.readFileSync(a.path, 'utf8')
+        .replace(/await import\([^()]*_noWasmFilename\}`\)/g, () => { lazy++; return '{ default: this._noWasmFilename.startsWith("jbig2") ? jbig2JS : openjpegJS }' })
+    }))
+  }
+}
+const bundle = async (entry, plugins = []) => (await build({ entryPoints: [entry], bundle: true, minify: true, format: 'iife', target: 'es2021', write: false, legalComments: 'none', charset: 'utf8', define: { 'import.meta.url': '""' }, logOverride: { 'empty-import-meta': 'silent' }, plugins })).outputFiles[0].text
+const b64 = (f) => fs.readFileSync('node_modules/pdfjs-dist/standard_fonts/' + f, 'base64')
+const pdf = zlib.deflateRawSync(JSON.stringify({
+  js: await bundle('src/client/pdf/pack.js'), worker: await bundle('node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs', [pdfWorker]),
+  fonts: { 'FoxitSymbol.pfb': b64('FoxitSymbol.pfb'), 'FoxitDingbats.pfb': b64('FoxitDingbats.pfb') } // các phông khác mượn phông của máy
+}), { level: 9 }).toString('base64')
+if (lazy !== 1) throw new Error('pdf.js đổi cách viết mã, xem lại build.mjs')
+
 const r = await build({ entryPoints: ['src/client/app.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false, legalComments: 'none', charset: 'utf8', loader: { '.svg': 'text' } })
 const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
 // dùng hàm thay thế để ký tự $ trong mã không bị hiểu là mẫu
-const html = fs.readFileSync('src/client/index.html', 'utf8').replace('/*ICON*/', () => encodeURIComponent(fs.readFileSync('packaging/logo/vo-nho.svg', 'utf8').trim())).replace('/*CSS*/', () => css).replace('/*BOARD*/', () => pack).replace('/*JS*/', () => js)
+const html = fs.readFileSync('src/client/index.html', 'utf8').replace('/*ICON*/', () => encodeURIComponent(fs.readFileSync('packaging/logo/vo-nho.svg', 'utf8').trim())).replace('/*CSS*/', () => css).replace('/*BOARD*/', () => pack).replace('/*PDF*/', () => pdf).replace('/*JS*/', () => js)
 fs.mkdirSync('dist', { recursive: true })
 fs.writeFileSync('dist/StudyDocs.html', html)
-console.log(`dist/StudyDocs.html ${(html.length / 1024).toFixed(0)} KB (bảng vẽ ${(pack.length / 1024).toFixed(0)} KB)`)
+console.log(`dist/StudyDocs.html ${(html.length / 1024).toFixed(0)} KB (bảng vẽ ${(pack.length / 1024).toFixed(0)} KB, PDF ${(pdf.length / 1024).toFixed(0)} KB)`)

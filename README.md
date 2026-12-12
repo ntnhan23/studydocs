@@ -34,7 +34,7 @@ cd core
 cargo build --release    # ra core/target/release/studydocs
 ```
 
-Đóng gói kèm: phông chữ (giấy phép OFL), KaTeX (MIT), highlight.js (BSD-3) và lowlight (MIT), biểu tượng Lucide (ISC). Logo nằm ở `packaging/logo/`, đổi xong thì chạy `node packaging/icons.mjs` để dựng lại icon.
+Đóng gói kèm: phông chữ (giấy phép OFL), KaTeX (MIT), highlight.js (BSD-3) và lowlight (MIT), biểu tượng Lucide (ISC), pdf.js (Apache-2.0) cùng bộ giải ảnh OpenJPEG và JBIG2 của PDFium (BSD) và hai phông ký hiệu Foxit (BSD). Logo nằm ở `packaging/logo/`, đổi xong thì chạy `node packaging/icons.mjs` để dựng lại icon.
 
 Chạy test: `cargo test` trong `core/`. Test giao diện bằng đường truyền giả lập: chép file chạy vào `dist/`, đặt biến `PLAYWRIGHT_CORE` trỏ tới thư mục `playwright-core`, rồi `bash test/all.sh`.
 
