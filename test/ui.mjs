@@ -121,8 +121,14 @@ await a.click('.prose'); await a.keyboard.press('Control+End'); await paste(a, '
 await a.waitForFunction(() => document.querySelectorAll('.prose img[src]').length === 2, null, { timeout: 20000 }); ok('dán hai ảnh liền nhau không đè nhau')
 // xoá: bấm nhanh thì chưa, phải giữ
 await a.evaluate(() => { location.hash = '#/all' }); await b.click('nav a[href="#/all"]'); await a.waitForSelector('.doc:has-text("Tích phân")'); await a.click('.doc:has-text("Tích phân") [data-del]'); await a.waitForTimeout(400); await a.click('[data-hold]'); await a.waitForTimeout(400); assert.equal(await a.locator('dialog[open]').count(), 1)
+await b.waitForSelector('#list .doc:has-text("Tích phân")')
 await a.locator('[data-hold]').hover(); await a.mouse.down(); await a.waitForTimeout(1000); await a.mouse.up()
-await until(b, () => !document.querySelector('#list').textContent.includes('Tích phân'), null, 'giữ nút mới xoá, trang biến mất ở B'); assert.equal(await a.locator('.leaving, .img-wait').count(), 0)
+const deleted = () => !document.querySelector('#list').textContent.includes('Tích phân')
+await until(b, deleted, null, 'giữ nút mới xoá, trang biến mất ở B')
+// B có thể cập nhật khi A còn đang thu nhỏ dòng vừa xoá. Chỉ chờ hiệu ứng, vẫn bắt lỗi sót lớp phủ.
+await a.waitForFunction(deleted, null, { timeout: 5000 })
+await a.waitForFunction(() => [...document.querySelectorAll('.leaving')].every((el) => !el.getAnimations().length), null, { timeout: 2000 })
+assert.equal(await a.locator('.leaving, .img-wait').count(), 0)
 // tắt hiệu ứng: không còn gì chuyển động, chỉ mờ dần
 await b.click('#settings'); await b.click('label:has(#motion-switch)'); await b.keyboard.press('Escape'); await b.waitForTimeout(300); await b.click('.brand')
 assert.deepEqual(await b.evaluate(() => document.getAnimations().filter((x) => x.effect.getKeyframes().some((k) => (k.transform || 'none') !== 'none' || k.translate)).length), 0); ok('tắt hiệu ứng chuyển động')

@@ -2,10 +2,16 @@
 # Toàn bộ test giả lập, chạy từ thư mục gốc (cần PLAYWRIGHT_CORE và Chrome)
 fail=0; run() { echo "== $1"; shift; out=$(env "$@" bash test/multi.sh 2>&1); c=$?; echo "$out" | grep -c '^OK' ; [ $c = 0 ] && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }; }
 node test/i18n.mjs || fail=1
+node test/nen.mjs || fail=1
 run "sóng tốt" P=4350
 run "sóng chậm 30 ms mỗi mẩu" P=4360 DELAY=30
 run "mất 1/20 mẩu" P=4370 DROP=20
 run "phòng có mật khẩu, mất 1/20 mẩu" P=4375 DROP=20 PASS=abc12345
+echo "== đo tốc độ, sóng 40 KB/giây"
+EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T"); air="--no-open --bus-delay 0 --bus-rate 40000 --bus-rtt 30 --bus-mtu 527"
+"$EXE" --port 4570 --data "$T/a" --host --debug-bus $air >/dev/null & p=$!; "$EXE" --port 4571 --data "$T/b" --bus ws://127.0.0.1:4570/busdebug $air >/dev/null & q=$!; "$EXE" --port 4572 --data "$T/c" --bus ws://127.0.0.1:4570/busdebug $air >/dev/null & r=$!; sleep 1.5
+out=$(node test/toc-do.mjs http://127.0.0.1:4570 http://127.0.0.1:4571 http://127.0.0.1:4572 40000 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
+kill $p $q $r; sleep 1
 echo "== file StudyDocs.html mở thẳng, mất 1/60 mẩu"
 EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T"); ROOT=$(pwd -W 2>/dev/null || pwd)
 "$EXE" --port 4390 --data "$T" --no-open --host --debug-bus --bus-drop 60 >/dev/null & p=$!; sleep 1

@@ -4,7 +4,9 @@
 use crate::history::History;
 use crate::library::{self, Info, Meta};
 use crate::lock::{self, Key};
+use crate::speed::{self, Feed, Meter, Run, Serve, Speed, Step};
 use crate::wire::*;
+use crate::zip;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -15,9 +17,6 @@ use yrs::updates::{decoder::Decode, encoder::Encode};
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 const SESSION_TIMEOUT: Duration = Duration::from_secs(20);
-/// Payload lớn nhất vừa một gói LE (251 byte) khi hai bên thương lượng được MTU lớn
-const CHUNK_MAX: usize = 244;
-const CHUNK_DEFAULT: usize = 180;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Role {
@@ -52,12 +51,14 @@ struct Session {
     seen: Instant,
     chunk: usize,
     rooms: HashMap<u16, (String, u64)>,
+    peer: Option<String>,
     known: bool, // đã chứng minh biết mật khẩu
+    measured: Option<Instant>, // lần đo tốc độ gần nhất
 }
 
 impl Session {
     fn new() -> Self {
-        Self { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), known: false }
+        Self { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), peer: None, known: false, measured: None }
     }
 }
 
@@ -98,6 +99,7 @@ pub struct Hub {
     pub base_gap: Duration,
     pub gap: Duration,
     pub list_wanted: Option<Instant>,
+    speed: Speed,
 }
 
 pub fn valid_id(s: &str) -> bool {
@@ -130,8 +132,8 @@ fn millis(t: SystemTime) -> u64 {
 impl Hub {
     pub fn new(dir: PathBuf, host_name: String) -> std::io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
-        // Windows chờ hệ điều hành xác nhận từng mẩu nên không cần nghỉ; macOS/Linux thì cần giãn nhịp.
-        let base_gap = Duration::from_millis(if cfg!(windows) { 0 } else { 8 });
+        // Cả ba hệ đều báo khi hàng đợi phát đã đầy; macOS và Linux nghỉ thêm một nhịp ngắn cho chắc, mất mẩu thì tự giãn ra (slow_down).
+        let base_gap = Duration::from_millis(if cfg!(windows) { 0 } else { 2 });
         Ok(Self {
             history: History::new(&dir),
             dir,
@@ -154,6 +156,7 @@ impl Hub {
             base_gap,
             gap: base_gap,
             list_wanted: None,
+            speed: Speed::default(),
         })
     }
 
@@ -432,9 +435,10 @@ impl Hub {
         self.plain(self.link.sid, json!({"t": "auth", "p": p}));
     }
     /// Thư từ chủ phòng. Khi đã có khoá thì chỉ lời chào và lời từ chối được phép không mã hoá.
-    fn unseal_link(&mut self, room: u16, msg: Vec<u8>) -> Option<Vec<u8>> {
+    fn unseal_link(&mut self, room: u16, msg: Vec<u8>, zip: bool) -> Option<Vec<u8>> {
         let Some((key, _)) = self.out.key.clone() else { return Some(msg) };
         if let Some(m) = key.open(lock::DOWN, room, &msg) { return Some(m) }
+        if zip { return None } // lời chào và lời từ chối trần không nén
         let m: Value = (room == 0).then(|| serde_json::from_slice(&msg).ok()).flatten()?;
         // đã vào phòng rồi thì lời từ chối không mã hoá là giả: nghe theo sẽ xoá mất khoá và gửi chữ trần
         (m["t"] == "hello" || m["t"] == "denied" && !self.link.connected).then_some(msg)
@@ -633,6 +637,25 @@ impl Hub {
     pub fn peers(&self) -> usize {
         self.sessions.len()
     }
+    // Mỗi đường nối chỉ được giữ chỗ cho một mã phiên. Đổi phiên thì giải phóng phần đang ghép.
+    pub fn peer_chunk(&mut self, peer: &str, mtu: u16, data: &[u8]) {
+        let Some((sid, room)) = address(data) else { return };
+        if sid == 0 || sid == BROADCAST { return }
+        if let Some(s) = self.sessions.get(&sid) {
+            if s.peer.as_deref() != Some(peer) { return }
+        } else {
+            if room != 0 || is_bulk(data) { return }
+            if let Some(old) = self.sessions.iter().find_map(|(&id, s)| (s.peer.as_deref() == Some(peer)).then_some(id)) {
+                self.drop_session(old);
+            }
+        }
+        self.host_chunk(data);
+        if let Some(s) = self.sessions.get_mut(&sid) {
+            s.chunk = s.chunk.min(chunk_for(mtu as usize));
+            if s.peer.is_none() { s.peer = Some(peer.to_owned()) }
+        }
+    }
+
     pub fn host_chunk(&mut self, data: &[u8]) {
         if data.len() >= 2 {
             let sid = u16::from_be_bytes([data[0], data[1]]);
@@ -641,10 +664,16 @@ impl Hub {
             }
         }
         let Some((from, _)) = address(data) else { return };
+        if from == 0 || from == BROADCAST { return }
+        if is_bulk(data) && !self.sessions.get(&from).is_some_and(|s| self.lock.is_none() || s.known) { return }
         let got = match self.inbox.feed(from, data) {
-            Got::Message { id, room, msg } => {
-                let Some(msg) = self.unseal(id, room, msg) else { return };
-                Got::Message { id, room, msg }
+            Got::Message { id, room, msg, zip } => {
+                let Some(msg) = self.unseal(id, room, msg).and_then(|m| {
+                    if room != 0 { plain_of(m, zip) }
+                    else if zip { zip::inflate(&m, 64 * 1024) }
+                    else { (m.len() <= 64 * 1024).then_some(m) }
+                }) else { return };
+                Got::Message { id, room, msg, zip }
             }
             g => g,
         };
@@ -652,12 +681,15 @@ impl Hub {
             Got::None => {}
             Got::Missing { from, mid, ranges } => self.ctrl(from, json!({"t": "miss", "m": mid, "r": ranges})),
             Got::Broken { id, .. } => self.ctrl(id, json!({"t": "reset"})),
-            Got::Message { id: sid, room: 0, msg } => {
-                if let Ok(m) = serde_json::from_slice(&msg) {
+            Got::Message { id: sid, room: 0, msg, .. } if speed::is_piece(&msg) => self.speed_got_up(sid, &msg),
+            Got::Message { id: sid, room: 0, msg, .. } => {
+                if let Ok(m) = serde_json::from_slice::<Value>(&msg) {
+                    if m["t"].as_str().is_some_and(|t| t.starts_with("speed")) && msg.len() > 256 { return }
+                    if !m["n"].is_null() && !m["n"].is_u64() { return }
                     self.host_ctrl(sid, m);
                 }
             }
-            Got::Message { id: sid, room, msg } => match self.sessions.get(&sid).and_then(|s| s.rooms.get(&room)).cloned() {
+            Got::Message { id: sid, room, msg, .. } => match self.sessions.get(&sid).and_then(|s| s.rooms.get(&room)).cloned() {
                 Some((name, c)) => self.handle(&name, c, &msg),
                 None => self.ctrl(sid, json!({"t": "reset"})), // chủ phòng vừa khởi động lại: bảo khách mở lại
             },
@@ -671,7 +703,7 @@ impl Hub {
         match t {
             "hello" => {
                 if let (Some(mtu), Some(s)) = (m["mtu"].as_u64(), self.sessions.get_mut(&sid)) {
-                    s.chunk = (mtu as usize).saturating_sub(3).clamp(20, CHUNK_MAX);
+                    s.chunk = chunk_for(mtu.min(0xffff) as usize);
                 }
                 self.say_hello(sid);
             }
@@ -720,6 +752,7 @@ impl Hub {
                 self.ctrl(sid, json!({"t": "reset"}));
             }
             "bye" => self.drop_session(sid),
+            t if t.starts_with("speed") => self.speed_ctrl(sid, t, &m),
             _ => {}
         }
     }
@@ -728,7 +761,8 @@ impl Hub {
         self.gap = (self.gap * 5 / 4 + Duration::from_millis(1)).min(Duration::from_millis(30));
     }
     fn resend(&mut self, id: u16, m: &Value) {
-        let mid = m["m"].as_u64().unwrap_or(0) as u16;
+        let Some(mid) = m["m"].as_u64().and_then(|x| u16::try_from(x).ok()) else { return };
+        if !m["r"].as_array().is_some_and(|r| r.len() <= 40) { return }
         let ranges: Ranges = serde_json::from_value(m["r"].clone()).unwrap_or_default();
         if !self.out.resend(id, mid, &ranges) {
             self.ctrl(id, json!({"t": "gone", "m": mid}));
@@ -738,6 +772,7 @@ impl Hub {
     fn drop_session(&mut self, sid: u16) {
         self.out.drop_for(sid);
         self.inbox.drop_for(sid);
+        if self.speed.serve.as_ref().is_some_and(|s| s.sid == sid) { self.speed.serve = None }
         if let Some(s) = self.sessions.remove(&sid) {
             for (id, c) in s.rooms.into_values() {
                 self.remove_conn(&id, c);
@@ -757,7 +792,7 @@ impl Hub {
         self.link.locked = "";
         self.out.key = None;
         self.link.last_rx = Some(Instant::now());
-        self.link.chunk = mtu.map_or(CHUNK_DEFAULT, |m| (m as usize).saturating_sub(3).clamp(20, CHUNK_MAX));
+        self.link.chunk = mtu.map_or(CHUNK_DEFAULT, |m| chunk_for(m as usize));
         self.ble = "on";
         self.error = None;
         self.greet();
@@ -771,6 +806,7 @@ impl Hub {
         self.lost_room();
     }
     fn lost_room(&mut self) {
+        self.speed.fail("Mất kết nối trong lúc đo. Thử lại sau.");
         self.link.connected = false;
         self.link.waiters.clear();
         self.out.clear();
@@ -820,9 +856,9 @@ impl Hub {
             return; // của máy khác hoặc phòng mình không mở
         }
         let got = match self.inbox.feed(0, data) {
-            Got::Message { id, room, msg } => {
-                let Some(msg) = self.unseal_link(room, msg) else { return };
-                Got::Message { id, room, msg }
+            Got::Message { id, room, msg, zip } => {
+                let Some(msg) = self.unseal_link(room, msg, zip).and_then(|m| plain_of(m, zip)) else { return };
+                Got::Message { id, room, msg, zip }
             }
             g => g,
         };
@@ -836,6 +872,7 @@ impl Hub {
                     None => self.send_up(0, json!({"t": "list", "n": 0}).to_string().into_bytes()),
                 }
             }
+            Got::Message { room: 0, msg, .. } if speed::is_piece(&msg) => self.speed_got_down(&msg),
             Got::Message { room: 0, msg, .. } => {
                 let Ok(m) = serde_json::from_slice::<Value>(&msg) else { return };
                 match m["t"].as_str().unwrap_or("") {
@@ -848,7 +885,7 @@ impl Hub {
                     }
                     "hello" => self.on_hello(&m),
                     "in" if self.out.key.is_some() => self.enter(), // chỉ có nghĩa khi thư đã mở được bằng khoá
-                    "denied" => {
+                    "denied" if !self.link.connected && self.out.key.is_some() && !self.link.salt.is_empty() => {
                         self.link.password.clear();
                         self.out.key = None;
                         self.link.locked = "wrong";
@@ -859,6 +896,7 @@ impl Hub {
                             let _ = w.send(m);
                         }
                     }
+                    t if t.starts_with("speed") => self.speed_ctrl(sid, t, &m),
                     _ => {}
                 }
             }
@@ -880,7 +918,145 @@ impl Hub {
             Role::Client => self.link.chunk,
             _ => self.sessions.values().map(|s| s.chunk).min().unwrap_or(CHUNK_DEFAULT),
         };
+        self.speed_feed();
+        self.out.prepare(self.wake.clone());
         self.out.next_chunk(size)
+    }
+
+    /// Đang có hàng nặng đi hoặc về (để xin khoảng kết nối ngắn)
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn heavy(&self) -> bool {
+        self.out.progress.is_some() || self.inbox.progress().is_some() || self.speed.busy()
+    }
+
+    // ---------------------------------------------------------------- đo tốc độ (xem speed.rs)
+    pub fn speed_start(&mut self) -> Result<(), &'static str> {
+        if self.role != Role::Client || !self.link.connected { return Err("Vào phòng của bạn khác rồi mới đo được.") }
+        if self.speed.run.is_none() {
+            let r = Run::new();
+            let run = r.meter.run;
+            self.speed.run = Some(r);
+            self.speed.error = None;
+            self.send_up(0, json!({"t": "speed", "size": speed::SIZE, "run":run}).to_string().into_bytes());
+        }
+        Ok(())
+    }
+    pub fn speed_stop(&mut self) {
+        self.speed.error = None;
+        if let Some(r) = self.speed.run.take() { self.send_up(0, json!({"t":"speedend", "run":r.meter.run}).to_string().into_bytes()) }
+    }
+    /// Lệnh "speed*", cả hai vai
+    fn speed_ctrl(&mut self, sid: u16, t: &str, m: &Value) {
+        let Some(run) = m["run"].as_u64().and_then(|v| u32::try_from(v).ok()) else { return };
+        let now = Instant::now();
+        if self.role == Role::Host {
+            if self.speed.serve.as_ref().is_some_and(Serve::expired) { self.speed.serve = None }
+            let active = self.speed.serve.as_mut().filter(|s| s.sid == sid && s.meter.run == run);
+            match t {
+                "speed" => {
+                    if m["size"].as_u64() != Some(speed::SIZE as u64) { return }
+                    if active.is_some() { return self.ctrl(sid, json!({"t":"speedgo", "run":run})) }
+                    let rest = self.speed.reserved.is_some_and(|at| at.elapsed() < speed::REST)
+                        || self.sessions.get(&sid).and_then(|s| s.measured).is_some_and(|at| at.elapsed() < speed::REST);
+                    if self.speed.serve.is_some() || rest {
+                        let error = if self.speed.serve.is_some() { "Máy khác đang đo. Chờ một lát rồi thử lại." } else { "Vừa đo xong. Chờ vài giây rồi đo lại." };
+                        return self.ctrl(sid, json!({"t":"speedno", "run":run, "error":error}))
+                    }
+                    self.speed.reserved = Some(now);
+                    if let Some(s) = self.sessions.get_mut(&sid) { s.measured = Some(now) }
+                    self.speed.serve = Some(Serve { sid, pings: 0, start: now, feed: None, meter: Meter::new(run), up: 0 });
+                    self.ctrl(sid, json!({"t":"speedgo", "run":run}));
+                }
+                "speedping" => {
+                    let Some(s) = active else { return };
+                    let Some(n) = m["n"].as_u64().filter(|&n| n < speed::PINGS as u64) else { return };
+                    if n as usize > s.pings || n as usize + 1 < s.pings || s.meter.bytes > 0 { return }
+                    s.pings = n as usize + 1;
+                    self.ctrl(sid, json!({"t":"speedpong", "run":run, "n":n}));
+                }
+                "speedend" if active.is_some() => {
+                    let up = self.speed.serve.take().map_or(0, |s| s.up);
+                    let down = m["down"].as_u64().unwrap_or(0).min(100_000_000) as u32;
+                    if up > 0 && down > 0 { self.speed.last = Some((down, up, m["ping"].as_f64().unwrap_or(0.0).clamp(0.0, 60_000.0))) }
+                }
+                _ => {}
+            }
+            return;
+        }
+        let Some(r) = &mut self.speed.run else { return };
+        if r.meter.run != run { return }
+        match t {
+            "speedgo" if r.step == Step::Ask => r.step = Step::Ping,
+            "speedno" if r.step == Step::Ask => {
+                let busy = m["error"].as_str().is_some_and(|e| e.starts_with("Máy khác"));
+                return self.speed.fail(if busy { "Máy khác đang đo. Chờ một lát rồi thử lại." } else { "Vừa đo xong. Chờ vài giây rồi đo lại." });
+            }
+            "speedpong" if r.step == Step::Ping && m["n"].as_u64() == Some(r.rtt.len() as u64) => {
+                r.rtt.push(r.asked.elapsed().as_secs_f64() * 1000.0);
+            }
+            _ => return,
+        }
+        r.heard = now;
+        if r.rtt.len() < speed::PINGS {
+            self.speed_ping();
+        } else {
+            (r.step, r.feed) = (Step::Move, Some(Feed::new(run, 0)));
+            self.wake.notify_one();
+        }
+    }
+    fn speed_ping(&mut self) {
+        let Some(r) = &mut self.speed.run else { return };
+        r.asked = Instant::now();
+        let n = r.rtt.len();
+        let run = r.meter.run;
+        self.send_up(0, json!({"t": "speedping", "n": n, "run":run}).to_string().into_bytes());
+    }
+    /// Giữ tối đa hai khối đo trong hàng đợi
+    fn speed_feed(&mut self) {
+        let (to, feed) = match (&mut self.speed.run, &mut self.speed.serve) {
+            (Some(r), _) => (self.link.sid, &mut r.feed),
+            (_, Some(s)) => (s.sid, &mut s.feed),
+            _ => return,
+        };
+        let Some(f) = feed else { return };
+        let next: Vec<_> = (self.out.waiting(to, 0)..2).filter_map(|_| f.next()).collect();
+        if let Some(r) = self.speed.run.as_mut().filter(|_| !next.is_empty()) { r.heard = Instant::now() }
+        for m in next { self.out.push(to, 0, m) }
+    }
+    /// Chủ phòng nhận một khối; đủ rồi thì gửi ngược lại
+    fn speed_got_up(&mut self, sid: u16, m: &[u8]) {
+        let Some(s) = self.speed.serve.as_mut().filter(|s| s.sid == sid && s.feed.is_none() && s.pings == speed::PINGS && !s.expired()) else { return };
+        if let Some(rate) = s.meter.add(m) {
+            (s.up, s.feed) = (rate.max(1), Some(Feed::new(s.meter.run, rate.max(1))));
+            self.wake.notify_one();
+        }
+    }
+    fn speed_got_down(&mut self, m: &[u8]) {
+        let Some(r) = self.speed.run.as_mut().filter(|r| r.step == Step::Move) else { return };
+        let before = r.meter.bytes;
+        let down = r.meter.add(m);
+        if r.meter.bytes != before { r.heard = Instant::now() }
+        if let Some(down) = down {
+            let run = r.meter.run;
+            let (up, ping) = (r.meter.up.unwrap_or_default(), r.ping());
+            self.speed.run = None;
+            self.speed.last = Some((up, down, ping));
+            self.send_up(0, json!({"t": "speedend", "run":run, "down": down, "ping": ping}).to_string().into_bytes());
+        }
+    }
+    fn speed_tick(&mut self) {
+        if self.speed.serve.as_ref().is_some_and(Serve::expired) { self.speed.serve = None }
+        let Some(r) = &mut self.speed.run else { return };
+        if r.started.elapsed() > speed::HOST_MAX || r.heard.elapsed() > speed::QUIET {
+            self.speed_stop();
+            self.speed.error = Some("Đo không xong vì sóng quá yếu. Lại gần chủ phòng hơn rồi thử lại.");
+        } else if r.asked.elapsed() > Duration::from_secs(2) {
+            match r.step {
+                Step::Ask => { let run = r.meter.run; r.asked = Instant::now(); self.send_up(0, json!({"t": "speed", "size": speed::SIZE, "run":run}).to_string().into_bytes()) }
+                Step::Ping => self.speed_ping(),
+                Step::Move => {}
+            }
+        }
     }
 
     /// Gọi mỗi giây; `n` là số thứ tự giây
@@ -888,6 +1064,7 @@ impl Hub {
         if n.is_multiple_of(2) {
             self.save_all();
         }
+        self.speed_tick();
         self.rooms.retain(|_, r| !r.conns.is_empty() || r.dirty || r.idle_since.elapsed() < Duration::from_secs(60));
         for (from, mid, ranges) in self.inbox.stalled() {
             let m = json!({"t": "miss", "m": mid, "r": ranges});
@@ -942,6 +1119,7 @@ impl Hub {
         self.link = Link::default();
         self.lock = None;
         self.out.key = None;
+        self.speed = Speed::default();
         self.gap = self.base_gap;
         self.role = role;
         self.ble = ble;
@@ -951,16 +1129,22 @@ impl Hub {
 
     pub fn status(&self) -> Value {
         let p = |v: Option<(usize, usize)>| v.map(|(done, total)| json!({"done": done, "total": total}));
+        let (measure, speed) = self.speed.status();
+        let quiet = self.speed.busy(); // đang đo thì đừng báo là đang gửi ảnh
         json!({
             "role": match self.role { Role::None => "none", Role::Host => "host", Role::Client => "client" },
             "ble": self.ble, "error": self.error, "room": self.peer_name, "peers": self.sessions.values().filter(|s| s.known || self.lock.is_none()).count(),
             "connected": self.link.connected, "locked": self.link.locked, "lock": self.out.key.is_some(),
-            "tx": p(self.out.progress),
-            "rx": p(self.inbox.progress()),
+            "tx": p(self.out.progress.filter(|_| !quiet)),
+            "rx": p(self.inbox.progress().filter(|_| !quiet)),
+            "speed": speed, "measure": measure, "chunk": if self.role == Role::Client { self.link.chunk } else { 0 },
         })
     }
 }
 
+fn plain_of(msg: Vec<u8>, zipped: bool) -> Option<Vec<u8>> {
+    if zipped { zip::inflate(&msg, MAX_MSG) } else { Some(msg) }
+}
 fn awareness_msg(states: &[(u64, u64, Vec<u8>)]) -> Vec<u8> {
     let mut u = vec![];
     put_uint(&mut u, states.len() as u64);
@@ -1327,5 +1511,122 @@ mod tests {
         put(&mut again, "sinh", "Quang hợp", "nội dung dài hơn hẳn: lục lạp");
         assert_eq!(again.search("luc lap").len(), 1);
         assert!(again.set_meta("khong-co", &json!({})).is_err() && again.set_meta("../x", &json!({})).is_err());
+    }
+
+    #[test]
+    fn speed_is_measured_without_stalling_typing() {
+        for pass in ["", "phòng lớp 12"] {
+            let (mut h, mut a, mut b) = (hub("CHU"), hub("A"), hub("B"));
+            h.set_role(Role::Host, "on");
+            h.lock_room(pass);
+            assert!(a.speed_start().is_err() && h.speed_start().is_err());
+            for k in [&mut a, &mut b] { join(k); k.unlock(pass) }
+            let ua = ui(&mut a, "r");
+            air(&mut h, &mut [&mut a, &mut b], |_| false);
+            if !pass.is_empty() { for k in [&mut a, &mut b] { k.unlock(pass) } air(&mut h, &mut [&mut a, &mut b], |_| false) }
+            a.speed_start().unwrap();
+            for _ in 0..60 { if let Some(c) = a.next_chunk() { h.host_chunk(&c) } if let Some(c) = h.next_chunk() { a.link_chunk(&c); b.link_chunk(&c) } }
+            assert_eq!(a.status()["measure"]["state"], "run");
+            assert!(a.status()["tx"].is_null() && a.out.waiting(a.link.sid, 0) <= 2);
+            // đang đo mà gõ: chữ đi ngay mẩu sau
+            typed(&mut a, "r", &ua, "chen ngang");
+            let c = a.next_chunk().unwrap();
+            assert!(!is_bulk(&c));
+            h.host_chunk(&c);
+            assert_eq!(text(&mut h, "r"), "chen ngang");
+            // máy khác xin đo cùng lúc thì bị từ chối
+            b.speed_start().unwrap();
+            let c = b.next_chunk().unwrap();
+            h.host_chunk(&c);
+            air(&mut h, &mut [&mut a, &mut b], |_| false);
+            assert_eq!(b.status()["measure"]["state"], "error");
+            let s = a.status();
+            assert!(s["measure"].is_null() && s["speed"]["up"].as_u64() > Some(0) && s["speed"]["down"].as_u64() > Some(0), "{s}");
+            assert_eq!((&h.status()["speed"]["up"], &h.status()["speed"]["down"]), (&s["speed"]["down"], &s["speed"]["up"]));
+            assert!(h.speed.serve.is_none() && !a.heavy() && !h.heavy());
+            // đo lại ngay thì phải chờ; huỷ thì cả hai phía sạch
+            a.speed_start().unwrap();
+            air(&mut h, &mut [&mut a, &mut b], |_| false);
+            assert_eq!(a.status()["measure"]["state"], "error");
+            h.speed.reserved = None;
+            for s in h.sessions.values_mut() { s.measured = None }
+            a.speed_start().unwrap();
+            for _ in 0..40 { if let Some(c) = a.next_chunk() { h.host_chunk(&c) } if let Some(c) = h.next_chunk() { a.link_chunk(&c) } }
+            assert!(h.speed.serve.is_some());
+            a.speed_stop();
+            air(&mut h, &mut [&mut a, &mut b], |_| false);
+            assert!(h.speed.serve.is_none() && a.status()["measure"].is_null());
+        }
+    }
+
+    #[test]
+    fn speed_requires_active_run_and_authenticated_bulk() {
+        let mut h = hub("CHU");
+        h.set_role(Role::Host, "on");
+        let mut out = Outbox::default();
+        out.push(5, 1, vec![7; 5000]);
+        let chunk = out.next_chunk(20).unwrap();
+        h.peer_chunk("A", 23, &chunk);
+        assert!(h.inbox.progress().is_none());
+        let mut hello = Outbox::default();
+        hello.push_plain(5, br#"{"t":"hello","mtu":517}"#.to_vec());
+        h.peer_chunk("A", 23, &hello.next_chunk(180).unwrap());
+        assert_eq!(h.sessions[&5].chunk, 20);
+        h.peer_chunk("B", 247, &chunk);
+        assert!(h.inbox.progress().is_none());
+        let ask = json!({"run":17, "size":speed::SIZE});
+        h.speed_ctrl(5, "speed", &ask);
+        let start = h.speed.serve.as_ref().unwrap().start;
+        h.speed_ctrl(5, "speed", &ask);
+        assert_eq!(h.speed.serve.as_ref().unwrap().start, start);
+        h.speed_ctrl(5, "speedping", &json!({"run":17, "n":[1,2]}));
+        h.speed_ctrl(6, "speedping", &json!({"run":17, "n":0}));
+        assert_eq!(h.speed.serve.as_ref().unwrap().pings, 0);
+        h.speed.serve.as_mut().unwrap().start -= speed::QUIET;
+        h.speed_tick();
+        assert!(h.speed.serve.is_none());
+        h.speed_ctrl(6, "speed", &ask);
+        assert!(h.speed.serve.is_none());
+        h.lock_room("khoá");
+        h.host_chunk(&chunk);
+        assert!(h.inbox.progress().is_none());
+    }
+
+    #[test]
+    fn speed_survives_loss() {
+        let (mut h, mut a) = (hub("CHU"), hub("A"));
+        h.set_role(Role::Host, "on");
+        join(&mut a);
+        air(&mut h, &mut [&mut a], |_| false);
+        a.speed_start().unwrap();
+        for _ in 0..8 {
+            air(&mut h, &mut [&mut a], |n| n % 23 == 0);
+            if a.speed.run.is_none() { break }
+            std::thread::sleep(Duration::from_millis(1600));
+            a.tick(1);
+            h.tick(1);
+        }
+        assert!(a.status()["speed"]["down"].as_u64() > Some(0), "{}", a.status());
+    }
+
+    #[test]
+    fn forged_replies_do_not_drop_the_lock() {
+        let (mut h, mut a) = (hub("CHU"), hub("A"));
+        h.set_role(Role::Host, "on");
+        h.lock_room("phòng lớp 12");
+        join(&mut a);
+        let fake = |a: &mut Hub, t: &str| {
+            let mut o = Outbox::default();
+            o.push_plain(a.link.sid, json!({"t": t}).to_string().into_bytes());
+            while let Some(c) = o.next_chunk(180) { a.link_chunk(&c) }
+        };
+        air(&mut h, &mut [&mut a], |_| false);
+        fake(&mut a, "in");
+        assert!(!a.link.connected, "chưa nhập mật khẩu thì lời cho vào giả không có tác dụng");
+        a.unlock("phòng lớp 12");
+        air(&mut h, &mut [&mut a], |_| false);
+        assert!(a.link.connected);
+        fake(&mut a, "denied");
+        assert!(a.link.connected && a.out.key.is_some());
     }
 }

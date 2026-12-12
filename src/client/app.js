@@ -333,7 +333,7 @@ function renderRoom () {
       <section class="card pad"><h2>${t('Kết nối')}</h2><p id="room" role="status"></p><p class="locked" id="room-lock" hidden>${icon('lock', 18)}<span>${t('Có mật khẩu, dữ liệu trên sóng được mã hoá.')}</span></p><div class="row" id="room-actions"></div><div id="scan" class="scan" hidden></div>
         <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.')}</p></section>
       <section class="card pad"><h2>${t('Trong phòng')}</h2><ul id="people-list" class="folk"></ul></section>
-    </div></div>`
+    </div><section class="card pad speed" id="speed" hidden></section></div>`
   const run = async (btn, busy, fn) => {
     const old = btn.innerHTML
     btn.disabled = true; btn.textContent = busy
@@ -350,6 +350,27 @@ function renderRoom () {
     scanBox.querySelectorAll('[data-join]').forEach((b, i) => { pop(b, { delay: i * 60 })
       b.onclick = () => run(b, t('Đang vào...'), async () => { await net.join(b.dataset.join); scanBox.hidden = true }) })
   })
+  // Đo tốc độ: khách bấm đo, chủ phòng chỉ xem số đo gần nhất. Vẽ lại khi đổi trạng thái, còn tiến độ thì chỉ đổi con số.
+  const speedBox = $('#speed'); let speedKey = ''
+  const drawSpeed = (s) => {
+    const guest = s.role === 'client' && s.connected; const m = s.measure; const v = s.speed
+    speedBox.hidden = !(net.canMeasure() && (guest || (s.role === 'host' && v)))
+    if (speedBox.hidden) { speedKey = ''; return }
+    const key = [guest, m?.state, m?.error, JSON.stringify(v), s.chunk].join()
+    if (key !== speedKey) {
+      const n = (x) => x.toLocaleString(prefs.locale, { maximumFractionDigits: x < 10 ? 1 : 0 }); const kb = (x) => t('{n} KB/giây', { n: n(x / 1000) }); const secs = (x) => n(Math.max(0.1, 150000 / Math.max(1, x)))
+      const row = (a, b) => `<div><dt>${a}</dt><dd>${b}</dd></div>`
+      speedBox.innerHTML = `<h2>${t('Tốc độ Bluetooth')}</h2>` + (m?.state === 'run'
+        ? `<div class="row"><progress max="100"></progress><span id="speed-pct"></span><button class="btn" data-a="measure-stop">${t('Huỷ')}</button></div>`
+        : (m?.error ? `<p class="bad" role="alert">${esc(t(m.error))}</p>` : '') +
+          (v ? `<dl>${row(t('Gửi đi'), kb(v.up))}${row(t('Nhận về'), kb(v.down))}${row(t('Độ trễ'), t('{n} ms', { n: n(v.ping) }))}${guest ? row(t('Cỡ mẩu'), t('{n} byte', { n: s.chunk })) : ''}</dl>
+            <p>${t('Với tốc độ này, một ảnh 150 KB mất khoảng {a} giây để gửi đi và {b} giây để nhận về.', { a: secs(v.up), b: secs(v.down) })}</p>` : '') +
+          (guest ? `<div class="row"><button class="btn" data-a="measure">${v ? t('Đo lại') : t('Đo tốc độ')}</button></div>` : '')) +
+        `<p class="hint">${guest ? t('App gửi thử 200 KB tới chủ phòng rồi nhận ngược lại, mất từ vài giây đến nửa phút. Trong lúc đo vẫn ghi bình thường.') : t('Do một máy trong phòng đo gần đây nhất.')}</p>`
+      speedKey = key
+    }
+    if (m?.state === 'run') { $('progress', speedBox).value = m.pct; $('#speed-pct').textContent = m.pct + '%' }
+  }
   let lastKey = ''; let lastCls = ''
   const draw = () => {
     const s = net.status; const st = roomState(s); const people = lib.people()
@@ -361,6 +382,7 @@ function renderRoom () {
       people.map((p) => person(p, p.name || t('Không tên'), p.doc ? t('đang mở "{title}"', { title: lib.docs.find((d) => d.id === p.doc)?.title || t('Chưa đặt tên') }) : t('đang xem danh sách'))).join('') +
       (people.length ? '' : `<li>${empty(t('Chưa có ai khác. Tạo phòng hoặc vào phòng để ghi cùng nhau.'))}</li>`)
     const box = $('#people-list'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
+    drawSpeed(s)
     $('#room-lock').hidden = !s.lock || (s.role === 'client' && !s.connected)
     const key = [s.role, net.mode, s.connected, s.locked === 'need' || s.locked === 'wrong'].join()
     if (key === lastKey) return
@@ -385,6 +407,8 @@ function renderRoom () {
     }
     if (a === 'scan') doScan(b)
     if (a === 'ble') run(b, t('Đang vào...'), () => net.bleConnect())
+    if (a === 'measure') run(b, t('Đang đo...'), () => net.measure())
+    if (a === 'measure-stop') run(b, t('Huỷ'), () => net.measure(true))
     if (a === 'leave') run(b, t('Đang đóng...'), () => net.leave())
   }
   view().onsubmit = (e) => { e.preventDefault(); const i = e.target.elements.password; if (i.value.trim()) net.unlock(i.value).catch((x) => notice(t('Chưa làm được'), t(x.message))); else i.focus() }

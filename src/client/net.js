@@ -16,9 +16,14 @@ const F_FIRST = 1; const F_LAST = 2
 // Làn "hàng nặng" (ảnh): được cắt xen kẽ với làn thường để người khác vẫn gõ được trong lúc ảnh đang gửi.
 // Mỗi mẩu của làn này mang thêm [mã u16][vị trí u32][tổng u32] để bên nhận chỉ xin lại đúng đoạn bị mất.
 const F_BULK = 4; const BULK_MIN = 2048; const BULK_HEAD = 10
+const F_Z = 8 // trên mọi mẩu của một thông điệp nặng: nội dung đã nén deflate trước khi niêm phong
+const MAX_MSG = 64 << 20; const OPEN_MAX = 64; const HOLES_MAX = 4096 // trần cho thông điệp nặng đang dở
+const LIGHT_MAX = BULK_MIN + 4 + 28 // thông điệp làn thường dài nhất, kể cả mã kiểm và lớp mã hoá
+const MARK = 16 // cứ chừng này mẩu nặng thì một mẩu ghi có phản hồi để không dồn quá nhiều
 
 const params = new URLSearchParams(location.search)
-const CHUNK = Math.max(20, Math.min(500, Number(params.get('chunk')) || 180))
+// Web Bluetooth không công bố MTU. Chỉ bus giả lập biết trước cỡ mẩu.
+const CHUNK = params.has('bus') ? Math.max(20, Math.min(495, Math.floor(Number(params.get('chunk'))) || 180)) : 20
 
 // ---------- tiện ích ----------
 const CRC_TABLE = (() => {
@@ -41,17 +46,19 @@ export function roomHash (name) {
 function parseUpdate (msg) {
   if (msg[0] !== 0 || msg[1] !== 2) return null
   let len = 0; let shift = 0; let pos = 2
-  for (;;) { const b = msg[pos++]; len |= (b & 0x7f) << shift; if (b < 0x80) break; shift += 7 }
-  return msg.subarray(pos, pos + len)
+  for (;;) { const b = msg[pos++]; if (b === undefined || shift > 28) return null; len |= (b & 0x7f) << shift; if (b < 0x80) break; shift += 7 }
+  return len >= 0 && pos + len <= msg.length ? msg.subarray(pos, pos + len) : null
 }
 // Thông điệp con trỏ chỉ chứa đúng một người thì trả về mã người đó (để chỉ gộp con trỏ của cùng một người)
 function cursorOwner (msg) {
   let p = 1
-  while (msg[p++] & 0x80);
+  while (p < msg.length && msg[p++] & 0x80);
   if (msg[p++] !== 1) return null
   const from = p
-  while (msg[p++] & 0x80);
-  return msg.subarray(from, p).join()
+  while (p < msg.length && p - from < 10) {
+    if (msg[p++] < 128) return msg.subarray(from, p).join()
+  }
+  return null
 }
 function buildUpdate (upd) {
   const head = [0, 2]
@@ -62,6 +69,34 @@ function buildUpdate (upd) {
   out.set(head); out.set(upd, head.length)
   return out
 }
+
+// ---------- Nén (khớp với core/src/zip.rs) ----------
+async function squeeze (stream, bytes, max = Infinity) {
+  const out = []; let n = 0
+  const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    n += value.length; out.push(value)
+    if (n > max) { reader.cancel().catch(() => {}); throw new Error('zip bomb') }
+  }
+  const all = new Uint8Array(n); let o = 0
+  for (const c of out) { all.set(c, o); o += c.length }
+  return all
+}
+const worth = (z, b) => z.length < b.length - Math.floor(b.length / 20)
+/// null = không đáng nén. Dữ liệu dài thì nén thử 64 lát rải đều trước
+export async function deflate (b) {
+  const zip = () => new CompressionStream('deflate-raw')
+  if (b.length > 65536) {
+    const step = Math.floor(b.length / 64); const probe = new Uint8Array(64 * 256)
+    for (let i = 0; i < 64; i++) probe.set(b.subarray(i * step, i * step + 256), i * 256)
+    if (!worth(await squeeze(zip(), probe), probe)) return null
+  }
+  const z = await squeeze(zip(), b)
+  return worth(z, b) ? z : null
+}
+export const inflate = (z, max = MAX_MSG) => squeeze(new DecompressionStream('deflate-raw'), z, max)
 
 // ---------- "Bus": thứ thật sự chuyển từng mẩu byte ----------
 class WebBluetoothBus {
@@ -84,9 +119,11 @@ class WebBluetoothBus {
     })
     await tx.startNotifications()
   }
-  async write (chunk) {
+  async write (chunk, ack = true) {
     if (!this.rx) throw new Error('mất kết nối')
-    // Ghi "có phản hồi": chậm hơn một chút nhưng chắc chắn tới nơi, đúng thứ tự
+    // Mẩu nặng không cần phản hồi: nhanh hơn nhiều, mất thì chủ phòng xin bù
+    if (!ack && this.rx.writeValueWithoutResponse && this.rx.properties?.writeWithoutResponse) return this.rx.writeValueWithoutResponse(chunk)
+    // Ghi "có phản hồi": chậm hơn nhưng chắc chắn tới nơi, đúng thứ tự
     if (this.rx.writeValueWithResponse) await this.rx.writeValueWithResponse(chunk)
     else await this.rx.writeValue(chunk)
   }
@@ -124,6 +161,7 @@ class BleLink {
     this.queue = []
     this.sending = false
     this.partial = null; this.bulk = new Map(); this.done = []; this.mid = 0; this.tx = this.rx = null
+    this.sent = []; this.since = 0; this.unzip = Promise.resolve() // đã gửi gần đây (để bù); số mẩu nặng từ mốc cuối; hàng chờ giải nén
     this.rpc = new Map(); this.rpcN = 1
     this.listeners = new Set()
     this.retryTimer = null
@@ -140,14 +178,15 @@ class BleLink {
   }
   async open () {
     await this.bus.open()
+    this.joined = (this.joined || 0) + 1 // lần nối thứ mấy
     this.up = true; this.connected = false; this.salt = ''; this.key = null; this.locked = ''
-    this.queue = []; this.partial = null; this.bulk.clear(); this.done = []
-    this.sendPlain({ t: 'hello' })
+    this.queue = []; this.partial = null; this.bulk.clear(); this.done = []; this.sent = []; this.since = 0
+    this.sendPlain({ t: 'hello', mtu: CHUNK + 3 })
     clearInterval(this.bulkTimer); this.bulkTimer = setInterval(() => this.stalled(), 1000)
     clearInterval(this.pingTimer)
     this.pingTimer = setInterval(() => {
       if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping' })
-      if (!this.connected) { this.sendPlain({ t: 'hello' }); if (this.key) this.prove() } // lời chào có thể đã rơi; cũng để giữ đường nối
+      if (!this.connected) { this.sendPlain({ t: 'hello', mtu: CHUNK + 3 }); if (this.key) this.prove() } // lời chào có thể đã rơi; cũng để giữ đường nối
     }, 4000)
     this.emit()
   }
@@ -171,7 +210,7 @@ class BleLink {
   }
   enter () { this.connected = true; this.locked = ''; this.emit() }
   lostRoom () {
-    this.connected = false
+    this.connected = false; this.joined++; this.sent = []; this.unzip = Promise.resolve()
     this.queue = []; this.partial = null; this.bulk.clear(); this.tx = this.rx = null
     for (const s of [...this.sockets.values()]) s._closed()
     for (const { reject } of this.rpc.values()) reject(new Error('mất kết nối'))
@@ -196,7 +235,7 @@ class BleLink {
   send (room, msg) {
     if (!this.connected) return
     const last = this.queue[this.queue.length - 1]
-    if (last && last.room === room && !last.body && !last.plain) {
+    if (last && last.room === room && !last.body && !last.preparing && !last.plain) {
       if (msg[0] === 1 && last.msg[0] === 1 && cursorOwner(msg) && cursorOwner(msg) === cursorOwner(last.msg)) { last.msg = msg; return } // vị trí con trỏ: chỉ cần cái mới nhất
       const a = last.msg.length < BULK_MIN && msg.length < BULK_MIN && parseUpdate(last.msg); const b = a && parseUpdate(msg)
       if (a && b) { last.msg = buildUpdate(Y.mergeUpdates([a, b])); return } // gộp các lần gõ đang chờ
@@ -206,37 +245,77 @@ class BleLink {
   }
   sendCtrl (obj) { this.send(0, new TextEncoder().encode(JSON.stringify(obj))) }
   sendPlain (obj) { if (!this.up) return; this.queue.push({ room: 0, msg: new TextEncoder().encode(JSON.stringify(obj)), plain: true, body: null, pos: 0 }); this.pump() } // lời bắt tay: không mã hoá
+  // Mẩu tiếp theo và có cần phản hồi không. null = hàng đợi vừa bị xoá trong lúc chờ nén
   nextChunk () {
     // làn thường luôn đi trước; làn nặng lấp vào chỗ trống
-    const item = this.queue.find((q) => q.msg.length < BULK_MIN) || this.queue[0]
-    const bulk = item.msg.length >= BULK_MIN
+    const light = (q) => !q.todo && q.msg.length < BULK_MIN
+    const item = this.queue.find(light) || this.queue[0]
+    const bulk = !light(item)
     const head = bulk ? 5 + BULK_HEAD : 5
     if (!item.body) {
-      const msg = this.key && !item.plain ? this.key.seal(UP, item.room, item.msg) : item.msg
+      if (bulk && !item.plain && !item.prepared) {
+        if (!item.preparing) {
+          item.preparing = true
+          deflate(item.msg).then((z) => { item.small = z })
+            .catch((e) => console.warn('BLE: gửi nguyên bản vì không nén được', e))
+            .finally(() => { item.prepared = true; this.pump() })
+        }
+        return null
+      }
+      const small = item.small
+      const plain = small || item.msg
+      const msg = this.key && !item.plain ? this.key.seal(UP, item.room, plain) : plain
       item.body = new Uint8Array(msg.length + 4)
       item.body.set(msg)
       new DataView(item.body.buffer).setUint32(msg.length, crc32(msg))
-      if (bulk) item.mid = this.mid = (this.mid + 1) & 0xffff
+      if (bulk) {
+        item.mid = this.mid = (this.mid + 1) & 0xffff; item.zip = !!small; item.todo = [[0, item.body.length]]
+        this.sent.push({ ...item, small: null, msg: null, at: Date.now(), budget: 2 * item.body.length })
+        while (this.sent.length > 12 && (this.sent.length > 400 || Date.now() - this.sent[0].at > 10000)) this.sent.shift()
+      }
     }
-    const part = item.body.subarray(item.pos, item.pos + CHUNK - head)
+    const [from, to] = bulk ? item.todo[0] : [item.pos, item.body.length]
+    const part = item.body.subarray(from, Math.min(to, from + CHUNK - head))
+    const end = from + part.length
     const chunk = new Uint8Array(head + part.length)
     const dv = new DataView(chunk.buffer)
     dv.setUint16(0, this.sid); dv.setUint16(2, item.room)
-    const first = item.pos === 0
-    if (bulk) { dv.setUint16(5, item.mid); dv.setUint32(7, item.pos); dv.setUint32(11, item.body.length) }
-    item.pos += part.length
-    const done = item.pos >= item.body.length
-    chunk[4] = (first ? F_FIRST : 0) | (done ? F_LAST : 0) | (bulk ? F_BULK : 0)
+    if (bulk) {
+      dv.setUint16(5, item.mid); dv.setUint32(7, from); dv.setUint32(11, item.body.length)
+      if (end < to) item.todo[0] = [end, to]; else item.todo.shift()
+    } else item.pos = end
+    const done = bulk ? !item.todo.length : end >= to
+    chunk[4] = (from === 0 ? F_FIRST : 0) | (done ? F_LAST : 0) | (bulk ? F_BULK : 0) | (item.zip ? F_Z : 0)
     chunk.set(part, head)
     if (done) this.queue.splice(this.queue.indexOf(item), 1)
-    if (bulk) { this.tx = done ? null : { done: item.pos, total: item.body.length }; this.emitSoon() }
-    return chunk
+    if (bulk) { this.tx = done ? null : { done: end, total: item.body.length }; this.emitSoon() }
+    const ack = !bulk || done || ++this.since >= MARK
+    if (ack) this.since = 0
+    return { chunk, ack }
+  }
+  // Chủ phòng xin lại các đoạn bị mất
+  resend (m) {
+    if (!Number.isInteger(m.m) || m.m < 0 || m.m > 65535 || !Array.isArray(m.r) || m.r.length > 40) return
+    if (this.queue.some((q) => q.mid === m.m && q.todo)) return // vẫn đang gửi
+    const s = this.sent.findLast((x) => x.mid === m.m)
+    if (!s) return this.sendCtrl({ t: 'gone', m: m.m })
+    if (Date.now() - s.retry < 1000) return
+    const todo = []
+    const ranges = m.r.filter((r) => Array.isArray(r) && Number.isInteger(r[0]) && Number.isInteger(r[1]) && r[0] >= 0 && r[0] < r[1] && r[1] <= s.body.length)
+    for (const [a, b] of ranges.sort((x, y) => x[0] - y[0])) {
+      const last = todo.at(-1)
+      if (last && last[1] >= a) last[1] = Math.max(last[1], b)
+      else todo.push([a, b])
+    }
+    const cost = todo.reduce((n, [a, b]) => n + b - a, 0)
+    if (cost > s.budget) return this.sendCtrl({ t: 'gone', m: m.m })
+    if (cost) { s.retry = Date.now(); s.budget -= cost; this.queue.push({ ...s, todo }); this.pump() }
   }
   async pump () {
     if (this.sending) return
     this.sending = true
     try {
-      while (this.up && this.queue.length) await this.bus.write(this.nextChunk())
+      while (this.up && this.queue.length) { const c = this.nextChunk(); if (!c) break; await this.bus.write(c.chunk, c.ack) }
     } catch (e) {
       console.warn('BLE gửi lỗi', e)
       this.bus.close(); this.onDisconnect()
@@ -244,7 +323,7 @@ class BleLink {
   }
 
   onChunk (c) {
-    if (c.length < 5) return
+    if (c.length <= 5) return
     const dv = new DataView(c.buffer, c.byteOffset)
     const dest = dv.getUint16(0); const room = dv.getUint16(2); const flags = c[4]
     const mine = dest === this.sid || (dest === BROADCAST && this.sockets.has(room))
@@ -252,7 +331,8 @@ class BleLink {
     if (flags & F_BULK) return this.onBulk(c, dv, room, flags)
     if (flags & F_FIRST) this.partial = { room, parts: [], size: 0 }
     const p = this.partial
-    if (!p || p.room !== room) return
+    if (!p || p.room !== room || c.length === 5) return
+    if (p.parts.length >= 256 || p.size + c.length - 5 > LIGHT_MAX) { this.partial = null; return } // mất mẩu cuối rồi dính sang thông điệp khác
     p.parts.push(c.subarray(5)); p.size += c.length - 5
     if (!(flags & F_LAST)) return
     this.partial = null
@@ -261,10 +341,17 @@ class BleLink {
     this.deliver(room, buf)
   }
   onBulk (c, dv, room, flags) {
+    if (c.length <= 15) return
     const mid = dv.getUint16(5); const at = dv.getUint32(7); const total = dv.getUint32(11); const data = c.subarray(15)
-    if (this.done.includes(mid) || at + data.length > total || total > 64 << 20) return
+    if (this.done.includes(mid) || at + data.length > total || total > MAX_MSG) return
+    const zip = !!(flags & F_Z)
     let b = this.bulk.get(mid)
-    if (!b || b.buf.length !== total || b.room !== room) { b = { room, buf: new Uint8Array(total), have: [], asked: 0 }; this.bulk.set(mid, b) }
+    if (b && (b.buf.length !== total || b.room !== room || b.zip !== zip)) { this.bulk.delete(mid); b = null } // mã bị dùng lại
+    if (!b) {
+      let held = total; for (const x of this.bulk.values()) held += x.buf.length
+      if (this.bulk.size >= OPEN_MAX || held > MAX_MSG) return // quá nhiều thứ đang dở; lần hỏi đồng bộ sau sẽ lấy lại
+      b = { room, zip, started: Date.now(), buf: new Uint8Array(total), have: [], asked: 0 }; this.bulk.set(mid, b)
+    }
     b.buf.set(data, at); b.touched = Date.now()
     // gộp đoạn vừa nhận vào danh sách các đoạn đã có
     const have = [...b.have, [at, at + data.length]].sort((x, y) => x[0] - y[0]); b.have = []
@@ -273,8 +360,8 @@ class BleLink {
     this.rx = done ? null : { done: b.have.reduce((s, r) => s + r[1] - r[0], 0), total }; this.emitSoon()
     if (done) {
       this.bulk.delete(mid); this.done.push(mid); if (this.done.length > 32) this.done.shift()
-      this.deliver(room, b.buf)
-    } else if (flags & F_LAST) this.askMissing(mid, b)
+      this.deliver(room, b.buf, zip)
+    } else if (b.have.length > HOLES_MAX) { this.bulk.delete(mid); this.rx = null; this.resetSockets() } else if (flags & F_LAST) this.askMissing(mid, b)
   }
   askMissing (mid, b) {
     if (Date.now() - b.asked < 1500) return
@@ -287,33 +374,47 @@ class BleLink {
   stalled () {
     for (const [mid, b] of this.bulk) {
       const quiet = Date.now() - b.touched
-      if (quiet > 30000) { this.bulk.delete(mid); this.rx = null; this.emit() } else if (quiet > 1500) this.askMissing(mid, b)
+      if (quiet > 30000 || Date.now() - b.started > 600000) { this.bulk.delete(mid); this.rx = null; this.emit() } else if (quiet > 1500) this.askMissing(mid, b)
     }
   }
-  deliver (room, buf) {
+  deliver (room, buf, zip = false) {
     if (buf.length < 4 || crc32(buf.subarray(0, -4)) !== new DataView(buf.buffer).getUint32(buf.length - 4)) {
       console.warn('BLE: thông điệp hỏng, đồng bộ lại')
       this.sendCtrl({ t: 'slow' }); this.resetSockets(); return
     }
+    const turn = this.joined; const socket = this.sockets.get(room)
+    this.unzip = this.unzip.then(async () => {
+      if (!this.up || turn !== this.joined || socket !== this.sockets.get(room)) return
+      await this.unpack(room, buf, zip, turn, socket)
+    }).catch((e) => console.warn('BLE: không đọc được thông điệp', e))
+  }
+  async unpack (room, buf, zip, turn, socket) {
     let msg = buf.subarray(0, -4)
     if (this.key) {
       const m = this.key.open(DOWN, room, msg)
       if (m) msg = m
-      else if (room !== 0) return
+      else if (room !== 0 || zip) return
       else { // đã có khoá thì chỉ lời chào và lời từ chối được phép không mã hoá
         let o = null; try { o = JSON.parse(new TextDecoder().decode(msg)) } catch {}
         if (o?.t !== 'hello' && (o?.t !== 'denied' || this.connected)) return // đã vào phòng thì lời từ chối trần là giả
       }
     }
-    if (room === 0) return this.onCtrl(JSON.parse(new TextDecoder().decode(msg)))
-    this.sockets.get(room)?._message(msg)
+    if (zip) msg = await inflate(msg)
+    if (this.up && turn === this.joined && socket === this.sockets.get(room)) this.take(room, msg)
+  }
+  take (room, msg) {
+    if (room !== 0) return this.sockets.get(room)?._message(msg)
+    let m = null; try { m = JSON.parse(new TextDecoder().decode(msg)) } catch { return }
+    if (m) this.onCtrl(m)
   }
   onCtrl (m) {
     if (m.t === 'reset') return this.resetSockets()
     if (m.t === 'gone') { if (this.bulk.delete(m.m)) { this.rx = null; this.resetSockets() } return }
     if (m.t === 'hello') return this.onHello(m)
+    if (m.t === 'miss') return this.resend(m)
+    // Chỉ nhận "in" đã mở bằng khoá phòng và "denied" khi đang chờ kết quả.
     if (m.t === 'in') { if (this.key) this.enter(); return }
-    if (m.t === 'denied') { this.password = ''; this.key = null; this.locked = 'wrong'; return this.emit() }
+    if (m.t === 'denied') { if (this.connected || !this.key || !this.salt) return; this.password = ''; this.key = null; this.locked = 'wrong'; return this.emit() }
     const waiter = this.rpc.get(m.n)
     if (waiter) { this.rpc.delete(m.n); clearTimeout(waiter.timer); clearInterval(waiter.again); waiter.resolve(m) }
   }
@@ -373,7 +474,8 @@ class BleSocket {
 }
 
 // ---------- API dùng chung cho giao diện ----------
-// status: { role: 'none'|'host'|'client', ble: 'off'|'starting'|'on'|'error', error, room, peers, connected, tx, rx, alive }
+// status: { role: 'none'|'host'|'client', ble: 'off'|'starting'|'on'|'error', error, room, peers, connected, tx, rx, alive,
+//   speed: { up, down, ping } | null (số đo gần nhất, byte/giây và ms, nhìn từ máy này), measure: { state: 'run'|'error', pct, error } | null, chunk }
 const post = async (path, body) => {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
   const j = await r.json().catch(() => ({}))
@@ -410,6 +512,9 @@ export const net = {
   async unlock (password) { if (this.mode === 'ws') await post('/api/unlock', { password }); else link.unlock(password) },
   scan: async () => (await post('/api/scan')).devices,
   join: (id) => post('/api/join', { id }),
+  // Đo tốc độ tới chủ phòng; tiến độ và kết quả nằm ở status.measure, status.speed. Mở bằng file HTML thì chưa có.
+  canMeasure () { return this.mode === 'ws' },
+  measure: (stop = false) => post('/api/speed', { stop }),
   leave () { if (this.mode === 'ws') return post('/api/leave'); location.reload() },
   async bleConnect () {
     const bus = params.get('bus') ? new DebugBus(params.get('bus')) : new WebBluetoothBus()

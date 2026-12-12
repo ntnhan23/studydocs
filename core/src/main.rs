@@ -6,8 +6,10 @@ mod history;
 mod hub;
 mod library;
 mod lock;
+mod speed;
 mod window;
 mod wire;
+mod zip;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
@@ -30,7 +32,8 @@ const PAGE: &str = include_str!("../../dist/StudyDocs.html");
 const PORT: u16 = 47615;
 const USAGE: &str = "studydocs [--port N] [--data THƯ_MỤC] [--no-open] [--host]
   --host     mở phòng ngay khi chạy
-  Để kiểm thử: --debug-bus (chủ phòng giả lập), --bus ws://127.0.0.1:PORT/busdebug (khách giả lập), --bus-delay MS, --bus-drop N (mất 1/N mẩu)";
+  Để kiểm thử: --debug-bus (chủ phòng giả lập), --bus ws://127.0.0.1:PORT/busdebug (khách giả lập), --bus-delay MS, --bus-drop N (mất 1/N mẩu),
+  --bus-rate BYTE/GIÂY (băng thông của sóng), --bus-rtt MS (chờ thêm cho mỗi lần ghi có phản hồi), --bus-mtu N (MTU giả, mẩu dài hơn bị cắt cụt như Windows)";
 
 pub struct Config {
     pub port: u16,
@@ -38,6 +41,9 @@ pub struct Config {
     pub bus: Option<String>,
     pub bus_delay: Duration,
     pub bus_drop: usize,
+    pub bus_rate: usize,
+    pub bus_rtt: Duration,
+    pub bus_mtu: Option<u16>,
 }
 /// Ghi ra màn hình (nếu có) và vào file nhật ký, vì bản Windows không có cửa sổ console
 static LOG: OnceLock<(Mutex<std::fs::File>, Instant)> = OnceLock::new();
@@ -58,6 +64,7 @@ pub struct App {
     hub: Mutex<Hub>,
     pub cfg: Config,
     pub bus: broadcast::Sender<Vec<u8>>,
+    pub air: tokio::sync::Mutex<Instant>, // bus giả lập: lúc sóng rảnh trở lại
     pub adapter: tokio::sync::Mutex<Option<btleplug::platform::Adapter>>,
     pub found: Mutex<HashMap<String, (btleplug::platform::Peripheral, String)>>,
     pub task: tokio::sync::Mutex<Option<Task>>,
@@ -176,6 +183,12 @@ async fn unlock(State(app): Ctx, Json(b): Json<Value>) -> Response {
     app.hub().unlock(b["password"].as_str().unwrap_or(""));
     reply(Ok(json!({"ok": true})))
 }
+/// Đo tốc độ tới chủ phòng: {} = bắt đầu, {"stop": true} = huỷ. Tiến độ và kết quả nằm ở trạng thái (`measure`, `speed`).
+async fn speed_test(State(app): Ctx, Json(b): Json<Value>) -> Response {
+    let mut h = app.hub();
+    if b["stop"] == true { h.speed_stop(); return reply(Ok(json!({"ok": true}))) }
+    reply(h.speed_start().map(|_| json!({"ok": true})).map_err(String::from))
+}
 async fn leave(State(app): Ctx) -> Response {
     ble::leave(&app).await;
     reply(Ok(json!({"ok": true})))
@@ -234,6 +247,7 @@ async fn doc_ws(State(app): Ctx, Path(id): Path<String>, up: WebSocketUpgrade) -
 /// "Sóng" giả lập: mẩu nhỏ, phát tới mọi máy, có thể làm rơi mẩu. Chỉ bật khi chạy --debug-bus.
 async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
     up.on_upgrade(move |mut ws| async move {
+        let peer = uuid::Uuid::new_v4().to_string();
         let mut rx = app.bus.subscribe();
         let mut n = 0usize;
         loop {
@@ -245,7 +259,7 @@ async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
                     if ws.send(Message::Binary(c.into())).await.is_err() { break }
                 }
                 m = ws.recv() => match m {
-                    Some(Ok(Message::Binary(b))) => if app.hub().role == Role::Host { app.hub().host_chunk(&b) },
+                    Some(Ok(Message::Binary(b))) => if app.hub().role == Role::Host { app.hub().peer_chunk(&peer, app.cfg.bus_mtu.unwrap_or(517), &b) },
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     _ => {}
                 }
@@ -319,7 +333,7 @@ struct Args {
 fn main() {
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).map(PathBuf::from).unwrap_or_default();
     let mut a = Args {
-        cfg: Config { port: 0, debug_bus: false, bus: None, bus_delay: Duration::from_millis(5), bus_drop: 0 },
+        cfg: Config { port: 0, debug_bus: false, bus: None, bus_delay: Duration::from_millis(5), bus_drop: 0, bus_rate: 0, bus_rtt: Duration::ZERO, bus_mtu: None },
         data: home.join("StudyDocs"), open: true, host: false, port: None,
     };
     let mut args = std::env::args().skip(1);
@@ -334,6 +348,9 @@ fn main() {
             "--bus" => a.cfg.bus = Some(val()),
             "--bus-delay" => a.cfg.bus_delay = Duration::from_millis(val().parse().unwrap_or(5)),
             "--bus-drop" => a.cfg.bus_drop = val().parse().unwrap_or(0),
+            "--bus-rate" => a.cfg.bus_rate = val().parse().unwrap_or(0),
+            "--bus-rtt" => a.cfg.bus_rtt = Duration::from_millis(val().parse().unwrap_or(0)),
+            "--bus-mtu" => a.cfg.bus_mtu = val().parse().ok(),
             _ => { println!("{USAGE}"); return }
         }
     }
@@ -428,7 +445,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
     if let Ok(f) = std::fs::File::create(inner.join("studydocs.log")) { let _ = LOG.set((Mutex::new(f), Instant::now())); }
     std::panic::set_hook(Box::new(|p| log!("LỖI: {p}")));
     let app = Arc::new(App {
-        hub: Mutex::new(hub), cfg, bus: broadcast::channel(8192).0, adapter: Default::default(), found: Default::default(), task: Default::default(),
+        hub: Mutex::new(hub), cfg, bus: broadcast::channel(8192).0, air: tokio::sync::Mutex::new(Instant::now()), adapter: Default::default(), found: Default::default(), task: Default::default(),
         window: proxy, browser: AtomicBool::new(false), windows: AtomicUsize::new(0), had_window: AtomicBool::new(false), quit: Default::default(),
     });
 
@@ -438,7 +455,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         .route("/api/docs/{id}/meta", post(set_meta))
         .route("/api/docs/{id}/history", get(versions).post(mark_version)).route("/api/docs/{id}/history/{at}", get(version)).route("/api/search", get(search))
         .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave)).route("/api/unlock", post(unlock))
-        .route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
+        .route("/api/speed", post(speed_test)).route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
     let router = if app.cfg.debug_bus { router.route("/busdebug", get(busdebug)) } else { router };
     let router = router.layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app.clone());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

@@ -1,0 +1,7 @@
+ble-peripheral-rust 0.2.0 (giấy phép MIT, xem LICENSE), chép về để sửa vài chỗ bản gốc chưa có. Tìm chữ "StudyDocs:" trong mã.
+- Windows: bản gốc gọi Respond().unwrap() cả với lần ghi không cần phản hồi, Windows trả lỗi 0x8000001E và cả app sập (lỗi số 7 ở kho gốc).
+  Giờ chỉ phản hồi khi được hỏi, và phản hồi hỏng thì bỏ qua.
+- Windows: thêm start_update() để phát gối đầu nhiều mẩu.
+- macOS: hàng đợi phát đầy thì chờ rồi thử lại (tối đa nửa giây), bản gốc làm mất mẩu.
+- Linux: chờ từng mẩu vào ổ cắm, giữ đúng thứ tự.
+- Đưa MTU của bên ghi vào WriteRequest. Báo lỗi gửi lên app, kể cả lỗi riêng từng khách Windows.

@@ -1,6 +1,7 @@
 //! Đường truyền: Bluetooth LE thật, hoặc "bus" giả lập qua WebSocket để kiểm thử trên một máy.
 //! Chủ phòng = peripheral (ble-peripheral-rust). Khách = central (btleplug).
 use crate::hub::Role;
+use crate::wire::{is_bulk, is_bulk_end};
 use crate::App;
 use ble_peripheral_rust::gatt::characteristic::Characteristic as LocalChar;
 use ble_peripheral_rust::gatt::peripheral_event::{PeripheralEvent, ReadRequestResponse, RequestResponse, WriteRequestResponse};
@@ -9,12 +10,12 @@ use ble_peripheral_rust::gatt::service::Service;
 use ble_peripheral_rust::{Peripheral as LocalPeripheral, PeripheralImpl};
 use btleplug::api::{Central, CentralState, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType};
 use btleplug::platform::{Adapter, Manager, Peripheral};
-use futures_util::{SinkExt, Stream, StreamExt};
+use futures_util::{stream::FuturesUnordered, SinkExt, Stream, StreamExt};
 use serde_json::{json, Value};
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, watch};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -37,22 +38,63 @@ async fn next_chunk(app: &App) -> Vec<u8> {
         }
     }
 }
+/// Phát liên tục. Mẩu làn nặng được gối đầu: tới WINDOW lần gửi cùng lúc, khỏi chờ từng cái xong; lệch thứ tự hay
+/// mất mẩu thì bên nhận tự xếp lại và xin bù. Mẩu làn thường, mẩu cuối của thông điệp nặng, và cứ MARK mẩu nặng thì một mẩu,
+/// là mốc: gửi chắc chắn (`send(mẩu, true)`) và phải xong mới gửi tiếp, nên không bao giờ có quá MARK mẩu lửng lơ.
+/// Dừng đường nối ngay khi gửi lỗi để bắt tay lại, tránh mất mẩu chữ mà vẫn báo thành công.
+const WINDOW: usize = 4;
+const MARK: usize = 16;
+async fn pump<F: Future<Output = Res<()>>>(app: &App, send: impl Fn(Vec<u8>, bool) -> F) -> String {
+    let mut flying = FuturesUnordered::new();
+    let (mut since, mut hold) = (0, false);
+    loop {
+        tokio::select! {
+            Some((firm, r)) = flying.next() => {
+                if firm { hold = false }
+                if let Err(e) = r {
+                    crate::log!("Lỗi gửi: {e}");
+                    return e;
+                }
+            }
+            c = next_chunk(app), if !hold && flying.len() < WINDOW => {
+                since += 1;
+                hold = !is_bulk(&c) || is_bulk_end(&c) || since >= MARK;
+                if hold { since = 0 }
+                let (firm, sent) = (hold, send(c, hold));
+                flying.push(async move { (firm, timeout(Duration::from_secs(10), sent).await.unwrap_or_else(|_| Err("Chủ phòng không nhận dữ liệu".into()))) });
+                let gap = if app.hub().role == Role::Host { app.hub().gap } else { Duration::ZERO };
+                if !gap.is_zero() { sleep(gap).await }
+            }
+        }
+    }
+}
 async fn stopped(stop: &mut Stop) {
     let _ = stop.wait_for(|s| *s).await;
+}
+
+/// Bus giả lập: giữ mẩu đúng bằng thời gian nó chiếm sóng. `ack` = ghi có phản hồi, phải chờ thêm một vòng đi về.
+async fn fly(app: &App, mut c: Vec<u8>, ack: bool) -> Vec<u8> {
+    {
+        let mut free = app.air.lock().await;
+        if !app.cfg.bus_delay.is_zero() { sleep(app.cfg.bus_delay).await }
+        if app.cfg.bus_rate > 0 {
+            // đồng hồ hệ điều hành đếm thô: cho dồn tối đa 50 ms để tốc độ trung bình vẫn đúng
+            let now = Instant::now();
+            *free = (*free).max(now.checked_sub(Duration::from_millis(50)).unwrap_or(now)) + Duration::from_secs_f64(c.len() as f64 / app.cfg.bus_rate as f64);
+            tokio::time::sleep_until((*free).into()).await;
+        }
+    }
+    if ack && !app.cfg.bus_rtt.is_zero() { sleep(app.cfg.bus_rtt).await }
+    if let Some(mtu) = app.cfg.bus_mtu { c.truncate(mtu.saturating_sub(3) as usize) }
+    c
 }
 
 // ==================================================================== CHỦ PHÒNG
 pub async fn host_loop(app: Arc<App>, mut stop: Stop) {
     if app.cfg.debug_bus {
         app.hub().ble = "on";
-        let pump = async {
-            loop {
-                let c = next_chunk(&app).await;
-                let _ = app.bus.send(c);
-                sleep(app.cfg.bus_delay).await;
-            }
-        };
-        tokio::select! { _ = pump => {}, _ = stopped(&mut stop) => {} }
+        let air = pump(&app, |c, _| async { let _ = app.bus.send(fly(&app, c, false).await); Ok(()) });
+        tokio::select! { _ = air => {}, _ = stopped(&mut stop) => {} }
         return;
     }
     loop {
@@ -114,9 +156,9 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
     let reader = async {
         while let Some(ev) = events.recv().await {
             match ev {
-                PeripheralEvent::WriteRequest { value, responder, .. } => {
+                PeripheralEvent::WriteRequest { request, value, responder, mtu, .. } => {
                     let _ = responder.send(WriteRequestResponse { response: RequestResponse::Success });
-                    app.hub().host_chunk(&value);
+                    app.hub().peer_chunk(&request.client, mtu, &value);
                 }
                 PeripheralEvent::ReadRequest { responder, .. } => {
                     let value = app.hub().host_name.clone().into_bytes();
@@ -131,28 +173,24 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
         }
         "Bluetooth ngừng hoạt động".to_string()
     };
-    let pump = async {
-        let mut fails = 0;
-        loop {
-            let c = next_chunk(app).await;
-            match timeout(Duration::from_secs(10), p.update_characteristic(TX, c)).await {
-                Ok(Ok(())) => fails = 0,
-                r => {
-                    crate::log!("Lỗi phát: {r:?}");
-                    fails += 1;
-                    if fails > 10 {
-                        return "Bluetooth phát lỗi liên tục, đang mở lại phòng.".to_string();
-                    }
-                }
-            }
-            let gap = app.hub().gap;
-            if !gap.is_zero() {
-                sleep(gap).await;
-            }
+    let p = Mutex::new(p);
+    let notify = |c: Vec<u8>, _| {
+        let p = &p;
+        async move {
+            // Windows: gọi phát xong thì nhả khoá rồi mới chờ, nên các mẩu gối đầu nhau. macOS, Linux: chờ tới khi hệ điều hành nhận mẩu.
+            #[cfg(windows)]
+            let r = { let op = p.lock().await.start_update(TX, c); match op { Ok(op) => op.await, Err(e) => Err(e) } };
+            #[cfg(not(windows))]
+            let r = p.lock().await.update_characteristic(TX, c).await;
+            r.map_err(|e| format!("{e:?}"))
         }
     };
-    let r = tokio::select! { e = reader => Err(e), e = pump => Err(e), _ = stopped(stop) => Ok(()) };
-    let _ = p.stop_advertising().await;
+    let air = async {
+        pump(app, notify).await;
+        "Bluetooth phát lỗi, đang mở lại phòng.".to_string()
+    };
+    let r = tokio::select! { e = reader => Err(e), e = air => Err(e), _ = stopped(stop) => Ok(()) };
+    let _ = p.lock().await.stop_advertising().await;
     r
 }
 
@@ -290,14 +328,55 @@ async fn ble_once(app: &App, p: &Peripheral, stop: &mut Stop, ready: &mut Option
             });
         }
     };
-    // ghi "có phản hồi": chắc chắn tới nơi và đúng thứ tự
-    let write = |c: Vec<u8>| {
+    // MTU được thương lượng ngay sau khi nối; chậm thì chờ thêm, để cả buổi không phải đi bằng mẩu 20 byte
+    for _ in 0..10 {
+        if p.mtu() > 23 { break }
+        sleep(Duration::from_millis(100)).await;
+    }
+    // ghi "có phản hồi" chắc chắn tới nơi và đúng thứ tự, nhưng mỗi mẩu mất một vòng đi về
+    let write = |c: Vec<u8>, ack| {
         let rx = &rx;
-        async move { p.write(rx, &c, WriteType::WithResponse).await.map_err(|e| format!("Mất Bluetooth: {e}")) }
+        async move { p.write(rx, &c, if ack { WriteType::WithResponse } else { WriteType::WithoutResponse }).await.map_err(|e| format!("Mất Bluetooth: {e}")) }
     };
-    let r = run_link(app, Some(p.mtu()), notes.map(|n| n.value), write, stop, ready).await;
+    let r = tokio::select! {
+        r = run_link(app, Some(p.mtu()), notes.map(|n| n.value), write, stop, ready) => r,
+        _ = boost(app, p) => unreachable!(),
+    };
     let _ = timeout(Duration::from_secs(3), p.disconnect()).await;
     r
+}
+
+/// Windows 11: xin khoảng kết nối ngắn trong lúc có hàng nặng, trả lại sau 10 giây yên. Không xin suốt buổi vì tốn pin
+/// và làm bớt số thiết bị Bluetooth nối được cùng lúc. Yêu cầu chỉ có hiệu lực khi đối tượng trả về còn sống, mà
+/// request_connection_parameters của btleplug lại bỏ nó ngay, nên phải tự gọi. PHY (1M hay 2M) do hệ điều hành chọn.
+#[cfg(windows)]
+async fn boost(app: &App, p: &Peripheral) {
+    use windows::Devices::Bluetooth::{BluetoothLEDevice, BluetoothLEPreferredConnectionParameters as Params, BluetoothLEPreferredConnectionParametersRequest as Request, BluetoothLEPreferredConnectionParametersRequestStatus as Status};
+    struct Held(Request);
+    impl Drop for Held { fn drop(&mut self) { let _ = self.0.Close(); } }
+    let ready = async { Ok::<_, windows::core::Error>((Params::ThroughputOptimized()?, BluetoothLEDevice::FromBluetoothAddressAsync(p.address().into())?.await?)) };
+    let (want, device) = match ready.await {
+        Ok(v) => v,
+        Err(e) => { crate::log!("Không xin được khoảng kết nối ngắn (cần Windows 11): {}", e.code()); return std::future::pending().await }
+    };
+    let mut held: Option<Held> = None;
+    let mut last = Instant::now();
+    loop {
+        sleep(Duration::from_millis(250)).await;
+        if app.hub().heavy() {
+            last = Instant::now();
+            if held.is_none() {
+                match device.RequestPreferredConnectionParameters(&want) {
+                    Ok(r) => { crate::log!("Xin khoảng kết nối ngắn: {}", if r.Status() == Ok(Status::Success) { "được" } else { "không được" }); held = Some(Held(r)) }
+                    Err(e) => { crate::log!("Không xin được khoảng kết nối ngắn: {}", e.code()); return std::future::pending().await }
+                }
+            }
+        } else if last.elapsed() > Duration::from_secs(10) { held = None }
+    }
+}
+#[cfg(not(windows))]
+async fn boost(_: &App, _: &Peripheral) {
+    std::future::pending().await
 }
 
 async fn bus_once(app: &App, stop: &mut Stop, ready: &mut Option<oneshot::Sender<Res<()>>>) -> Res<()> {
@@ -305,23 +384,23 @@ async fn bus_once(app: &App, stop: &mut Stop, ready: &mut Option<oneshot::Sender
     let url = app.cfg.bus.clone().unwrap();
     let (ws, _) = tokio_tungstenite::connect_async(url).await.map_err(|e| format!("Không nối được bus: {e}"))?;
     let (w, r) = ws.split();
-    let w = tokio::sync::Mutex::new(w);
+    let w = Mutex::new(w);
     let reader = r.filter_map(|m| async { m.ok().filter(|m| m.is_binary()).map(|m| m.into_data().to_vec()) });
-    let write = |c: Vec<u8>| {
+    let write = |c: Vec<u8>, ack| {
         let w = &w;
         async move {
-            sleep(app.cfg.bus_delay).await;
+            let c = fly(app, c, ack).await;
             w.lock().await.send(Message::binary(c)).await.map_err(|e| e.to_string())
         }
     };
-    run_link(app, Some(247), Box::pin(reader), write, stop, ready).await
+    run_link(app, Some(app.cfg.bus_mtu.unwrap_or(247)), Box::pin(reader), write, stop, ready).await
 }
 
 /// Phần chung sau khi đã nối: vừa đọc vừa ghi cho tới khi dừng hoặc mất kết nối
 async fn run_link<S, W, F>(app: &App, mtu: Option<u16>, mut notes: S, write: W, stop: &mut Stop, ready: &mut Option<oneshot::Sender<Res<()>>>) -> Res<()>
 where
     S: Stream<Item = Vec<u8>> + Unpin,
-    W: Fn(Vec<u8>) -> F,
+    W: Fn(Vec<u8>, bool) -> F,
     F: Future<Output = Res<()>>,
 {
     app.hub().link_up(mtu);
@@ -335,16 +414,7 @@ where
         }
         "Chủ phòng đã ngắt kết nối".to_string()
     };
-    let writer = async {
-        loop {
-            let c = next_chunk(app).await;
-            match timeout(Duration::from_secs(10), write(c)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => return e,
-                Err(_) => return "Chủ phòng không nhận dữ liệu".into(),
-            }
-        }
-    };
+    let writer = pump(app, &write);
     let watchdog = async {
         loop {
             sleep(Duration::from_secs(1)).await;
@@ -363,7 +433,7 @@ where
             loop {
                 let c = app.hub().next_chunk();
                 let Some(c) = c else { break };
-                if !matches!(timeout(Duration::from_secs(1), write(c)).await, Ok(Ok(()))) { break }
+                if !matches!(timeout(Duration::from_secs(1), write(c, true)).await, Ok(Ok(()))) { break }
             }
             Ok(())
         }
