@@ -265,6 +265,7 @@ function renderEditor (docId) {
       <span id="transfer" class="transfer" hidden><span id="transfer-text"></span><progress id="transfer-bar" max="100"></progress></span>
       <div class="spacer"></div>
       <div id="people" class="people"></div>
+      <button class="icon-btn" id="carets" aria-label="${t('Con trỏ của người khác')}" title="${t('Con trỏ của người khác')}">${icon('cursor', 22)}</button>
       ${themeButton()}
       <button class="icon-btn" data-menu="file" aria-label="${t('Tuỳ chọn tài liệu')}" title="${t('Tuỳ chọn tài liệu')}">${icon('more', 22)}</button>
     </header>
@@ -282,7 +283,16 @@ function renderEditor (docId) {
     extensions: [
       StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true } }), // undo/redo do Collaboration lo
       Collaboration.configure({ document: ydoc, field: 'content' }),
-      CollaborationCaret.configure({ provider, user: { name: user.name, color: user.color } }),
+      CollaborationCaret.configure({ provider,
+        user: { name: user.name, color: user.color },
+        render: (u) => { // gắn tên vào để ẩn/hiện theo từng người bằng CSS (xem prefs.js)
+          const caret = document.createElement('span'); caret.className = 'collaboration-carets__caret'; caret.dataset.user = u.name || ''; caret.style.borderColor = u.color
+          const label = document.createElement('div'); label.className = 'collaboration-carets__label'; label.style.backgroundColor = u.color; label.textContent = u.name || t('Không tên')
+          caret.append(label)
+          return caret
+        },
+        selectionRender: (u) => ({ class: 'collaboration-carets__selection', 'data-user': u.name || '', style: `background-color: ${u.color}70` })
+      }),
       TextStyle, Color, FontFamily, FontSize, BackgroundColor,
       Highlight.configure({ multicolor: true }),
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
@@ -360,6 +370,32 @@ function renderEditor (docId) {
   }
   $('#people').onclick = (e) => { if (e.target.closest('[data-me]')) rename() }
   provider.awareness.on('change', renderPeople); renderPeople()
+
+  // ----- Bật/tắt con trỏ của người khác (chung và từng người), chỉ áp dụng trên máy này -----
+  const caretBtn = $('#carets')
+  const drawCaretMenu = () => {
+    const box = $('#caret-menu'); if (!box || ac.signal.aborted) return
+    const people = new Map([...provider.awareness.getStates()].filter(([id, s]) => s.user && id !== ydoc.clientID).map(([, s]) => [s.user.name || '', s.user.color]))
+    const row = (key, label, on, color, disabled) => `<label class="switch${disabled ? ' dim' : ''}">${color ? `<i style="background:${/^#[0-9a-f]{6}$/i.test(color) ? color : '#666666'}"></i>` : ''}<span>${esc(label)}</span><input type="checkbox" role="switch" data-k="${key}"${on ? ' checked' : ''}${disabled ? ' disabled' : ''}></label>`
+    const names = [...people.keys()]; const { on, off } = prefs.carets
+    const focused = box.contains(document.activeElement) ? document.activeElement.dataset.k : null
+    box.innerHTML = row('all', t('Hiện con trỏ'), on) + '<hr>' +
+      (names.length ? names.map((n, i) => row(i, n || t('Không tên'), !off.includes(n), people.get(n), !on)).join('') : `<p>${t('Chưa có ai khác mở tài liệu này.')}</p>`)
+    if (focused != null) box.querySelector(`[data-k="${focused}"]`)?.focus()
+    box.onchange = (e) => {
+      const k = e.target.dataset.k
+      if (k === 'all') prefs.showCarets(e.target.checked); else prefs.showCaret(names[+k], e.target.checked)
+      drawCaretMenu(); drawCaretBtn()
+    }
+  }
+  const drawCaretBtn = () => caretBtn.classList.toggle('off', !prefs.carets.on)
+  caretBtn.onclick = () => { openDropdown(caretBtn, '<div id="caret-menu" class="caret-menu"></div>', drawCaretMenu) }
+  let peopleKey = ''
+  provider.awareness.on('change', () => { // chỉ vẽ lại khi người ra/vào, không phải mỗi lần con trỏ nhích
+    const k = [...provider.awareness.getStates()].map(([id, s]) => id + (s.user?.name || '')).join()
+    if (k !== peopleKey) { peopleKey = k; drawCaretMenu() }
+  })
+  drawCaretBtn()
   if (!user.name) rename()
 
   // ----- Thanh công cụ -----
@@ -488,13 +524,14 @@ function renderEditor (docId) {
   }
 
   // ----- Menu tài liệu -----
+  window.savedNotice = () => notice(t('Đã tải về'), t('File nằm trong thư mục Downloads (Tải về) của máy.')) // app gọi trên macOS/Linux
   const download = (name, mime, text) => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: mime })); a.download = name; a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
   const fname = () => (meta.get('title') || 'tai-lieu').replace(/[\\/:*?"<>|]+/g, '_')
   $('[data-menu=file]').onclick = (e) => menu(e.currentTarget, [
-    [t('In hoặc lưu thành PDF'), () => window.print()],
+    [t('In hoặc lưu thành PDF'), () => window.ipc ? window.ipc.postMessage('print') : window.print()],
     [t('Tải về file HTML'), () => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}</style><h1>${esc(meta.get('title') || '')}</h1>${editor.getHTML()}`)],
     [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', editor.getText({ blockSeparator: '\n\n' }))],
     [t('Đổi tên của tôi'), rename]

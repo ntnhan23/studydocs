@@ -151,6 +151,19 @@ progress { width: 90px; height: 6px; accent-color: var(--ink); }
 .collaboration-carets__label { position: absolute; top: -1.4em; left: -1px; font-size: 11px; font-weight: 600; line-height: normal; white-space: nowrap; color: #fff; padding: 1px 5px; border-radius: 3px 3px 3px 0; user-select: none; font-family: var(--font); font-style: normal; text-decoration: none; }
 
 /* ---------- Menu & hộp thoại ---------- */
+#carets.off { opacity: .45; }
+.caret-menu { width: 240px; max-width: calc(100vw - 24px); padding: 2px; }
+.caret-menu hr { border: 0; border-top: 1px solid var(--rule); margin: 4px 0; }
+.caret-menu p { margin: 0; padding: 8px 10px; color: var(--soft); font-size: 14px; }
+.switch { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 3px; cursor: pointer; }
+.switch:hover { background: var(--wash); }
+.switch.dim { opacity: .5; cursor: default; }
+.switch i { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.switch span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switch input { appearance: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: var(--soft); position: relative; flex: none; cursor: inherit; }
+.switch input::after { content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--paper); top: 3px; left: 3px; transition: left .12s; }
+.switch input:checked { background: var(--ink); }
+.switch input:checked::after { left: 17px; }
 .dropdown { position: fixed; z-index: 50; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; box-shadow: 0 6px 20px var(--shadow); padding: 4px; min-width: 190px; max-height: 70vh; overflow: auto; }
 .dd-item { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 12px; border-radius: 3px; }
 .dd-item:hover { background: var(--wash); }
@@ -168,6 +181,7 @@ dialog label { display: block; color: var(--soft); font-size: 14px; }
 dialog input { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--soft); border-radius: 4px; font-size: 16px; background: var(--paper); color: var(--text); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 
+@media (prefers-reduced-motion: reduce) { .switch input::after { transition: none; } }
 @media (max-width: 900px) { .outline { display: none; } }
 @media (max-width: 640px) {
   .sheet { padding: 24px 16px 64px; }

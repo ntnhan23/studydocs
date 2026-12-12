@@ -1,8 +1,9 @@
 //! StudyDocs: ghi chép chung qua Bluetooth LE, không cần wifi.
-//! Một file chạy duy nhất: giữ tài liệu, nói chuyện Bluetooth và mở giao diện ở 127.0.0.1.
+//! Một file chạy duy nhất: giữ tài liệu, nói chuyện Bluetooth, và hiện giao diện (127.0.0.1) trong cửa sổ riêng.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ble;
 mod hub;
+mod window;
 mod wire;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -17,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -35,6 +36,18 @@ pub struct Config {
     pub bus_delay: Duration,
     pub bus_drop: usize,
 }
+/// Ghi ra màn hình (nếu có) và vào file nhật ký, vì bản Windows không có cửa sổ console
+static LOG: OnceLock<(Mutex<std::fs::File>, Instant)> = OnceLock::new();
+pub fn write_log(line: std::fmt::Arguments) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{line}");
+    if let Some((f, t0)) = LOG.get() {
+        let _ = writeln!(f.lock().unwrap_or_else(|e| e.into_inner()), "[{:>8.1}s] {line}", t0.elapsed().as_secs_f32());
+    }
+}
+#[macro_export]
+macro_rules! log { ($($a:tt)*) => { $crate::write_log(format_args!($($a)*)) } }
+
 type Task = (watch::Sender<bool>, JoinHandle<()>);
 pub struct App {
     hub: Mutex<Hub>,
@@ -43,6 +56,8 @@ pub struct App {
     pub adapter: tokio::sync::Mutex<Option<btleplug::platform::Adapter>>,
     pub found: Mutex<HashMap<String, (btleplug::platform::Peripheral, String)>>,
     pub task: tokio::sync::Mutex<Option<Task>>,
+    window: Option<window::Proxy>, // cửa sổ riêng của app
+    browser: AtomicBool,           // đang dùng tạm trình duyệt vì máy không có webview
     windows: AtomicUsize, // số cửa sổ giao diện đang mở
     had_window: AtomicBool,
     quit: tokio::sync::Notify,
@@ -112,6 +127,12 @@ async fn leave(State(app): Ctx) -> Response {
     reply(Ok(json!({"ok": true})))
 }
 
+/// Mở app lần hai: đưa cửa sổ đang có ra trước
+async fn show(State(app): Ctx) -> Json<Value> {
+    let own = !app.browser.load(Relaxed) && app.window.as_ref().is_some_and(|w| w.send_event(window::Cmd::Show).is_ok());
+    Json(json!({"shown": own}))
+}
+
 /// Đẩy trạng thái cho giao diện mỗi khi đổi; cũng là cách biết còn cửa sổ nào mở không
 async fn events(State(app): Ctx, up: WebSocketUpgrade) -> Response {
     up.on_upgrade(move |mut ws| async move {
@@ -179,10 +200,17 @@ async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
     })
 }
 
-// ---------------------------------------------------------------- mở cửa sổ giao diện
+// ---------------------------------------------------------------- mở bằng trình duyệt (chỉ khi máy không có webview)
 fn spawn(cmd: &str, args: &[&str]) -> bool {
     use std::process::{Command, Stdio};
     Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+}
+pub fn open_browser(url: &str) {
+    if cfg!(target_os = "windows") {
+        spawn("rundll32", &["url.dll,FileProtocolHandler", url]);
+    } else {
+        spawn(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }, &[url]);
+    }
 }
 fn open_window(url: &str) {
     let app_arg = format!("--app={url}");
@@ -197,67 +225,104 @@ fn open_window(url: &str) {
                 }
             }
         }
-        spawn("rundll32", &["url.dll,FileProtocolHandler", url]);
     } else if cfg!(target_os = "macos") {
         for name in ["Google Chrome", "Microsoft Edge"] {
             if std::path::Path::new(&format!("/Applications/{name}.app")).exists() && spawn("open", &["-na", name, "--args", &app_arg, size]) {
                 return;
             }
         }
-        spawn("open", &[url]);
     } else {
         for exe in ["google-chrome", "microsoft-edge", "chromium", "chromium-browser"] {
             if spawn(exe, &[&app_arg, size]) {
                 return;
             }
         }
-        spawn("xdg-open", &[url]);
     }
+    open_browser(url);
 }
 
-/// App đã chạy sẵn ở cổng này chưa?
-async fn already_running(port: u16) -> bool {
+/// App đã chạy sẵn ở cổng này thì nhờ nó hiện cửa sổ. None = không phải StudyDocs; Some(false) = nó không có cửa sổ riêng.
+async fn show_running(port: u16) -> Option<bool> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let ask = async {
         let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
-        s.write_all(format!("GET /api/info HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).await.ok()?;
+        s.write_all(format!("POST /api/show HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.ok()?;
         let mut out = String::new();
         s.read_to_string(&mut out).await.ok()?;
-        Some(out.contains(r#""app":"studydocs""#))
+        if out.contains(r#""shown":true"#) { Some(true) } else { out.contains(r#""shown":false"#).then_some(false) }
     };
-    tokio::time::timeout(Duration::from_secs(3), ask).await.ok().flatten().unwrap_or(false)
+    tokio::time::timeout(Duration::from_secs(3), ask).await.ok().flatten()
 }
 
-#[tokio::main]
-async fn main() {
+struct Args {
+    cfg: Config,
+    data: PathBuf,
+    open: bool,
+    host: bool,
+    port: Option<u16>,
+}
+
+fn main() {
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).map(PathBuf::from).unwrap_or_default();
-    let mut cfg = Config { port: 0, debug_bus: false, bus: None, bus_delay: Duration::from_millis(5), bus_drop: 0 };
-    let (mut data, mut open, mut host_now, mut port) = (home.join("StudyDocs"), true, false, None);
+    let mut a = Args {
+        cfg: Config { port: 0, debug_bus: false, bus: None, bus_delay: Duration::from_millis(5), bus_drop: 0 },
+        data: home.join("StudyDocs"), open: true, host: false, port: None,
+    };
     let mut args = std::env::args().skip(1);
-    while let Some(a) = args.next() {
-        let mut val = || args.next().unwrap_or_else(|| { eprintln!("Thiếu giá trị cho {a}\n{USAGE}"); std::process::exit(2) });
-        match a.as_str() {
-            "--port" => port = val().parse().ok(),
-            "--data" => data = val().into(),
-            "--no-open" => open = false,
-            "--host" => host_now = true,
-            "--debug-bus" => cfg.debug_bus = true,
-            "--bus" => cfg.bus = Some(val()),
-            "--bus-delay" => cfg.bus_delay = Duration::from_millis(val().parse().unwrap_or(5)),
-            "--bus-drop" => cfg.bus_drop = val().parse().unwrap_or(0),
+    while let Some(k) = args.next() {
+        let mut val = || args.next().unwrap_or_else(|| { eprintln!("Thiếu giá trị cho {k}\n{USAGE}"); std::process::exit(2) });
+        match k.as_str() {
+            "--port" => a.port = val().parse().ok(),
+            "--data" => a.data = val().into(),
+            "--no-open" => a.open = false,
+            "--host" => a.host = true,
+            "--debug-bus" => a.cfg.debug_bus = true,
+            "--bus" => a.cfg.bus = Some(val()),
+            "--bus-delay" => a.cfg.bus_delay = Duration::from_millis(val().parse().unwrap_or(5)),
+            "--bus-drop" => a.cfg.bus_drop = val().parse().unwrap_or(0),
             _ => { println!("{USAGE}"); return }
         }
     }
+    let (open, profile) = (a.open, a.data.join(".app").join("webview"));
+    let rt = tokio::runtime::Runtime::new().expect("không tạo được runtime");
+    // Bluetooth luôn chạy ở luồng phụ: luồng chính dành cho cửa sổ
+    if !open {
+        rt.block_on(rt.spawn(async move {
+            if let Some((app, _)) = start(a, None).await { stop_signal(&app).await; shutdown(&app).await }
+        })).unwrap();
+        return;
+    }
+    let el = window::event_loop();
+    let proxy = el.create_proxy();
+    let Some((app, url)) = rt.block_on(rt.spawn(start(a, Some(proxy.clone())))).unwrap() else { return };
+    let b = app.clone();
+    rt.spawn(async move { stop_signal(&b).await; let _ = proxy.send_event(window::Cmd::Quit); });
+    let (c, page) = (app.clone(), url.clone());
+    let fallback = move |e: String| {
+        log!("Máy này không mở được webview ({e}), chuyển sang trình duyệt");
+        c.browser.store(true, Relaxed);
+        open_window(&page);
+    };
+    window::run(el, url, &profile, fallback, move || {
+        let app = app.clone();
+        let _ = rt.block_on(rt.spawn(async move { shutdown(&app).await }));
+    })
+}
 
+/// Mở cổng, nạp tài liệu và chạy mọi việc nền. None = app đã chạy sẵn, chỉ cần hiện cửa sổ cũ.
+async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, String)> {
+    let Args { mut cfg, data, open, host: host_now, port } = a;
     let want = port.unwrap_or(PORT);
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", want)).await {
         Ok(l) => l,
-        Err(_) if already_running(want).await => {
-            if open { open_window(&format!("http://127.0.0.1:{want}/")) }
-            return;
+        Err(e) => {
+            if let Some(shown) = show_running(want).await {
+                if open && !shown { open_window(&format!("http://127.0.0.1:{want}/")) }
+                return None;
+            }
+            if port.is_some() { eprintln!("Không mở được cổng {want}: {e}"); std::process::exit(1) }
+            tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("không mở được cổng nào")
         }
-        Err(e) if port.is_some() => { eprintln!("Không mở được cổng {want}: {e}"); std::process::exit(1) }
-        Err(_) => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("không mở được cổng nào"),
     };
     cfg.port = listener.local_addr().unwrap().port();
     let url = format!("http://127.0.0.1:{}/", cfg.port);
@@ -268,36 +333,43 @@ async fn main() {
         Ok(h) => h,
         Err(e) => { eprintln!("Không tạo được thư mục {}: {e}", data.display()); std::process::exit(1) }
     };
+    let inner = data.join(".app");
+    if std::fs::create_dir_all(&inner).is_ok() {
+        if let Ok(f) = std::fs::File::create(inner.join("studydocs.log")) { let _ = LOG.set((Mutex::new(f), Instant::now())); }
+    }
+    std::panic::set_hook(Box::new(|p| log!("LỖI: {p}")));
     let app = Arc::new(App {
         hub: Mutex::new(hub), cfg, bus: broadcast::channel(8192).0, adapter: Default::default(), found: Default::default(), task: Default::default(),
-        windows: AtomicUsize::new(0), had_window: AtomicBool::new(false), quit: Default::default(),
+        window: proxy, browser: AtomicBool::new(false), windows: AtomicUsize::new(0), had_window: AtomicBool::new(false), quit: Default::default(),
     });
 
     let router = Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/info", get(info)).route("/api/docs", get(docs)).route("/api/docs/{id}", delete(del))
         .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave))
-        .route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
+        .route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
     let router = if app.cfg.debug_bus { router.route("/busdebug", get(busdebug)) } else { router };
     let router = router.layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app.clone());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    log!("StudyDocs đang chạy: {url}\nTài liệu lưu ở: {}", data.display());
 
-    println!("StudyDocs đang chạy: {url}\nTài liệu lưu ở: {}", data.display());
-    if host_now { ble::become_host(&app).await }
-    if open { open_window(&url) }
-
-    // nhịp mỗi giây: lưu file, dọn phiên, và tự tắt khi không còn cửa sổ nào
-    let a = app.clone();
+    // nhịp mỗi giây: lưu file, dọn phiên; nếu đang dùng tạm trình duyệt thì tự tắt khi không còn cửa sổ nào
+    let b = app.clone();
     tokio::spawn(async move {
         let mut t = tokio::time::interval(Duration::from_secs(1));
         let mut alone = Instant::now();
         for n in 1u64.. {
             t.tick().await;
-            let busy = { let mut h = a.hub(); h.tick(n); h.role == Role::Host && h.peers() > 0 };
-            if a.windows.load(Relaxed) > 0 || busy || !open || !a.had_window.load(Relaxed) { alone = Instant::now() }
-            if alone.elapsed() > Duration::from_secs(15) { a.quit.notify_one(); return }
+            let busy = { let mut h = b.hub(); h.tick(n); h.role == Role::Host && h.peers() > 0 };
+            if b.windows.load(Relaxed) > 0 || busy || !b.browser.load(Relaxed) || !b.had_window.load(Relaxed) { alone = Instant::now() }
+            if alone.elapsed() > Duration::from_secs(15) { b.quit.notify_one(); return }
         }
     });
+    if host_now { let b = app.clone(); tokio::spawn(async move { ble::become_host(&b).await }); }
+    Some((app, url))
+}
+
+async fn stop_signal(app: &App) {
     #[cfg(unix)]
     let term = async {
         match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
@@ -310,10 +382,14 @@ async fn main() {
     tokio::select! {
         _ = app.quit.notified() => {}
         _ = term => {}
-        // app cửa sổ trên Windows không có console nên ctrl_c có thể báo lỗi ngay: khi đó bỏ qua
+        // bản Windows không có console nên ctrl_c có thể báo lỗi ngay: khi đó bỏ qua
         _ = async { if tokio::signal::ctrl_c().await.is_err() { std::future::pending::<()>().await } } => {}
     }
-    ble::leave(&app).await;
+}
+
+async fn shutdown(app: &Arc<App>) {
+    app.hub().save_all(); // lưu trước, lỡ Bluetooth kẹt cũng không mất chữ
+    let _ = tokio::time::timeout(Duration::from_secs(3), ble::leave(app)).await;
     app.hub().save_all();
-    println!("Đã lưu và tắt.");
+    log!("Đã lưu và tắt.");
 }

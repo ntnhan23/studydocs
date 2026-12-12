@@ -49,6 +49,8 @@ const EN = {
   'Chèn hàng phía trên': 'Insert row above', 'Chèn hàng phía dưới': 'Insert row below', 'Chèn cột bên trái': 'Insert column left', 'Chèn cột bên phải': 'Insert column right',
   'Xoá hàng': 'Delete row', 'Xoá cột': 'Delete column', 'Gộp / tách ô': 'Merge / split cells', 'Bật/tắt hàng tiêu đề': 'Toggle header row', 'Xoá bảng': 'Delete table',
   'In hoặc lưu thành PDF': 'Print or save as PDF', 'Tải về file HTML': 'Download as HTML', 'Tải về file chữ (.txt)': 'Download as text (.txt)', 'Đổi tên của tôi': 'Change my name',
+  'Con trỏ của người khác': "Other people's cursors", 'Hiện con trỏ': 'Show cursors', 'Chưa có ai khác mở tài liệu này.': 'Nobody else has this document open.',
+  'Đã tải về': 'Downloaded', 'File nằm trong thư mục Downloads (Tải về) của máy.': 'The file is in your Downloads folder.',
   '(trống)': '(empty)', '{n} từ': 'Words: {n}',
   // câu báo lỗi do app Rust gửi lên (phần sau dấu ": " là chi tiết kỹ thuật, giữ nguyên)
   'Bluetooth đang tắt. Bật Bluetooth trong cài đặt máy, app sẽ tự thử lại.': 'Bluetooth is off. Turn it on in your system settings and the app will retry.',
@@ -71,6 +73,11 @@ export const prefs = {
   lang: read('studydocs-lang') === 'en' ? 'en' : 'vi',
   theme: read('studydocs-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
   setLang (l) { this.lang = l; write('studydocs-lang', l); apply() },
+  // Con trỏ của người khác: công tắc chung + danh sách tên đang ẩn. Chỉ ẩn trên máy mình.
+  carets: (() => { try { const c = JSON.parse(read('studydocs-carets')); return { on: c.on !== false, off: Array.isArray(c.off) ? c.off.map(String) : [] } } catch { return { on: true, off: [] } } })(),
+  showCarets (on) { this.carets.on = on; this.saveCarets() },
+  showCaret (name, on) { this.carets.off = this.carets.off.filter((n) => n !== name); if (!on) this.carets.off.push(name); this.saveCarets() },
+  saveCarets () { write('studydocs-carets', JSON.stringify(this.carets)); applyCarets() },
   toggleTheme () { this.theme = this.theme === 'dark' ? 'light' : 'dark'; write('studydocs-theme', this.theme); apply() },
   get locale () { return this.lang === 'en' ? 'en-GB' : 'vi-VN' }
 }
@@ -79,6 +86,13 @@ function apply () {
   document.documentElement.dataset.theme = prefs.theme
 }
 apply()
+const caretCss = document.head.appendChild(document.createElement('style'))
+function applyCarets () {
+  const { on, off } = prefs.carets
+  caretCss.textContent = (on ? off.map((n) => `[data-user="${CSS.escape(n)}"]`) : ['']).map((s) =>
+    `.collaboration-carets__caret${s}{display:none}.collaboration-carets__selection${s}{background-color:transparent!important}`).join('\n')
+}
+applyCarets()
 
 export function t (s, args) {
   let out = s

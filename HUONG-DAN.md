@@ -4,15 +4,15 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 
 ## Mở app
 
-**Windows 10/11:** bấm đúp `studydocs.exe`. Cửa sổ ghi chép mở bằng Edge hoặc Chrome có sẵn trên máy. Cửa sổ đen đi kèm là lõi của app, cứ để yên. Lần đầu Windows có thể hiện "Windows protected your PC" vì app chưa mua chữ ký số: bấm **More info**, rồi **Run anyway**.
+**Windows 10/11:** bấm đúp `studydocs.exe`. App có cửa sổ riêng, không cần mở Chrome. Lần đầu Windows có thể hiện "Windows protected your PC" vì app chưa mua chữ ký số: bấm **More info**, rồi **Run anyway**.
 
 **macOS 11 trở lên:** giải nén, kéo `StudyDocs.app` vào Applications rồi mở.
 - Nếu máy chặn vì app chưa có chữ ký Apple: vào **System Settings > Privacy & Security**, kéo xuống và bấm **Open Anyway**.
 - Khi máy hỏi quyền Bluetooth, bấm **Allow**. Lỡ bấm từ chối thì bật lại ở **System Settings > Privacy & Security > Bluetooth**, rồi mở lại app.
 
-**Linux:** cần BlueZ đang chạy và thư viện `libdbus-1` (đa số bản có sẵn). Giải nén, rồi chạy `./studydocs`.
+**Linux:** cần BlueZ đang chạy và thư viện WebKitGTK 4.1. Ubuntu/Debian: `sudo apt install libwebkit2gtk-4.1-0`. Fedora: `sudo dnf install webkit2gtk4.1`. Giải nén, rồi chạy `./studydocs`.
 
-Đóng hết cửa sổ thì app tự lưu và tắt sau khoảng 15 giây.
+Đóng cửa sổ là app lưu lại rồi tắt luôn. Nếu máy Windows hoặc macOS không mở được cửa sổ riêng (ví dụ Windows cũ thiếu WebView2), app tự chuyển sang dùng Edge, Chrome hoặc trình duyệt mặc định; khi đó đóng hết cửa sổ thì app tắt sau khoảng 15 giây.
 
 ## Ghi chung
 
@@ -21,7 +21,7 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 3. Các máy còn lại bấm **Vào phòng**, chờ khoảng 5 giây rồi chọn tên máy chủ phòng. Không cần ghép đôi trong cài đặt Bluetooth.
 4. Bấm **Tài liệu mới**, hoặc mở tài liệu trong danh sách. Ai gõ gì, cả nhóm cùng thấy.
 
-Trong tài liệu có định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh bằng Ctrl+V. Menu ba chấm ở góc phải có in/lưu PDF, tải về HTML và tải về file chữ. Trang đầu có nút đổi tiếng Việt/Anh và nền sáng/tối.
+Trong tài liệu có định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh bằng Ctrl+V. Menu ba chấm ở góc phải có in/lưu PDF, tải về HTML và tải về file chữ. Nút hình con trỏ ở góc phải để ẩn/hiện con trỏ của người khác: một công tắc chung và một công tắc cho từng người. Nó chỉ đổi trên máy bạn và được nhớ cho lần sau. Trang đầu có nút đổi tiếng Việt/Anh và nền sáng/tối.
 
 Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi gộp phần của mọi người.
 
@@ -39,7 +39,7 @@ Mở file `StudyDocs.html` bằng Chrome hoặc Edge, rồi bấm **Vào phòng*
 
 ## Tài liệu nằm ở đâu
 
-Trong thư mục `StudyDocs` ở thư mục cá nhân, ví dụ `C:\Users\<tên bạn>\StudyDocs`. Mỗi tài liệu là một file `.ydoc`. Muốn giữ bản dự phòng thì chép cả thư mục.
+Trong thư mục `StudyDocs` ở thư mục cá nhân, ví dụ `C:\Users\<tên bạn>\StudyDocs`. Mỗi tài liệu là một file `.ydoc`. Thư mục con `.app` giữ nhật ký chạy (`studydocs.log`) và cài đặt của cửa sổ. Muốn giữ bản dự phòng thì chép cả thư mục.
 
 ## App chạy thế nào
 

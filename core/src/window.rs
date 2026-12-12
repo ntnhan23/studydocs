@@ -1,0 +1,101 @@
+//! Cửa sổ riêng của app: nhúng webview có sẵn của hệ điều hành (WebView2 / WKWebView / WebKitGTK).
+use std::path::Path;
+use tao::event::{Event, StartCause, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
+use tao::window::{Icon, WindowBuilder};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
+
+pub enum Cmd {
+    Show,
+    Title(String),
+    Print,
+    #[cfg_attr(windows, allow(dead_code))]
+    Saved,
+    Quit,
+}
+pub type Proxy = EventLoopProxy<Cmd>;
+
+pub fn event_loop() -> EventLoop<Cmd> {
+    EventLoopBuilder::with_user_event().build()
+}
+
+/// Chạy tới khi đóng app. Không mở được webview thì gọi `fallback` (mở bằng trình duyệt) và chờ Cmd::Quit.
+pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnce(String), mut on_exit: impl FnMut() + 'static) -> ! {
+    let proxy = el.create_proxy();
+    #[cfg(target_os = "macos")]
+    let _menu = mac_menu();
+    let icon = Icon::from_rgba(include_bytes!("../../packaging/icon-64.rgba").to_vec(), 64, 64).ok();
+    let mut ctx = WebContext::new(Some(profile.to_path_buf()));
+    let built = WindowBuilder::new()
+        .with_title("StudyDocs")
+        .with_window_icon(icon)
+        .with_inner_size(tao::dpi::LogicalSize::new(1200.0, 820.0))
+        .with_min_inner_size(tao::dpi::LogicalSize::new(380.0, 480.0))
+        .build(&el)
+        .map_err(|e| e.to_string())
+        .and_then(|window| {
+            let (title, ipc, home) = (proxy.clone(), proxy.clone(), url.clone());
+            let b = WebViewBuilder::new_with_web_context(&mut ctx)
+                .with_url(&url)
+                .with_clipboard(true)
+                .with_hotkeys_zoom(true)
+                .with_document_title_changed_handler(move |t| { let _ = title.send_event(Cmd::Title(t)); })
+                .with_ipc_handler(move |r| if r.body() == "print" { let _ = ipc.send_event(Cmd::Print); })
+                // cửa sổ này chỉ hiện trang của app; liên kết ra ngoài thì nhờ trình duyệt
+                .with_navigation_handler(move |u| u.starts_with(&home) || u.starts_with("blob:") || u == "about:blank")
+                .with_new_window_req_handler(|u, _| {
+                    if u.starts_with("http://") || u.starts_with("https://") { crate::open_browser(&u) }
+                    NewWindowResponse::Deny
+                });
+            // Windows tự hiện khung tải về; hai hệ kia im lặng nên phải tự báo
+            #[cfg(not(windows))]
+            let b = { let p = proxy.clone(); b.with_download_completed_handler(move |_, _, ok| if ok { let _ = p.send_event(Cmd::Saved); }) };
+            #[cfg(not(target_os = "linux"))]
+            let view = b.build(&window);
+            #[cfg(target_os = "linux")]
+            let view = {
+                use tao::platform::unix::WindowExtUnix;
+                use wry::WebViewBuilderExtUnix;
+                b.build_gtk(window.default_vbox().unwrap())
+            };
+            view.map(|v| (window, v)).map_err(|e| e.to_string())
+        });
+    let mut ui = match built {
+        Ok(ui) => Some(ui),
+        Err(e) => { fallback(e); None }
+    };
+    el.run(move |event, _, flow| {
+        let _ = &ctx; // phải sống cùng webview
+        if matches!(event, Event::NewEvents(StartCause::Init)) { *flow = ControlFlow::Wait }
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Cmd::Quit) => {
+                if let Some((w, _)) = &ui { w.set_visible(false) }
+                *flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(cmd) => if let Some((w, v)) = &ui {
+                match cmd {
+                    Cmd::Show => { w.set_minimized(false); w.set_visible(true); w.set_focus() }
+                    Cmd::Title(t) => w.set_title(if t.is_empty() { "StudyDocs" } else { &t }),
+                    Cmd::Print => { let _ = v.print(); }
+                    Cmd::Saved => { let _ = v.evaluate_script("window.savedNotice && window.savedNotice()"); }
+                    Cmd::Quit => {}
+                }
+            },
+            Event::LoopDestroyed => { ui = None; on_exit() }
+            _ => {}
+        }
+    })
+}
+
+/// macOS chỉ nhận Cmd+C/V/X/Z/Q khi app có menu tương ứng
+#[cfg(target_os = "macos")]
+fn mac_menu() -> muda::Menu {
+    use muda::{Menu, PredefinedMenuItem as P, Submenu};
+    let menu = Menu::new();
+    let app = Submenu::with_items("StudyDocs", true, &[&P::about(None, None), &P::separator(), &P::hide(None), &P::separator(), &P::quit(None)]);
+    let edit = Submenu::with_items("Edit", true, &[&P::undo(None), &P::redo(None), &P::separator(), &P::cut(None), &P::copy(None), &P::paste(None), &P::select_all(None)]);
+    let win = Submenu::with_items("Window", true, &[&P::minimize(None), &P::fullscreen(None), &P::close_window(None)]);
+    for m in [app, edit, win].into_iter().flatten() { let _ = menu.append(&m); }
+    menu.init_for_nsapp();
+    menu
+}

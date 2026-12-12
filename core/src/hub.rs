@@ -136,7 +136,7 @@ impl Hub {
             let doc = match std::fs::read(&path) {
                 Ok(b) => load(&b).unwrap_or_else(|e| {
                     // không đọc được thì cất file sang bên, tuyệt đối không ghi đè
-                    eprintln!("File hỏng {}: {e}", path.display());
+                    crate::log!("File hỏng {}: {e}", path.display());
                     let _ = std::fs::rename(&path, self.dir.join(format!("{id}.ydoc.hong-{}", millis(SystemTime::now()))));
                     Doc::new()
                 }),
@@ -165,7 +165,7 @@ impl Hub {
         };
         match write() {
             Ok(()) => r.dirty = false,
-            Err(e) => eprintln!("Không lưu được {}: {e}", path.display()), // giữ dirty để lần sau thử lại
+            Err(e) => crate::log!("Không lưu được {}: {e}", path.display()), // giữ dirty để lần sau thử lại
         }
     }
     pub fn save_all(&mut self) {
@@ -353,7 +353,7 @@ impl Hub {
         // dữ liệu đến từ máy khác: nếu thư viện CRDT hoảng loạn vì dữ liệu hỏng thì chỉ bỏ thông điệp đó
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle_inner(id, c, data)));
         if !matches!(r, Ok(Some(()))) {
-            eprintln!("Bỏ qua một thông điệp hỏng trong {id}");
+            crate::log!("Bỏ qua một thông điệp hỏng trong {id}");
         }
     }
     fn handle_inner(&mut self, id: &str, c: u64, data: &[u8]) -> Option<()> {

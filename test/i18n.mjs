@@ -13,7 +13,7 @@ for (const m of read('src/client/net.js').matchAll(/new Error\([^']*'([^']*)'/g)
 const bare = app.replace(/\bt\((?:[\w.]+ \|\| )?'(?:[^'\\]|\\.)*'/g, '').split('\n').filter((l) => VI.test(l.replace("'Tiếng Việt'", '')))
 // câu lỗi của app Rust
 for (const f of ['core/src/ble.rs', 'core/src/hub.rs', 'core/src/main.rs']) {
-  const rs = read(f).split('#[cfg(test)]')[0].split('\n').filter((l) => !/println|expect|^\s*\/\/|USAGE|unwrap_or_else\(\|\|.*format|bus giả/.test(l) && /Err|ok_or|return|map_err|const OFF|unwrap_or|"\.(to_string|into)/.test(l)).join('\n')
+  const rs = read(f).split('#[cfg(test)]')[0].split('\n').filter((l) => !/println|log|expect|^\s*\/\/|USAGE|unwrap_or_else\(\|\|.*format|bus giả/.test(l) && /Err|ok_or|return|map_err|const OFF|unwrap_or|"\.(to_string|into)/.test(l)).join('\n')
   for (const m of rs.matchAll(/"((?:[^"\\]|\\.)*)"/g)) need(m[1].replace(/\\"/g, '"').split(': {')[0])
 }
 console.log(missing.size || bare.length ? { missing: [...missing], bare } : 'Đủ bản tiếng Anh')

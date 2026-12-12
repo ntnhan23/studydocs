@@ -27,9 +27,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - name: Thư viện Bluetooth cho Linux
+      - name: Thư viện Bluetooth và cửa sổ cho Linux
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libwebkit2gtk-4.1-dev pkg-config
       - name: Giao diện (phải xong trước, vì lõi Rust nhúng file này)
         run: npm ci && npm run build && npm run test:i18n
       - name: Lõi Rust
@@ -50,8 +50,8 @@ jobs:
         run: |
           rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
           for t in aarch64-apple-darwin x86_64-apple-darwin; do (cd core && cargo +stable build --release --locked --target $t); done
-          app=StudyDocs.app/Contents; mkdir -p $app/MacOS out
-          cp packaging/Info.plist $app/
+          app=StudyDocs.app/Contents; mkdir -p $app/MacOS $app/Resources out
+          cp packaging/Info.plist $app/ && cp packaging/icon.icns $app/Resources/
           lipo -create -output $app/MacOS/studydocs core/target/{aarch64,x86_64}-apple-darwin/release/studydocs
           codesign --force --sign - StudyDocs.app
           ditto -c -k --keepParent StudyDocs.app out/StudyDocs-macos.zip

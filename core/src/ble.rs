@@ -59,7 +59,7 @@ pub async fn host_loop(app: Arc<App>, mut stop: Stop) {
         match host_once(&app, &mut stop).await {
             Ok(()) => return,
             Err(e) => {
-                eprintln!("Chủ phòng: {e}");
+                crate::log!("Chủ phòng: {e}");
                 let mut h = app.hub();
                 h.ble = "error";
                 h.error = Some(e);
@@ -109,7 +109,7 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
         h.ble = "on";
         h.error = None;
     }
-    println!("Bluetooth: đang phát phòng \"{name}\"");
+    crate::log!("Bluetooth: đang phát phòng \"{name}\"");
 
     let reader = async {
         while let Some(ev) = events.recv().await {
@@ -124,7 +124,7 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
                 }
                 PeripheralEvent::StateUpdate { is_powered: false } => return OFF.to_string(),
                 PeripheralEvent::CharacteristicSubscriptionUpdate { request, subscribed } => {
-                    println!("Bluetooth: {} {}", request.client, if subscribed { "đã nối" } else { "đã rời" });
+                    crate::log!("Bluetooth: {} {}", request.client, if subscribed { "đã nối" } else { "đã rời" });
                 }
                 _ => {}
             }
@@ -138,7 +138,7 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
             match timeout(Duration::from_secs(10), p.update_characteristic(TX, c)).await {
                 Ok(Ok(())) => fails = 0,
                 r => {
-                    eprintln!("Lỗi phát: {r:?}");
+                    crate::log!("Lỗi phát: {r:?}");
                     fails += 1;
                     if fails > 10 {
                         return "Bluetooth phát lỗi liên tục, đang mở lại phòng.".to_string();
@@ -245,7 +245,7 @@ pub async fn client_loop(app: Arc<App>, id: String, mut stop: Stop, ready: onesh
         };
         app.hub().link_down();
         let Err(e) = r else { return };
-        eprintln!("Khách: {e}");
+        crate::log!("Khách: {e}");
         if let Some(r) = ready.take() {
             let _ = r.send(Err(e)); // chưa từng vào được phòng
             return;
@@ -325,7 +325,7 @@ where
     F: Future<Output = Res<()>>,
 {
     app.hub().link_up(mtu);
-    println!("Đã nối với chủ phòng, MTU {mtu:?}");
+    crate::log!("Đã nối với chủ phòng, MTU {mtu:?}");
     if let Some(r) = ready.take() {
         let _ = r.send(Ok(()));
     }

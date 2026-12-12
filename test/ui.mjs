@@ -35,6 +35,16 @@ await b.click('.prose'); await b.keyboard.press('Control+End'); await b.keyboard
 await until(a, () => document.querySelector('.prose').textContent.includes('Bình gõ ở đây'), null, 'A thấy chữ của B')
 await until(a, () => document.querySelectorAll('#people .avatar').length === 2 && document.querySelector('.collaboration-carets__label')?.textContent === 'Trần Bình', null, 'A thấy con trỏ và tên của B')
 
+// bật/tắt con trỏ: từng người, rồi tất cả
+const seen = () => a.evaluate(() => getComputedStyle(document.querySelector('.collaboration-carets__caret')).display !== 'none')
+assert.equal(await seen(), true)
+await a.click('#carets'); await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), false); await shot(a, '1b-con-tro')
+await b.keyboard.type('!'); await until(a, () => document.querySelector('.prose').textContent.includes('ở đây!'), null, 'ẩn con trỏ của B vẫn thấy chữ của B'); assert.equal(await seen(), false)
+await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), true)
+await a.click('.switch:has-text("Hiện con trỏ")'); assert.equal(await seen(), false); assert.equal(await a.isDisabled('[data-k="0"]'), true)
+assert.equal(await a.evaluate(() => JSON.parse(localStorage['studydocs-carets']).on), false)
+await a.click('.switch:has-text("Hiện con trỏ")'); assert.equal(await seen(), true); await a.keyboard.press('Escape'); ok('bật/tắt con trỏ từng người và tất cả')
+
 // ảnh to (nhiễu màu, khó nén) -> phải nhỏ hơn ngân sách rồi sang được B
 const paste = (p, kind) => p.evaluate(async (kind) => {
   const dt = new DataTransfer()
