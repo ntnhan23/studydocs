@@ -173,13 +173,30 @@ class BleLink {
   emitSoon () { if (!this.emitTimer) this.emitTimer = setTimeout(() => { this.emitTimer = null; this.emit() }, 150) }
 
   async connect (bus) {
+    clearTimeout(this.retryTimer)
+    if (this.bus) {
+      clearInterval(this.pingTimer); clearInterval(this.bulkTimer)
+      this.bus.ondisconnect = this.bus.onchunk = null
+      this.bus.close()
+      this.up = false
+      this.lostRoom()
+    }
+    this.retryTimer = null
     this.bus = bus
     bus.onchunk = (c) => this.onChunk(c)
     bus.ondisconnect = () => this.onDisconnect()
-    await this.open()
+    try { await this.open() } catch (e) {
+      if (bus !== this.bus) return
+      if (this.roomId) this.pickHost = true
+      else this.bus = null
+      this.emit()
+      throw e
+    }
   }
   async open () {
-    await this.bus.open()
+    const bus = this.bus
+    await bus.open()
+    if (bus !== this.bus) return
     this.joined = (this.joined || 0) + 1 // lần nối thứ mấy
     this.up = true; this.connected = false; this.salt = ''; this.key = null; this.locked = ''
     this.queue = []; this.partial = null; this.bulk.clear(); this.done = []; this.sent = []; this.since = 0
@@ -201,7 +218,16 @@ class BleLink {
     this.sendPlain({ t: 'auth', p: this.key.proof(this.sid) })
   }
   onHello (m) {
-    this.hostName = m.name
+    const room = typeof m.room === 'string' && /^[0-9a-f]{16}$/i.test(m.room) ? m.room : ''
+    if (this.roomId && room !== this.roomId) {
+      this.wrongRoom = true
+      this.pickHost = true
+      this.bus.close()
+      return this.onDisconnect()
+    }
+    this.roomId = room
+    this.wrongRoom = this.pickHost = false
+    this.hostName = typeof m.name === 'string' ? m.name.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f]/gu, '').slice(0, 32) : ''
     if (m.lock) {
       if (this.connected && m.lock === this.salt) return // lời chào tới trễ
       if (this.connected) this.lostRoom()
@@ -210,8 +236,15 @@ class BleLink {
     else this.enter()
     this.emit()
   }
-  enter () { this.connected = true; this.locked = ''; this.emit() }
+  enter () {
+    if (this.connected) return
+    this.connected = true
+    if (this.roomId) this.sendCtrl({ t: 'heirq' })
+    this.locked = ''
+    this.emit()
+  }
   lostRoom () {
+    this.sending = false
     this.connected = false; this.joined++; this.sent = []; this.unzip = Promise.resolve()
     this.queue = []; this.partial = null; this.bulk.clear(); this.tx = this.rx = null
     for (const s of [...this.sockets.values()]) s._closed()
@@ -220,15 +253,18 @@ class BleLink {
     this.emit()
   }
   onDisconnect () {
-    if (!this.up && this.retryTimer) return
+    if (!this.up && (this.retryTimer || this.wrongRoom)) return
+    if (this.roomId && (this.connected || this.hasHeirs)) this.pickHost = true
     this.up = false
     clearInterval(this.pingTimer); clearInterval(this.bulkTimer)
     this.lostRoom()
+    if (this.wrongRoom) return
+    const bus = this.bus
     // tự nối lại (không cần bấm chọn thiết bị lần nữa)
     const retry = async () => {
       this.retryTimer = null
       if (this.up) return
-      try { await this.open() } catch { this.retryTimer = setTimeout(retry, 3000) }
+      try { await this.open() } catch { if (this.bus === bus) this.retryTimer = setTimeout(retry, 3000) }
     }
     this.retryTimer = setTimeout(retry, 1500)
   }
@@ -325,13 +361,15 @@ class BleLink {
   }
   async pump () {
     if (this.sending) return
+    const turn = this.joined // lượt ghi cũ có thể kết thúc sau khi đã chọn máy giữ phòng mới
     this.sending = true
     try {
-      while (this.up && this.queue.length) { const c = this.nextChunk(); if (!c) break; await this.bus.write(c.chunk, c.ack) }
+      while (this.up && turn === this.joined && this.queue.length) { const c = this.nextChunk(); if (!c) break; await this.bus.write(c.chunk, c.ack) }
     } catch (e) {
+      if (turn !== this.joined) return
       console.warn('BLE gửi lỗi', e)
       this.bus.close(); this.onDisconnect()
-    } finally { this.sending = false }
+    } finally { if (turn === this.joined) this.sending = false }
   }
 
   onChunk (c) {
@@ -410,7 +448,7 @@ class BleLink {
       else if (room !== 0 || zip) return
       else { // đã có khoá thì chỉ lời chào và lời từ chối được phép không mã hoá
         let o = null; try { o = JSON.parse(new TextDecoder().decode(msg)) } catch {}
-        if (o?.t !== 'hello' && (o?.t !== 'denied' || this.connected)) return // đã vào phòng thì lời từ chối trần là giả
+        if (o?.t !== 'hello' && (!['denied', 'later'].includes(o?.t) || this.connected)) return // đã vào phòng thì lời từ chối trần là giả
       }
     }
     if (zip) msg = await inflate(msg, messageLimit(room))
@@ -431,6 +469,31 @@ class BleLink {
     // Chỉ nhận "in" đã mở bằng khoá phòng và "denied" khi đang chờ kết quả.
     if (m.t === 'in') { if (this.key) this.enter(); return }
     if (m.t === 'denied') { if (this.connected || !this.key || !this.salt) return; this.password = ''; this.key = null; this.locked = 'wrong'; return this.emit() }
+    if (m.t === 'later') return // giữ mật khẩu, pingTimer tự thử lại
+    if (!this.connected) return
+    if (m.t === 'heirs') {
+      if (m.room === this.roomId) this.hasHeirs = Array.isArray(m.list) && m.list.length > 0
+      return
+    }
+    if (m.t === 'heirgo') {
+      this.pickHost = true
+      this.bus.close()
+      return this.onDisconnect()
+    }
+    if (m.t === 'opened' || m.t === 'clash') {
+      if (typeof m.room !== 'string' || m.room.length > 128) return
+      const s = this.sockets.get(roomHash(m.room))
+      if (!s || s.room !== m.room || s.readyState !== 0) return
+      if (m.t === 'clash') {
+        clearInterval(s.openTimer)
+        s.openTimer = setInterval(() => this.sendCtrl({ t: 'open', room: s.room }), 30000)
+        return
+      }
+      clearInterval(s.openTimer)
+      s.readyState = 1
+      s.onopen?.({})
+      return
+    }
     const waiter = this.rpc.get(m.n)
     if (waiter) { this.rpc.delete(m.n); clearTimeout(waiter.timer); clearInterval(waiter.again); waiter.resolve(m) }
   }
@@ -462,11 +525,11 @@ class BleSocket {
     setTimeout(() => {
       if (this.readyState !== 0) return
       if (!link.connected) return this._closed()
-      link.sockets.get(this.hash)?._closed()
+      if (link.sockets.has(this.hash)) return this._closed()
       link.sockets.set(this.hash, this)
-      link.sendCtrl({ t: 'open', room: this.room })
-      this.readyState = 1
-      this.onopen && this.onopen({})
+      const ask = () => link.sendCtrl({ t: 'open', room: this.room })
+      ask()
+      this.openTimer = setInterval(ask, 5000)
     }, 0)
   }
   send (data) {
@@ -477,11 +540,15 @@ class BleSocket {
     link.send(this.hash, msg)
   }
   close () {
-    if (this.readyState === 1 && link.connected) link.sendCtrl({ t: 'close', h: this.hash })
+    if (link.sockets.get(this.hash) === this && link.connected) link.sendCtrl({ t: 'close', h: this.hash })
     this._closed()
   }
-  _message (msg) { this.onmessage && this.onmessage({ data: msg.slice().buffer }) }
+  _message (msg) {
+    // Chờ chủ phòng xác nhận đúng tài liệu, tránh nhận nhầm bài trùng mã.
+    if (this.readyState === 1) this.onmessage?.({ data: msg.slice().buffer })
+  }
   _closed () {
+    clearInterval(this.openTimer)
     if (this.readyState === 3) return
     this.readyState = 3
     if (link.sockets.get(this.hash) === this) link.sockets.delete(this.hash)
@@ -520,7 +587,7 @@ export const net = {
     }
     link.onChange(() => setStatus({
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
-      connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
+      pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
     }))
   },
   bleSupported: () => WebBluetoothBus.supported() || !!params.get('bus'),

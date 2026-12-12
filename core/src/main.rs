@@ -8,6 +8,7 @@ mod hub;
 mod library;
 mod lock;
 mod speed;
+mod mesh;
 mod window;
 mod wire;
 mod zip;
@@ -35,7 +36,8 @@ const PORT: u16 = 47615;
 const USAGE: &str = "studydocs [--port N] [--data THƯ_MỤC] [--no-open] [--host]
   --host     mở phòng ngay khi chạy
   Để kiểm thử: --debug-bus (chủ phòng giả lập), --bus ws://127.0.0.1:PORT/busdebug (khách giả lập), --bus-delay MS, --bus-drop N (mất 1/N mẩu),
-  --bus-rate BYTE/GIÂY (băng thông của sóng), --bus-rtt MS (chờ thêm cho mỗi lần ghi có phản hồi), --bus-mtu N (MTU giả, mẩu dài hơn bị cắt cụt như Windows)";
+  --bus-rate BYTE/GIÂY (băng thông của sóng), --bus-rtt MS (chờ thêm cho mỗi lần ghi có phản hồi), --bus-mtu N (MTU giả, mẩu dài hơn bị cắt cụt như Windows)
+  Nhiều máy đều có thể giữ phòng: --debug-bus --peers ws://127.0.0.1:P1/busdebug,ws://... (các máy khác), --bus-mute (card không phát được)";
 
 pub struct Config {
     pub port: u16,
@@ -46,6 +48,14 @@ pub struct Config {
     pub bus_rate: usize,
     pub bus_rtt: Duration,
     pub bus_mtu: Option<u16>,
+    pub peers: Vec<String>, // bus của các máy khác: thứ "quét" thấy
+    pub bus_mute: bool,     // giả làm máy có card không phát được phòng
+}
+impl Config {
+    /// Máy này lên giữ phòng thay được không. Khách giả lập kiểu cũ (--bus) không ai tìm thấy nên không.
+    pub fn can_host(&self) -> bool {
+        self.bus.is_none() && (!self.debug_bus || !self.peers.is_empty())
+    }
 }
 /// Ghi ra màn hình (nếu có) và vào file nhật ký, vì bản Windows không có cửa sổ console
 static LOG: OnceLock<(Mutex<std::fs::File>, Instant)> = OnceLock::new();
@@ -61,14 +71,17 @@ pub fn write_log(line: std::fmt::Arguments) {
 #[macro_export]
 macro_rules! log { ($($a:tt)*) => { $crate::write_log(format_args!($($a)*)) } }
 
-type Task = (watch::Sender<bool>, JoinHandle<()>);
+type Task = (watch::Sender<bool>, JoinHandle<()>, uuid::Uuid);
 pub struct App {
     hub: Mutex<Hub>,
     pub cfg: Config,
     pub bus: broadcast::Sender<Vec<u8>>,
     pub air: tokio::sync::Mutex<Instant>, // bus giả lập: lúc sóng rảnh trở lại
     pub adapter: tokio::sync::Mutex<Option<btleplug::platform::Adapter>>,
-    pub found: Mutex<HashMap<String, (btleplug::platform::Peripheral, String)>>,
+    pub found: Mutex<HashMap<String, (ble::Spot, String)>>,
+    pub probing: tokio::sync::Mutex<()>, // loại trừ giữa quét, dò phòng và bắt đầu nối
+    pub using: Mutex<Option<String>>, // máy Bluetooth đang nối tới: đừng thăm dò nó
+    pub sending: AtomicBool,          // có một mẩu đang được phát
     pub task: tokio::sync::Mutex<Option<Task>>,
     window: Option<window::Proxy>, // cửa sổ riêng của app
     browser: AtomicBool,           // đang dùng tạm trình duyệt vì máy không có webview
@@ -301,12 +314,22 @@ async fn doc_ws(State(app): Ctx, Path(id): Path<String>, up: WebSocketUpgrade) -
 
 /// "Sóng" giả lập: mẩu nhỏ, phát tới mọi máy, có thể làm rơi mẩu. Chỉ bật khi chạy --debug-bus.
 async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
+    // nhiều máy cùng giữ phòng được: máy đang không phát thì coi như không có trên sóng
+    let many = !app.cfg.peers.is_empty();
+    let on_air = |app: &App| { let h = app.hub(); h.role == Role::Host && h.ble == "on" };
+    if many && !on_air(&app) { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
     up.on_upgrade(move |mut ws| async move {
         let peer = uuid::Uuid::new_v4().to_string();
         let mut rx = app.bus.subscribe();
         let mut n = 0usize;
+        let mut watch = tokio::time::interval(Duration::from_millis(200));
+        if many {
+            let name = app.hub().host_name.clone();
+            if ws.send(Message::Text(name.into())).await.is_err() { return }
+        }
         loop {
             tokio::select! {
+                _ = watch.tick() => if many && !on_air(&app) && rx.is_empty() { break },
                 c = rx.recv() => {
                     n += 1;
                     let Ok(c) = c else { continue };
@@ -388,7 +411,7 @@ struct Args {
 fn main() {
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).map(PathBuf::from).unwrap_or_default();
     let mut a = Args {
-        cfg: Config { port: 0, debug_bus: false, bus: None, bus_delay: Duration::from_millis(5), bus_drop: 0, bus_rate: 0, bus_rtt: Duration::ZERO, bus_mtu: None },
+        cfg: Config { port: 0, debug_bus: false, bus: None, bus_delay: Duration::from_millis(5), bus_drop: 0, bus_rate: 0, bus_rtt: Duration::ZERO, bus_mtu: None, peers: vec![], bus_mute: false },
         data: home.join("StudyDocs"), open: true, host: false, port: None,
     };
     let mut args = std::env::args().skip(1);
@@ -401,6 +424,8 @@ fn main() {
             "--host" => a.host = true,
             "--debug-bus" => a.cfg.debug_bus = true,
             "--bus" => a.cfg.bus = Some(val()),
+            "--peers" => a.cfg.peers = val().split(',').filter(|u| !u.is_empty()).map(String::from).collect(),
+            "--bus-mute" => a.cfg.bus_mute = true,
             "--bus-delay" => a.cfg.bus_delay = Duration::from_millis(val().parse().unwrap_or(5)),
             "--bus-drop" => a.cfg.bus_drop = val().parse().unwrap_or(0),
             "--bus-rate" => a.cfg.bus_rate = val().parse().unwrap_or(0),
@@ -500,7 +525,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
     if let Ok(f) = std::fs::File::create(inner.join("studydocs.log")) { let _ = LOG.set((Mutex::new(f), Instant::now())); }
     std::panic::set_hook(Box::new(|p| log!("LỖI: {p}")));
     let app = Arc::new(App {
-        hub: Mutex::new(hub), cfg, bus: broadcast::channel(8192).0, air: tokio::sync::Mutex::new(Instant::now()), adapter: Default::default(), found: Default::default(), task: Default::default(),
+        hub: Mutex::new(hub), cfg, bus: broadcast::channel(8192).0, air: tokio::sync::Mutex::new(Instant::now()), adapter: Default::default(), found: Default::default(), probing: Default::default(), using: Default::default(), sending: AtomicBool::new(false), task: Default::default(),
         window: proxy, browser: AtomicBool::new(false), windows: AtomicUsize::new(0), had_window: AtomicBool::new(false), quit: Default::default(),
     });
 
@@ -555,7 +580,7 @@ async fn stop_signal(app: &App) {
 
 async fn shutdown(app: &Arc<App>) {
     app.hub().save_all(); // lưu trước, lỡ Bluetooth kẹt cũng không mất chữ
-    let _ = tokio::time::timeout(Duration::from_secs(3), ble::leave(app)).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), ble::leave(app)).await;
     let mut saved = {
         let mut h = app.hub();
         h.closing = true;

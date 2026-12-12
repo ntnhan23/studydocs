@@ -205,6 +205,9 @@ impl Outbox {
     pub fn has_files(&self) -> bool {
         self.items.iter().any(|i| i.room == FILES)
     }
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
     pub fn clear(&mut self) {
         *self = Self { key: self.key.take(), ..Self::default() };
     }

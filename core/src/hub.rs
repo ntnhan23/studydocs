@@ -6,6 +6,7 @@ use crate::history::History;
 use crate::library::{self, Info, Meta};
 use crate::lock::{self, Key};
 use crate::speed::{self, Feed, Meter, Run, Serve, Speed, Step};
+use crate::mesh::{self, Crew, Who};
 use crate::wire::*;
 use crate::zip;
 use serde_json::{json, Value};
@@ -35,6 +36,15 @@ struct Conn {
     kind: Kind,
     aw: HashSet<u64>, // các con trỏ đến từ kết nối này
     synced: bool,     // đã nhận trọn phần còn thiếu ít nhất một lần
+    hole: (u32, u8),  // phần đang thiếu, và đã hỏi mấy lần mà chưa lấp được (xem ask_vector)
+}
+/// Một tin ngắn cho giao diện về việc ai giữ phòng; `n` tăng mỗi lần có tin mới
+#[derive(Default)]
+struct Moved {
+    n: u64,
+    from: String,
+    to: String,
+    how: &'static str, // "me" máy này giữ phòng tiếp | "they" máy khác giữ phòng tiếp | "back" máy này nhường, vào lại làm khách
 }
 
 struct Room {
@@ -55,11 +65,14 @@ struct Session {
     peer: Option<String>,
     known: bool, // đã chứng minh biết mật khẩu
     measured: Option<Instant>, // lần đo tốc độ gần nhất
+    joined: u64, // thứ tự vào phòng (0 = mới hỏi thăm, chưa vào)
+    heir: Option<Who>, // máy này tự khai là giữ phòng tiếp được
+    refused: HashSet<u16>, // tài liệu không mở được vì trùng mã 16 bit với bài khác
 }
 
 impl Session {
     fn new() -> Self {
-        Self { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), peer: None, known: false, measured: None }
+        Self { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), peer: None, known: false, measured: None, joined: 0, heir: None, refused: HashSet::new() }
     }
 }
 
@@ -69,6 +82,7 @@ struct Link {
     up: bool,        // đã có đường sóng
     connected: bool, // chủ phòng đã cho vào
     salt: Vec<u8>,
+    keyed: Vec<u8>, // khoá đang giữ được tính từ muối nào
     password: String, // nhớ trong lúc chạy để tự vào lại khi mất sóng
     locked: &'static str, // "" | need (chờ mật khẩu) | wrong | open (phòng bỗng mất khoá)
     chunk: usize,
@@ -76,6 +90,11 @@ struct Link {
     waiters: HashMap<u64, oneshot::Sender<Value>>,
     next_rpc: u64,
     last_rx: Option<Instant>,
+    over: Option<&'static str>, // phải bỏ đường nối này: chủ phòng đi, hoặc đây không phải phòng mình cần
+    entered: bool,    // đã từng vào được qua đường nối này
+    opening: HashMap<u16, String>, // chờ chủ xác nhận đúng mã đầy đủ mới nhận chữ phát chung
+    pending: HashSet<String>, // đã sửa trước khi có đường lên, còn phải trả lời STEP1 của chủ
+    clash: HashSet<String>, // chủ phòng không mở được các bài này vì trùng mã 16 bit
 }
 
 pub struct Hub {
@@ -94,6 +113,21 @@ pub struct Hub {
     sessions: HashMap<u16, Session>,
     lock: Option<(Arc<Key>, Vec<u8>)>, // chủ phòng: khoá và muối của lần mở phòng này
     next_try: Instant,
+    pub me: Who,        // mã của máy này trong lần chạy này, và tên
+    pub can_host: bool, // phát được phòng, nên có thể lên thay
+    crew: Crew,         // phòng đang ở: mã, chủ, danh sách lên thay
+    crew_sent: u64,
+    before: Option<(Crew, Instant)>, // vừa lên thay, chưa phát được: thông tin phòng lúc còn chủ cũ
+    next: Option<Who>, // chủ phòng nhường cho máy này, tìm nó trước
+    resumed: bool,
+    alone: Instant, // không có khách từ lúc nào
+    noted: (String, u32),
+    room_pw: String, // chủ phòng giữ lại để còn vào phòng của máy khác khi nhường
+    joins: u64,
+    pub lost: Option<Instant>, // mất chủ phòng từ lúc nào
+    told: bool,                // chủ phòng có báo trước khi đi
+    pub yield_to: Option<Who>, // máy khác thắng, phải nhường phòng cho nó
+    moved: Moved,
     link: Link,
     pub out: Outbox,
     inbox: Inbox,
@@ -117,6 +151,10 @@ fn entry(id: &str, m: &Meta, updated: SystemTime, online: usize) -> Value {
     if !m.by.is_empty() { v["by"] = json!(m.by) }
     if m.pin { v["pin"] = json!(true) }
     v
+}
+/// Dấu của danh sách giữ phòng, kèm trong nhịp hỏi thăm để biết thư báo danh sách có tới nơi không
+fn crew_mark(c: &Crew) -> u64 {
+    crc32fast::hash(c.to_json().to_string().as_bytes()) as u64
 }
 fn list_hash(docs: &Value) -> u64 {
     crc32fast::hash(docs.to_string().as_bytes()) as u64
@@ -151,6 +189,21 @@ impl Hub {
             history: History::new(&dir),
             files: Files::new(&dir),
             dir,
+            me: Who { id: mesh::new_mark(), name: mesh::clean_name(&host_name) },
+            can_host: false,
+            crew: Crew::default(),
+            crew_sent: 0,
+            before: None,
+            next: None,
+            resumed: false,
+            alone: Instant::now(),
+            noted: Default::default(),
+            room_pw: String::new(),
+            joins: 0,
+            lost: None,
+            told: false,
+            yield_to: None,
+            moved: Moved::default(),
             rooms: HashMap::new(),
             closing: false,
             index: HashMap::new(),
@@ -397,7 +450,7 @@ impl Hub {
         if !valid_id(id) || id.starts_with('_') {
             return Err("Mã tài liệu không hợp lệ");
         }
-        if self.rooms.get(id).is_some_and(|r| !r.conns.is_empty()) {
+        if self.link.pending.contains(id) || self.rooms.get(id).is_some_and(|r| !r.conns.is_empty()) {
             return Err("Đang có người mở tài liệu này");
         }
         self.save(id);
@@ -454,6 +507,7 @@ impl Hub {
     // ---------------------------------------------------------------- mật khẩu phòng
     /// Chủ phòng đặt mật khẩu ("" = không khoá). Mỗi lần mở phòng một muối mới nên một khoá mới.
     pub fn lock_room(&mut self, password: &str) {
+        self.room_pw = password.trim().into();
         let salt = lock::new_salt();
         self.lock = (!password.trim().is_empty()).then(|| (Arc::new(Key::derive(password, &salt)), salt));
         self.out.key = self.lock.as_ref().map(|(k, _)| (k.clone(), lock::DOWN));
@@ -461,6 +515,7 @@ impl Hub {
     fn say_hello(&mut self, sid: u16) {
         let mut v = json!({"t": "hello", "name": self.host_name});
         if let Some((_, salt)) = &self.lock { v["lock"] = json!(lock::hex(salt)) }
+        if !self.crew.room.is_empty() { v["room"] = json!(self.crew.room) }
         self.plain(sid, v);
     }
     /// Mở thư của khách. None = không hợp lệ, đã trả lời nếu cần.
@@ -476,9 +531,10 @@ impl Hub {
                 return Some(msg);
             }
             Some("auth") => {
-                // mỗi giây chỉ thử được một mật khẩu
-                let ok = Instant::now() >= self.next_try && key.check(sid, m["p"].as_str().unwrap_or(""));
-                if ok {
+                // mỗi giây chỉ xét một mật khẩu sai; ai tới trong lúc chờ thì bảo thử lại sau, không tính là sai
+                if Instant::now() < self.next_try {
+                    self.plain(sid, json!({"t": "later"}));
+                } else if key.check(sid, m["p"].as_str().unwrap_or("")) {
                     self.sessions.entry(sid).or_insert_with(Session::new).known = true;
                     self.ctrl(sid, json!({"t": "in"}));
                 } else {
@@ -493,6 +549,7 @@ impl Hub {
     /// Khách nhập mật khẩu
     pub fn unlock(&mut self, password: &str) {
         self.link.password = password.trim().into();
+        self.link.keyed.clear();
         self.prove();
     }
     fn prove(&mut self) {
@@ -501,7 +558,11 @@ impl Hub {
             if self.link.locked.is_empty() { self.link.locked = "need" }
             return;
         }
-        let key = Arc::new(Key::derive(&self.link.password, &self.link.salt));
+        let key = match &self.out.key {
+            Some((k, _)) if self.link.keyed == self.link.salt => k.clone(), // gửi lại: khỏi tính khoá lần nữa
+            _ => Arc::new(Key::derive(&self.link.password, &self.link.salt)),
+        };
+        self.link.keyed = self.link.salt.clone();
         let p = key.proof(self.link.sid);
         self.out.key = Some((key, lock::UP));
         self.link.locked = "";
@@ -513,12 +574,27 @@ impl Hub {
         if let Some(m) = key.open(lock::DOWN, room, &msg) { return Some(m) }
         if zip { return None } // lời chào và lời từ chối trần không nén
         let m: Value = (room == 0).then(|| serde_json::from_slice(&msg).ok()).flatten()?;
-        // đã vào phòng rồi thì lời từ chối không mã hoá là giả: nghe theo sẽ xoá mất khoá và gửi chữ trần
-        (m["t"] == "hello" || m["t"] == "denied" && !self.link.connected).then_some(msg)
+        // đã vào phòng thì "denied" trần là đồ giả: tin nó là mất khoá rồi gửi chữ không mã hoá
+        (m["t"] == "hello" || (!self.link.connected && matches!(m["t"].as_str(), Some("denied" | "later")))).then_some(msg)
     }
     fn on_hello(&mut self, m: &Value) {
-        self.peer_name = m["name"].as_str().map(String::from);
-        match m["lock"].as_str().and_then(lock::unhex) {
+        let room = m["room"].as_str().filter(|r| mesh::valid_mark(r)).unwrap_or("");
+        // đang tự nối lại thì chỉ vào đúng phòng cũ: tên máy trùng nhau là chuyện thường
+        if !self.crew.room.is_empty() && room != self.crew.room {
+            self.link.over = Some("Phòng này không phải phòng cũ");
+            return;
+        }
+        let salt = m["lock"].as_str().and_then(lock::unhex);
+        if self.lost.is_some() && self.link.password.is_empty() && salt.is_some() {
+            self.link.over = Some("Phòng đã đổi khoá");
+            return;
+        }
+        if salt.is_none() && !self.link.password.is_empty() && self.seeking() {
+            self.link.over = Some("Phòng này không khoá như phòng cũ"); // mượn mã phòng: bỏ qua, tìm tiếp
+            return;
+        }
+        self.peer_name = m["name"].as_str().map(mesh::clean_name);
+        match salt {
             Some(salt) => {
                 if self.link.connected && salt == self.link.salt { return } // lời chào tới trễ
                 if self.link.connected { self.lost_room() }
@@ -528,14 +604,21 @@ impl Hub {
                 }
             }
             // vào bằng mật khẩu mà giờ phòng không khoá: có thể là máy khác giả tên, không tự vào
-            None if !self.link.password.is_empty() => self.link.locked = "open",
+            None if !self.link.password.is_empty() => {
+                if self.link.connected { self.lost_room() }
+                self.link.locked = "open";
+            }
             None => self.enter(),
         }
+        if self.crew.room.is_empty() { self.crew.room = room.into() }
     }
     fn enter(&mut self) {
         if std::mem::replace(&mut self.link.connected, true) { return }
         self.link.locked = "";
+        self.link.entered = true;
+        (self.lost, self.told, self.next) = (None, false, None);
         self.send_up(0, json!({"t": "list", "n": 0}).to_string().into_bytes());
+        self.offer();
         self.reopen_rooms();
         self.pump_files();
     }
@@ -583,7 +666,7 @@ impl Hub {
         let c = self.next_conn;
         self.next_conn += 1;
         let r = self.room(id);
-        r.conns.insert(c, Conn { kind, aw: HashSet::new(), synced: false });
+        r.conns.insert(c, Conn { kind, aw: HashSet::new(), synced: false, hole: (0, 0) });
         let states: Vec<_> = r.aw.iter().map(|(k, (clock, s))| (*k, *clock, s.clone())).filter(|(_, _, s)| s != b"null").collect();
         if !states.is_empty() {
             self.send_to(id, c, awareness_msg(&states));
@@ -615,11 +698,18 @@ impl Hub {
     }
     pub fn ws_close(&mut self, id: &str, c: u64) {
         self.remove_conn(id, c);
+        self.close_if_unused(id);
+    }
+    fn close_if_unused(&mut self, id: &str) {
         let Some(r) = self.rooms.get(id) else { return };
+        // Trang tạo bằng [[...]] có thể đóng trước khi chủ kịp xác nhận mở.
+        if self.role != Role::Client || self.link.pending.contains(id) || self.out.has_bulk(self.link.sid, r.hash) { return }
         if !r.conns.values().any(|c| matches!(c.kind, Kind::Ws(_))) {
-            if let Some(up) = self.uplink_of(id) {
-                let hash = room_hash(id);
-                self.remove_conn(id, up);
+            let hash = room_hash(id);
+            let up = self.uplink_of(id);
+            if up.is_some() || self.link.opening.get(&hash).is_some_and(|o| o == id) {
+                self.link.opening.remove(&hash);
+                if let Some(up) = up { self.remove_conn(id, up) }
                 self.send_up(0, json!({"t": "close", "h": hash}).to_string().into_bytes());
             }
         }
@@ -646,10 +736,8 @@ impl Hub {
                 let r = self.rooms.get_mut(id)?;
                 if kind == STEP1 {
                     let sv = StateVector::decode_v1(payload).ok()?;
-                    let (diff, mine) = {
-                        let t = r.doc.transact();
-                        (t.encode_state_as_update_v1(&sv), t.state_vector().encode_v1())
-                    };
+                    let diff = r.doc.transact().encode_state_as_update_v1(&sv);
+                    let mine = ask_vector(&r.doc, &mut r.conns.get_mut(&c)?.hole);
                     let (from_up, busy) = match r.conns.get(&c)?.kind {
                         Kind::Uplink => (true, self.out.has_bulk(self.link.sid, r.hash)),
                         Kind::Ble(sid) => (false, self.out.has_bulk(sid, r.hash)),
@@ -660,6 +748,8 @@ impl Hub {
                     }
                     if !from_up {
                         self.send_to(id, c, sync_msg(STEP1, &mine)); // hỏi ngược lại phần mình còn thiếu
+                    } else if !busy && self.link.pending.remove(id) {
+                        self.close_if_unused(id);
                     }
                 } else {
                     let u = Update::decode_v1(payload).ok()?;
@@ -682,6 +772,9 @@ impl Hub {
                         deltas.clear();
                     }
                     r.dirty |= !deltas.is_empty();
+                    if !deltas.is_empty() && self.link.opening.get(&r.hash).is_some_and(|o| o == id) {
+                        self.link.pending.insert(id.into());
+                    }
                     for d in deltas {
                         self.broadcast(id, sync_msg(UPDATE, &d), c);
                     }
@@ -690,7 +783,7 @@ impl Hub {
             MSG_AWARENESS => {
                 let mut u = get_bytes(&mut b)?;
                 let r = self.rooms.get_mut(id)?;
-                let mut news = false;
+                let (mut news, mut stale) = (false, vec![]);
                 for _ in 0..get_uint(&mut u)? {
                     let (client, clock, state) = (get_uint(&mut u)?, get_uint(&mut u)?, get_bytes(&mut u)?);
                     let conn = r.conns.get_mut(&c)?;
@@ -698,6 +791,8 @@ impl Hub {
                     // trình duyệt dội lại cả con trỏ của người khác: cái nào không mới thì bỏ, đỡ tốn sóng
                     let newer = r.aw.get(&client).is_none_or(|(k, s)| clock > *k || (clock == *k && gone && s != b"null"));
                     if !newer {
+                        // mình tưởng người này đã rời (vừa đổi chủ phòng) mà họ vẫn đây: nhắc họ xưng tên lại với đồng hồ mới
+                        if let Some((k, s)) = r.aw.get(&client).filter(|(_, s)| !gone && s == b"null") { stale.push((client, *k, s.clone())) }
                         continue;
                     }
                     news = true;
@@ -710,6 +805,9 @@ impl Hub {
                 }
                 if news {
                     self.broadcast(id, data.to_vec(), c);
+                }
+                if !stale.is_empty() {
+                    self.send_to(id, c, awareness_msg(&stale));
                 }
             }
             _ => {}
@@ -778,6 +876,7 @@ impl Hub {
             Got::Message { room: FILES, msg, .. } => self.file_piece(&msg),
             Got::Message { id: sid, room, msg, .. } => match self.sessions.get(&sid).and_then(|s| s.rooms.get(&room)).cloned() {
                 Some((name, c)) => self.handle(&name, c, &msg),
+                None if self.sessions.get(&sid).is_some_and(|s| s.refused.contains(&room)) => {}
                 None => self.ctrl(sid, json!({"t": "reset"})), // chủ phòng vừa khởi động lại: bảo khách mở lại
             },
         }
@@ -798,11 +897,22 @@ impl Hub {
             "open" => {
                 let Some(id) = m["room"].as_str().filter(|r| valid_id(r)).map(String::from) else { return };
                 let hash = room_hash(&id);
+                let conflict = self.rooms.iter().any(|(o, r)| *o != id && r.hash == hash && !r.conns.is_empty());
                 if let Some((old, c)) = self.sessions.get_mut(&sid).and_then(|s| s.rooms.remove(&hash)) {
                     self.remove_conn(&old, c);
                 }
+                // mã 16 bit trùng với bài khác đang có máy mở: thư phát chung sẽ ghi lẫn bài nọ vào bài kia
+                if conflict {
+                    crate::log!("Không cho mở {id}: trùng mã với một tài liệu đang mở");
+                    self.sessions.get_mut(&sid).unwrap().refused.insert(hash);
+                    return self.ctrl(sid, json!({"t": "clash", "h": hash, "room": id}));
+                }
+                self.join_in(sid);
+                self.ctrl(sid, json!({"t": "opened", "room": id}));
                 let c = self.add_conn(&id, Kind::Ble(sid));
-                self.sessions.get_mut(&sid).unwrap().rooms.insert(hash, (id, c));
+                let s = self.sessions.get_mut(&sid).unwrap();
+                s.refused.remove(&hash);
+                s.rooms.insert(hash, (id, c));
             }
             "close" => {
                 let h = m["h"].as_u64().unwrap_or(0) as u16;
@@ -811,6 +921,7 @@ impl Hub {
                 }
             }
             "list" => {
+                self.join_in(sid);
                 let docs = json!(self.local_docs());
                 // khách gửi kèm mã kiểm của danh sách đang có; chưa đổi gì thì khỏi gửi lại cho đỡ tốn sóng
                 if m["h"].as_u64() != Some(list_hash(&docs)) {
@@ -829,7 +940,26 @@ impl Hub {
                 let docs = self.search(m["q"].as_str().unwrap_or(""));
                 self.ctrl(sid, json!({"t": "find", "n": m["n"], "docs": docs}));
             }
-            "ping" => self.ctrl(sid, json!({"t": "pong"})),
+            "ping" => {
+                let offered = self.sessions.get(&sid).is_some_and(|s| s.heir.is_some());
+                self.ctrl(sid, json!({"t": "pong", "heir": offered}));
+                if m["h"].as_u64().is_some_and(|h| h != self.crew_sent) { self.send_crew(sid) } // thư lần trước đã rơi
+            }
+            // khách khai là giữ phòng tiếp được. Tới được đây nghĩa là đã chứng minh mật khẩu (xem unseal)
+            "heir" => {
+                let Some(who) = Who::read(&m["id"], &m["name"]).filter(|w| w.id != self.me.id) else { return };
+                self.join_in(sid);
+                for s in self.sessions.values_mut().filter(|s| s.heir.as_ref().is_some_and(|h| h.id == who.id)) { s.heir = None } // phiên cũ của cùng máy
+                self.sessions.get_mut(&sid).unwrap().heir = Some(who);
+            }
+            // một chủ phòng khác của cùng phòng hỏi thăm, rồi báo nếu bên này phải nhường
+            "heirq" => self.send_crew(sid),
+            "heirmeet" => {
+                let term = m["term"].as_u64().and_then(|t| u32::try_from(t).ok());
+                if let (Some(term), Some(who)) = (term, Who::read(&m["id"], &m["name"])) {
+                    if mesh::wins((term, &who.id), (self.crew.term, &self.me.id)) { self.yield_to = Some(who) }
+                }
+            }
             "slow" => self.slow_down(),
             "miss" => {
                 self.slow_down();
@@ -844,6 +974,139 @@ impl Hub {
             _ => {}
         }
     }
+    // ---------------------------------------------------------------- ai giữ phòng tiếp
+    /// Chủ phòng mở phòng. Mở lại trong vòng nửa ngày thì vẫn là phòng cũ (cùng mã), để bạn cũ tự nối lại, và nếu máy khác
+    /// đang giữ phòng thay thì hai phòng nhận ra nhau mà nhập làm một.
+    pub fn open_room(&mut self, password: &str) {
+        self.lock_room(password);
+        let old = || {
+            let f = self.dir.join(".app").join("phong.json");
+            let fresh = std::fs::metadata(&f).ok()?.modified().ok()?.elapsed().is_ok_and(|t| t < Duration::from_secs(12 * 3600));
+            let v: Value = serde_json::from_slice(&std::fs::read(&f).ok().filter(|_| fresh)?).ok()?;
+            Some((v["room"].as_str().filter(|r| mesh::valid_mark(r))?.to_string(), u32::try_from(v["term"].as_u64()?).ok()?))
+        };
+        let old = old();
+        self.resumed = old.is_some();
+        let (room, term) = old.unwrap_or_else(|| (mesh::new_mark(), mesh::FIRST_TERM));
+        self.crew = Crew { room, term, host: self.me.clone(), heirs: vec![] };
+    }
+    fn note_room(&mut self) {
+        let now = (self.crew.room.clone(), self.crew.term);
+        if now == self.noted || now.0.is_empty() { return }
+        let dir = self.dir.join(".app");
+        let r = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("phong.json"), json!({"room": now.0, "term": now.1}).to_string()));
+        if let Err(e) = r { crate::log!("Không ghi được mã phòng: {e}") }
+        self.noted = now;
+    }
+    /// Phiên này thật sự vào phòng (không chỉ hỏi thăm)
+    fn join_in(&mut self, sid: u16) {
+        let Some(s) = self.sessions.get_mut(&sid).filter(|s| s.joined == 0) else { return };
+        self.joins += 1;
+        s.joined = self.joins;
+        self.crew.term = mesh::joined_term(self.crew.term);
+    }
+    fn members(&self) -> impl Iterator<Item = (&u16, &Session)> {
+        self.sessions.iter().filter(|(_, s)| s.joined > 0 && (s.known || self.lock.is_none()))
+    }
+    /// Cập nhật danh sách máy giữ phòng tiếp: ai vào trước đứng trước
+    fn count_crew(&mut self) -> u64 {
+        let mut list: Vec<_> = self.members().filter_map(|(_, s)| Some((s.joined, s.heir.clone()?))).collect();
+        list.sort_by_key(|x| x.0);
+        self.crew.heirs = list.into_iter().map(|x| x.1).collect();
+        crew_mark(&self.crew)
+    }
+    fn send_crew(&mut self, sid: u16) {
+        self.count_crew();
+        let m = self.crew.to_json();
+        self.ctrl(sid, m);
+    }
+    /// Khách khai với chủ phòng: máy này giữ phòng tiếp được (không thì chỉ hỏi danh sách)
+    fn offer(&mut self) {
+        let m = if self.can_host { json!({"t": "heir", "id": self.me.id, "name": self.me.name}) } else { json!({"t": "heirq"}) };
+        self.send_up(0, m.to_string().into_bytes());
+    }
+    fn on_crew(&mut self, m: &Value) {
+        let Some(c) = Crew::read(m).filter(|c| c.room == self.crew.room) else { return };
+        let old = std::mem::replace(&mut self.crew, c);
+        let new = self.crew.host.name.clone();
+        if old.host.id == self.me.id { self.tell(old.host.name, new, "back") }
+        else if !old.host.id.is_empty() && old.host.id != self.crew.host.id { self.tell(old.host.name, new, "they") }
+    }
+    fn tell(&mut self, from: String, to: String, how: &'static str) {
+        crate::log!("Giữ phòng: {from:?} -> {to:?} ({how})");
+        self.moved = Moved { n: self.moved.n + 1, from, to, how };
+    }
+    /// Đang lạc chủ phòng và biết có máy khác có thể giữ phòng
+    fn seeking(&self) -> bool {
+        self.lost.is_some() && !self.crew.heirs.is_empty()
+    }
+    /// Tên các máy có thể đang giữ phòng này, nên thử trước thì đứng trước
+    pub fn wanted(&self) -> Vec<String> {
+        let all = self.next.iter().chain([&self.crew.host]).chain(&self.crew.heirs);
+        all.filter(|w| w.id != self.me.id).map(|w| w.name.clone()).chain(self.peer_name.clone()).filter(|n| !n.is_empty()).collect()
+    }
+    pub fn has_room_mark(&self) -> bool {
+        !self.crew.room.is_empty()
+    }
+    pub fn has_heirs(&self) -> bool {
+        !self.crew.heirs.is_empty()
+    }
+    /// Tới lượt máy này lên giữ phòng chưa
+    pub fn my_turn(&self) -> bool {
+        self.role == Role::Client && self.can_host && self.lost.is_some_and(|t| self.crew.due(&self.me.id, t.elapsed(), self.told))
+    }
+    /// Khách lên làm chủ phòng: cùng mã phòng, cùng mật khẩu. Cửa sổ soạn thảo vẫn nối với app nên người đang gõ không thấy gì.
+    pub fn lead(&mut self) {
+        let (pw, old, lost) = (std::mem::take(&mut self.link.password), std::mem::take(&mut self.crew), self.lost);
+        self.set_role(Role::Host, "starting");
+        self.lock_room(&pw);
+        self.crew = Crew { room: old.room.clone(), term: mesh::heir_term(old.term), host: self.me.clone(), heirs: vec![] };
+        self.before = Some((old, lost.unwrap_or_else(Instant::now)));
+    }
+    /// Vừa lên thay, chưa phát được
+    pub fn rising(&self) -> bool {
+        self.before.is_some()
+    }
+    /// Chủ phòng thành khách của cùng phòng: nhường cho `yield_to`, hoặc lên thay mà máy này không phát được
+    pub fn follow(&mut self) {
+        let (pw, next) = (std::mem::take(&mut self.room_pw), self.yield_to.take());
+        let (crew, lost) = match self.before.take() {
+            Some(b) if next.is_none() => b,
+            _ => {
+                self.count_crew();
+                let mut c = self.crew.clone();
+                c.heirs.push(self.me.clone()); // tìm mãi không thấy ai thì lại tự mở
+                (c, Instant::now())
+            }
+        };
+        self.set_role(Role::Client, "starting");
+        self.link.password = pw;
+        (self.crew, self.lost, self.next) = (crew, Some(lost), next);
+    }
+    /// Báo cho mọi người trước khi đóng phòng. `to` = đang nhường cho máy này; trống = máy đầu danh sách lên thay
+    pub fn farewell(&mut self) {
+        let to = self.yield_to.as_ref().map(|w| json!([w.id, w.name]));
+        for sid in self.members().map(|(k, _)| *k).collect::<Vec<_>>() {
+            self.ctrl(sid, json!({"t": "heirgo", "to": to}));
+        }
+    }
+    /// Có thể đang có máy khác giữ cùng phòng này: bao lâu đi dò một lần? Phòng mới tinh thì khỏi.
+    pub fn look_gap(&self) -> Option<Duration> {
+        if self.role != Role::Host || self.ble != "on" || self.crew.room.is_empty() { return None }
+        let promoted = self.crew.term != mesh::FIRST_TERM;
+        match self.members().next().is_none() {
+            // đang một mình thì dò không phiền ai; lâu quá không thấy thì thưa dần
+            true if promoted || self.resumed || self.joins > 0 => Some(Duration::from_secs(if self.alone.elapsed() < Duration::from_secs(300) { 8 } else { 60 })),
+            // đang có khách: quét và nối làm sóng của phòng khựng một nhịp, nên thưa thôi
+            false if promoted => Some(Duration::from_secs(60)),
+            _ => None,
+        }
+    }
+    /// Phòng này dưới mắt một chủ phòng đi dò: (phòng, mật khẩu)
+    pub fn claim(&self) -> (Crew, String) {
+        (self.crew.clone(), self.room_pw.clone())
+    }
+
     /// khách báo mất mẩu: phát chậm lại một chút
     fn slow_down(&mut self) {
         self.gap = (self.gap * 5 / 4 + Duration::from_millis(1)).min(Duration::from_millis(30));
@@ -879,6 +1142,8 @@ impl Hub {
         self.link.connected = false;
         self.link.salt.clear();
         self.link.locked = "";
+        (self.link.over, self.link.entered) = (None, false);
+        self.link.clash.clear();
         self.out.key = None;
         self.link.last_rx = Some(Instant::now());
         self.link.chunk = mtu.map_or(CHUNK_DEFAULT, |m| chunk_for(m as usize));
@@ -891,12 +1156,15 @@ impl Hub {
         self.plain(self.link.sid, json!({"t": "hello", "mtu": mtu}));
     }
     pub fn link_down(&mut self) {
+        if std::mem::take(&mut self.link.entered) { self.lost = Some(Instant::now()) }
         self.link.up = false;
         self.lost_room();
     }
     fn lost_room(&mut self) {
         self.speed.fail("Mất kết nối trong lúc đo. Thử lại sau.");
         self.link.connected = false;
+        self.link.opening.clear();
+        self.link.pending.clear();
         self.link.waiters.clear();
         self.files.cut();
         self.out.clear();
@@ -913,27 +1181,42 @@ impl Hub {
             if let Some(c) = self.uplink_of(&id) {
                 self.remove_conn(&id, c);
             }
-            if self.rooms[&id].conns.values().any(|c| matches!(c.kind, Kind::Ws(_))) {
+            if self.link.pending.contains(&id) || self.rooms[&id].conns.values().any(|c| matches!(c.kind, Kind::Ws(_))) {
                 self.uplink_open(&id);
             }
         }
     }
     fn uplink_open(&mut self, id: &str) {
-        if self.role != Role::Client || !self.link.connected || self.uplink_of(id).is_some() {
+        if self.role != Role::Client || !self.link.connected || self.uplink_of(id).is_some() || self.link.clash.contains(id) {
             return;
         }
+        let hash = room_hash(id);
+        if self.by_hash(hash).is_some() || self.link.opening.get(&hash).is_some_and(|o| o != id) { return } // trùng mã 16 bit với bài đang mở: để trên máy này, tick sẽ thử lại
         self.send_up(0, json!({"t": "open", "room": id}).to_string().into_bytes());
-        self.add_conn(id, Kind::Uplink);
-        self.send_step1(id);
+        self.link.opening.insert(hash, id.into());
     }
     fn send_step1(&mut self, id: &str) {
-        let Some(r) = self.rooms.get(id) else { return };
-        let (hash, sv) = (r.hash, r.doc.transact().state_vector().encode_v1());
+        let (Some(c), Some(r)) = (self.uplink_of(id), self.rooms.get_mut(id)) else { return };
+        let Some(conn) = r.conns.get_mut(&c) else { return };
+        let (hash, sv) = (r.hash, ask_vector(&r.doc, &mut conn.hole));
         self.send_up(hash, sync_msg(STEP1, &sv));
     }
     pub fn link_silent(&self) -> bool {
         self.link.last_rx.is_some_and(|t| t.elapsed() > Duration::from_secs(16))
     }
+    /// Phải bỏ đường nối đang có? Vì sao
+    pub fn link_over(&self) -> Option<&'static str> {
+        self.link.over
+    }
+    /// Vừa rồi có vào được phòng qua đường nối này không
+    pub fn got_in(&self) -> bool {
+        self.link.entered || self.link.connected
+    }
+    /// Không còn gì chờ phát
+    pub fn idle(&self) -> bool {
+        self.out.is_empty()
+    }
+    /// Chữ đang chờ phải được gửi hết trước đó (xem ble::drain): ở đây bỏ phần còn lại
     pub fn say_bye(&mut self) {
         self.out.clear();
         self.files.cut();
@@ -969,19 +1252,47 @@ impl Hub {
             Got::Message { room: 0, msg, .. } => {
                 let Ok(m) = serde_json::from_slice::<Value>(&msg) else { return };
                 match m["t"].as_str().unwrap_or("") {
-                    "reset" => self.reopen_rooms(),
+                    "hello" => self.on_hello(&m),
+                    // có khoá tức là thư này đã giải mã được (xem unseal_link): chủ phòng thật, biết mật khẩu
+                    "in" if self.out.key.is_some() => self.enter(),
+                    "denied" if self.link.connected || self.out.key.is_none() || self.link.salt.is_empty() => {}
+                    "denied" if self.seeking() => self.link.over = Some("Phòng này không nhận mật khẩu cũ"), // giữ mật khẩu, tìm tiếp
+                    "denied" => {
+                        self.link.password.clear();
+                        self.out.key = None;
+                        self.link.locked = "wrong";
+                    }
+                    _ if !self.link.connected => {} // "later": mật khẩu chưa được xét, tick sẽ gửi lại
+                    "reset" => {
+                        self.offer(); // chủ phòng vừa mở lại, chưa biết mình
+                        self.reopen_rooms()
+                    }
+                    "opened" | "clash" => {
+                        let Some(name) = m["room"].as_str().filter(|s| valid_id(s)) else { return };
+                        let hash = room_hash(name);
+                        if self.link.opening.get(&hash).is_none_or(|o| o != name) { return }
+                        self.link.opening.remove(&hash);
+                        if m["t"] == "opened" {
+                            self.add_conn(name, Kind::Uplink);
+                            self.send_step1(name);
+                        } else {
+                            crate::log!("Chủ phòng không mở được {name}: trùng mã với tài liệu khác");
+                            self.link.pending.remove(name);
+                            self.link.clash.insert(name.into());
+                        }
+                    }
+                    "pong" if self.can_host && m["heir"] == false => self.offer(),
+                    "heirs" => self.on_crew(&m),
+                    "heirgo" => {
+                        self.next = Who::read(&m["to"][0], &m["to"][1]);
+                        self.told = self.next.is_none();
+                        self.link.over = Some("Chủ phòng đã rời");
+                    }
                     "miss" => self.resend(sid, &m),
                     "gone" => {
                         if let Some((name, _)) = self.inbox.give_up(0, m["m"].as_u64().unwrap_or(0) as u16).and_then(|r| self.by_hash(r)) {
                             self.send_step1(&name);
                         }
-                    }
-                    "hello" => self.on_hello(&m),
-                    "in" if self.out.key.is_some() => self.enter(), // chỉ có nghĩa khi thư đã mở được bằng khoá
-                    "denied" if !self.link.connected && self.out.key.is_some() && !self.link.salt.is_empty() => {
-                        self.link.password.clear();
-                        self.out.key = None;
-                        self.link.locked = "wrong";
                     }
                     "list" => self.link.docs = m["docs"].as_array().cloned().unwrap_or_default(),
                     "del" | "meta" | "find" => {
@@ -1163,7 +1474,7 @@ impl Hub {
             self.save_all();
         }
         self.speed_tick();
-        self.rooms.retain(|_, r| !r.conns.is_empty() || r.dirty || r.idle_since.elapsed() < Duration::from_secs(60));
+        self.rooms.retain(|id, r| !r.conns.is_empty() || r.dirty || self.link.pending.contains(id) || r.idle_since.elapsed() < Duration::from_secs(60));
         for (from, mid, ranges) in self.inbox.stalled() {
             let m = json!({"t": "miss", "m": mid, "r": ranges});
             let to = if self.role == Role::Client { self.link.sid } else { from };
@@ -1175,6 +1486,15 @@ impl Hub {
             }
             if self.sessions.is_empty() {
                 self.out.clear();
+            }
+            let mark = self.count_crew();
+            if std::mem::replace(&mut self.crew_sent, mark) != mark {
+                for sid in self.members().map(|(k, _)| *k).collect::<Vec<_>>() { self.send_crew(sid) }
+            }
+            if self.members().next().is_some() { self.alone = Instant::now() }
+            if self.ble == "on" {
+                self.note_room();
+                if let Some((old, _)) = self.before.take() { self.tell(old.host.name, self.me.name.clone(), "me") }
             }
             if n.is_multiple_of(30) {
                 self.gap = (self.gap * 4 / 5).max(self.base_gap);
@@ -1188,8 +1508,9 @@ impl Hub {
         if self.role == Role::Client && self.link.connected && n.is_multiple_of(3) && !busy {
             let receiving = self.files.air.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
             for id in self.rooms.keys().cloned().collect::<Vec<_>>() {
+                self.close_if_unused(&id);
                 let Some(c) = self.uplink_of(&id) else { continue };
-                if receiving || n.is_multiple_of(15) || !self.rooms[&id].conns[&c].synced {
+                if self.link.pending.contains(&id) || receiving || n.is_multiple_of(15) || !self.rooms[&id].conns[&c].synced {
                     self.send_step1(&id);
                 }
             }
@@ -1200,7 +1521,12 @@ impl Hub {
             if self.out.key.is_some() { self.prove() } // lời xin vào có thể đã rơi
         }
         if self.role == Role::Client && self.link.connected && n.is_multiple_of(5) {
-            self.send_up(0, br#"{"t":"ping"}"#.to_vec());
+            self.send_up(0, json!({"t": "ping", "h": crew_mark(&self.crew)}).to_string().into_bytes());
+            // bài bị trùng mã lúc trước: bài kia có thể đã đóng
+            if n.is_multiple_of(30) { self.link.clash.clear() }
+            for id in self.rooms.iter().filter(|(id, r)| self.link.pending.contains(*id) || r.conns.values().any(|c| matches!(c.kind, Kind::Ws(_)))).map(|(k, _)| k.clone()).collect::<Vec<_>>() {
+                self.uplink_open(&id);
+            }
             if self.list_wanted.is_some_and(|t| t.elapsed() < Duration::from_secs(16)) {
                 let h = list_hash(&json!(self.link.docs));
                 self.send_up(0, json!({"t": "list", "n": 0, "h": h}).to_string().into_bytes());
@@ -1220,6 +1546,11 @@ impl Hub {
         self.files.cut();
         self.inbox.clear();
         self.link = Link::default();
+        self.crew = Crew::default();
+        self.room_pw.clear();
+        (self.before, self.next, self.yield_to, self.lost, self.told) = (None, None, None, None, false);
+        (self.joins, self.resumed, self.alone, self.crew_sent) = (0, false, Instant::now(), 0);
+        self.noted = Default::default();
         self.lock = None;
         self.out.key = None;
         self.speed = Speed::default();
@@ -1236,8 +1567,9 @@ impl Hub {
         let quiet = self.speed.busy(); // đang đo thì đừng báo là đang gửi ảnh
         json!({
             "role": match self.role { Role::None => "none", Role::Host => "host", Role::Client => "client" },
-            "ble": self.ble, "error": self.error, "room": self.peer_name, "peers": self.sessions.values().filter(|s| s.known || self.lock.is_none()).count(),
+            "ble": self.ble, "error": self.error, "room": self.peer_name, "peers": self.members().count(),
             "connected": self.link.connected, "locked": self.link.locked, "lock": self.out.key.is_some(),
+            "moved": (self.moved.n > 0).then(|| json!({"n": self.moved.n, "from": self.moved.from, "to": self.moved.to, "how": self.moved.how})),
             "tx": p(self.out.progress.filter(|_| !quiet)),
             "rx": p(self.inbox.progress().filter(|_| !quiet)),
             "speed": speed, "measure": measure, "chunk": if self.role == Role::Client { self.link.chunk } else { 0 },
@@ -1249,6 +1581,19 @@ impl Hub {
 fn plain_of(room: u16, msg: Vec<u8>, zipped: bool) -> Option<Vec<u8>> {
     if zipped { zip::inflate(&msg, message_limit(room)) } else { Some(msg) }
 }
+/// Vector trạng thái để hỏi phần còn thiếu. Một cập nhật mất hẳn cùng người viết ra nó để lại lỗ hổng, và phần chênh tính
+/// theo vector có lỗ hổng bị thiếu (giả lập lưới bắt được): hỏi lần hai mà lỗ hổng vẫn y nguyên thì xin trọn bản, một lần.
+fn ask_vector(doc: &Doc, hole: &mut (u32, u8)) -> Vec<u8> {
+    let t = doc.transact();
+    let Some(p) = t.store().pending_update() else {
+        *hole = (0, 0);
+        return t.state_vector().encode_v1();
+    };
+    let mark = p.missing.iter().fold(1u32, |h, (c, k)| h ^ crc32fast::hash(format!("{c}:{k}").as_bytes()));
+    *hole = if hole.0 == mark { (mark, hole.1.saturating_add(1)) } else { (mark, 0) };
+    if hole.1 == 1 { StateVector::default() } else { t.state_vector() }.encode_v1()
+}
+
 fn awareness_msg(states: &[(u64, u64, Vec<u8>)]) -> Vec<u8> {
     let mut u = vec![];
     put_uint(&mut u, states.len() as u64);
@@ -1403,6 +1748,241 @@ mod tests {
         a.link_up(None);
         air(&mut h, &mut [&mut a, &mut b], |_| false);
         assert_eq!((a.link.connected, a.link.locked), (false, "open"));
+    }
+
+    fn opened(name: &str, password: &str) -> Hub {
+        let mut h = hub(name);
+        h.set_role(Role::Host, "on");
+        h.open_room(password);
+        h
+    }
+    fn joins(name: &str, h: &mut Hub, password: &str) -> Hub {
+        let mut a = hub(name);
+        a.can_host = true;
+        join(&mut a);
+        a.unlock(password);
+        air(h, &mut [&mut a], |_| false);
+        assert!(a.link.connected);
+        a
+    }
+    /// Chủ phòng giả: gửi thẳng một thư không mã hoá xuống khách
+    fn forged(a: &mut Hub, m: Value) {
+        let mut o = Outbox::default();
+        o.push_plain(a.link.sid, m.to_string().into_bytes());
+        while let Some(c) = o.next_chunk(180) { a.link_chunk(&c) }
+    }
+
+    #[test]
+    fn forged_handshake_words_are_ignored() {
+        let mut h = opened("CHU", "mật khẩu");
+        let mut a = joins("A", &mut h, "mật khẩu");
+        let ua = ui(&mut a, "r");
+        air(&mut h, &mut [&mut a], |_| false);
+        // đã vào phòng: "denied" trần không được làm mất khoá
+        forged(&mut a, json!({"t": "denied"}));
+        assert!(a.link.connected && a.out.key.is_some() && !a.link.password.is_empty());
+        typed(&mut a, "r", &ua, "chuyện riêng");
+        let mut seen: Vec<u8> = vec![];
+        while let Some(c) = a.next_chunk() { seen.extend(&c); h.host_chunk(&c) }
+        assert!(!seen.windows(6).any(|w| w == "riêng".as_bytes()));
+        assert_eq!(text(&mut h, "r"), "chuyện riêng");
+        // nhớ mật khẩu, nối lại, chủ giả bảo "in" khi chưa trao khoá: không vào
+        a.link_up(None);
+        forged(&mut a, json!({"t": "denied"}));
+        assert!(!a.link.password.is_empty());
+        forged(&mut a, json!({"t": "in"}));
+        assert!(!a.link.connected);
+        forged(&mut a, json!({"t": "list", "docs": [{"id": "gia"}]}));
+        assert!(a.link.docs.iter().all(|d| d["id"] != "gia"));
+        let mut b = hub("B");
+        join(&mut b);
+        forged(&mut b, json!({"t": "in"}));
+        assert!(!b.link.connected);
+    }
+
+    #[test]
+    fn right_password_while_waiting_is_not_wrong() {
+        let mut h = opened("CHU", "đúng rồi");
+        let (mut a, mut b) = (hub("A"), hub("B"));
+        join(&mut a);
+        join(&mut b);
+        a.unlock("sai bét");
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!(a.link.locked, "wrong");
+        assert!(h.next_try > Instant::now());
+        b.unlock("đúng rồi");
+        // Bản debug có thể mất hơn một giây để dẫn xuất khoá. Đặt lại mốc ngay trước khi giao thư.
+        h.next_try = Instant::now() + Duration::from_secs(1);
+        let until = h.next_try;
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!((b.link.connected, b.link.locked, b.link.password.as_str()), (false, "", "đúng rồi"));
+        assert_eq!(h.next_try, until); // thử trong lúc chờ không kéo dài hạn
+        h.next_try = Instant::now();
+        b.tick(3); // tự thử lại
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert!(b.link.connected);
+    }
+
+    #[test]
+    fn page_closed_before_open_reply_reaches_host() {
+        for password in ["", "nhóm học"] {
+            let mut h = opened("CHU", password);
+            let mut a = joins("A", &mut h, password);
+            let id = "tichphan";
+            let u = ui(&mut a, id);
+            typed(&mut a, id, &u, "Tích phân");
+            a.ws_close(id, u.conn);
+            // Sóng tốt hoặc mất lời xác nhận mở đầu tiên.
+            air(&mut h, &mut [&mut a], |n| !password.is_empty() && n == 2);
+            for n in 1..=6 {
+                a.tick(n);
+                air(&mut h, &mut [&mut a], |_| false);
+            }
+            assert_eq!(text(&mut h, id), "Tích phân");
+            assert_eq!(h.online(id), 0);
+            assert!(a.uplink_of(id).is_none() && a.link.pending.is_empty());
+        }
+    }
+
+    #[test]
+    fn documents_with_the_same_hash_do_not_mix() {
+        // tìm hai mã tài liệu trùng room_hash
+        let mut seen = HashMap::new();
+        let (x, y) = (0..).find_map(|n| { let id = format!("bai-{n}"); seen.insert(room_hash(&id), id.clone()).map(|o| (o, id)) }).unwrap();
+        let mut h = opened("CHU", "");
+        let (mut a, mut b) = (joins("A", &mut h, ""), joins("B", &mut h, ""));
+        let ua = ui(&mut a, &x);
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        let ub = ui(&mut b, &y);
+        let uh = ui(&mut h, &x);
+        typed(&mut h, &x, &uh, "bài của A");
+        while let Some(c) = h.next_chunk() { a.link_chunk(&c); b.link_chunk(&c) }
+        assert_eq!(text(&mut b, &y), ""); // chưa nhận từ chối, cũng không nhận phát chung
+        h.ws_close(&x, uh.conn);
+        air(&mut h, &mut [&mut a, &mut b], |_| false); // air() hoảng nếu có vòng reset
+        typed(&mut b, &y, &ub, "bài của B");
+        for n in 1..=15 { a.tick(n); b.tick(n); air(&mut h, &mut [&mut a, &mut b], |_| false); }
+        assert_eq!((text(&mut a, &x), text(&mut h, &x)), ("bài của A".into(), "bài của A".into()));
+        assert_eq!((text(&mut b, &y), text(&mut h, &y)), ("bài của B".into(), String::new()));
+        // cùng một máy mở cả hai: bài sau chờ, không mở đường thứ hai
+        let _ua2 = ui(&mut a, &y);
+        assert!(a.uplink_of(&y).is_none());
+        a.ws_close(&y, _ua2.conn);
+        // A đóng bài của mình thì tới lượt B
+        a.ws_close(&x, ua.conn);
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        for n in 16..=35 { b.tick(n); air(&mut h, &mut [&mut a, &mut b], |_| false); }
+        assert_eq!(text(&mut h, &y), "bài của B");
+    }
+
+    #[test]
+    fn heirs_are_proven_members_in_order() {
+        let mut h = opened("CHU", "mật khẩu");
+        let (mut a, mut b) = (joins("MAY\nA", &mut h, "mật khẩu"), joins("B", &mut h, "mật khẩu"));
+        // người ngoài chưa có mật khẩu tự khai, kể cả bằng thư trần
+        let mut x = hub("X");
+        x.can_host = true;
+        join(&mut x);
+        air(&mut h, &mut [&mut a, &mut b, &mut x], |_| false);
+        x.link.connected = true;
+        x.offer();
+        air(&mut h, &mut [&mut a, &mut b, &mut x], |_| false);
+        h.tick(1);
+        air(&mut h, &mut [&mut a, &mut b, &mut x], |_| false);
+        let names = |h: &Hub| h.crew.heirs.iter().map(|w| w.name.clone()).collect::<Vec<_>>();
+        assert_eq!((names(&h), names(&a), names(&b), names(&x)), (vec!["MAYA".into(), "B".into()], vec!["MAYA".into(), "B".into()], vec!["MAYA".into(), "B".into()], vec![]));
+        assert_eq!(a.crew.room, h.crew.room);
+        // không đổi thì không gửi lại
+        h.tick(2);
+        assert!(h.out.is_empty());
+        // thư danh sách rơi mất: nhịp hỏi thăm làm chủ phòng gửi lại
+        b.crew.heirs.clear();
+        b.tick(5);
+        air(&mut h, &mut [&mut a, &mut b, &mut x], |_| false);
+        assert_eq!(names(&b).len(), 2);
+    }
+
+    #[test]
+    fn heir_takes_over_and_the_old_host_yields() {
+        let mut h = opened("CHU", "mật khẩu");
+        let (mut a, mut b) = (joins("A", &mut h, "mật khẩu"), joins("B", &mut h, "mật khẩu"));
+        let (ua, ub) = (ui(&mut a, "r"), ui(&mut b, "r"));
+        h.tick(1);
+        typed(&mut a, "r", &ua, "trước. ");
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        h.farewell();
+        while let Some(c) = h.next_chunk() { a.link_chunk(&c); b.link_chunk(&c) }
+        assert!(a.link_over().is_some() && b.link_over().is_some());
+        for k in [&mut a, &mut b] { k.link_down() }
+        assert!(a.my_turn() && !b.my_turn()); // có báo trước: máy đầu lên ngay, máy sau đợi
+        typed(&mut a, "r", &ua, "A gõ lúc không có chủ. ");
+        typed(&mut b, "r", &ub, "B cũng vậy. ");
+        a.lead();
+        a.ble = "on";
+        a.tick(1);
+        assert_eq!((a.status()["role"].as_str(), a.status()["moved"]["how"].as_str()), (Some("host"), Some("me")));
+        // B ghé nhầm phòng người khác trùng tên: không vào, không mất mật khẩu
+        let mut z = opened("A", "mật khẩu");
+        b.link_up(None);
+        air(&mut z, &mut [&mut b], |_| false);
+        assert!(b.link_over().is_some() && !b.link.connected && z.members().count() == 0);
+        b.link_down();
+        b.link_up(None);
+        air(&mut a, &mut [&mut b], |_| false);
+        a.tick(2);
+        air(&mut a, &mut [&mut b], |_| false);
+        assert!(b.link.connected);
+        assert_eq!((b.moved.how, b.moved.from.as_str(), b.moved.to.as_str()), ("they", "CHU", "A"));
+        let t = text(&mut a, "r");
+        assert!(["trước", "A gõ", "B cũng"].iter().all(|w| t.contains(w)), "{t}");
+        assert_eq!(t, text(&mut b, "r"));
+        // chủ cũ còn giữ phòng (chỉ bị lạc sóng): so nhiệm kỳ thì phải nhường, rồi vào lại làm khách với đúng mật khẩu
+        let uh = ui(&mut h, "r");
+        typed(&mut h, "r", &uh, "chủ cũ gõ một mình. ");
+        assert!(mesh::wins((a.crew.term, &a.me.id), (h.crew.term, &h.me.id)));
+        h.yield_to = Some(a.me.clone());
+        h.follow();
+        assert_eq!(h.wanted()[0], "A");
+        h.link_up(None);
+        air(&mut a, &mut [&mut h, &mut b], |_| false);
+        a.tick(3);
+        air(&mut a, &mut [&mut h, &mut b], |_| false);
+        assert_eq!((h.link.connected, h.moved.how), (true, "back"));
+        let t = text(&mut a, "r");
+        assert!(t.contains("chủ cũ gõ"));
+        assert_eq!((t.clone(), t), (text(&mut b, "r"), text(&mut h, "r")));
+        assert_eq!(a.crew.heirs.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["B"]); // h trong test này không phát được
+        // rời phòng chủ động: quên hết, không bao giờ tự lên
+        b.set_role(Role::None, "off");
+        assert!(!b.my_turn() && b.crew == Crew::default());
+    }
+
+    #[test]
+    fn leaving_flushes_what_was_just_typed() {
+        let mut h = opened("CHU", "");
+        let mut a = joins("A", &mut h, "");
+        let ua = ui(&mut a, "r");
+        air(&mut h, &mut [&mut a], |_| false);
+        typed(&mut a, "r", &ua, "chữ cuối cùng");
+        assert!(!a.idle());
+        while !a.idle() { let c = a.next_chunk().unwrap(); h.host_chunk(&c) } // như ble::drain
+        a.say_bye();
+        while let Some(c) = a.next_chunk() { h.host_chunk(&c) }
+        assert_eq!((text(&mut h, "r").as_str(), h.peers()), ("chữ cuối cùng", 0));
+    }
+
+    #[test]
+    fn room_keeps_its_mark_when_reopened() {
+        let mut h = opened("CHU", "");
+        h.tick(1);
+        let mark = h.crew.room.clone();
+        h.set_role(Role::None, "off");
+        assert!(h.crew.room.is_empty());
+        let mut again = Hub::new(h.dir.clone(), "CHU".into()).unwrap();
+        again.set_role(Role::Host, "on");
+        again.open_room("");
+        assert!(again.crew.room == mark && again.look_gap().is_some());
+        assert!(opened("CHU", "").look_gap().is_none());
     }
 
     #[test]

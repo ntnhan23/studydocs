@@ -34,6 +34,7 @@ export function roomState (s) {
   if (s.role === 'client') {
     const n = lib.people().length
     if (s.connected) return { cls: 'ok', short: n ? t('{n} bạn trong phòng', { n }) : t('đã vào phòng'), text: t('Đã vào phòng của {name}', { name: s.room || t('chủ phòng') }) }
+    if (s.pickHost) return { cls: 'bad', short: t('Chọn máy giữ phòng'), text: s.wrongRoom ? t('Máy đã chọn không giữ phòng cũ. Hãy chọn lại.') : t('Vào Phòng học và bấm “Chọn máy giữ phòng” để nối lại qua Bluetooth.') }
     if (s.locked === 'need') return { cls: '', short: t('cần mật khẩu'), text: t('Phòng của {name} có khoá. Nhập mật khẩu để vào.', { name: s.room || t('chủ phòng') }) }
     if (s.locked === 'wrong') return { cls: 'bad', short: t('sai mật khẩu'), text: t('Sai mật khẩu. Hỏi lại chủ phòng rồi nhập lần nữa.') }
     if (s.locked === 'open') return { cls: 'bad', short: t('phòng mất khoá'), text: t('Phòng này vừa nãy có mật khẩu, giờ thì không. Hỏi chủ phòng xem có đúng là họ mở lại không, rồi rời phòng và vào lại.') }
@@ -385,7 +386,7 @@ function renderRoom () {
     const box = $('#people-list'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
     drawSpeed(s)
     $('#room-lock').hidden = !s.lock || (s.role === 'client' && !s.connected)
-    const key = [s.role, net.mode, s.connected, s.locked === 'need' || s.locked === 'wrong'].join()
+    const key = [s.role, net.mode, s.connected, s.pickHost, s.locked === 'need' || s.locked === 'wrong'].join()
     if (key === lastKey) return
     lastKey = key
     if (s.role === 'none') {
@@ -394,7 +395,7 @@ function renderRoom () {
         : `<button class="btn primary" data-a="host">${t('Tạo phòng')}</button><button class="btn" data-a="scan">${t('Vào phòng')}</button>`
     } else {
       if (s.ble !== 'starting') scanBox.hidden = true
-      $('#room-actions').innerHTML = (s.locked === 'need' || s.locked === 'wrong' ? `<form id="unlock"><label>${t('Mật khẩu phòng')}<input name="password" autocomplete="off" spellcheck="false"></label><button class="btn primary">${t('Mở khoá')}</button></form>` : '') + `<button class="btn" data-a="leave">${s.role === 'host' ? t('Đóng phòng') : t('Rời phòng')}</button>`
+      $('#room-actions').innerHTML = (s.pickHost ? `<button class="btn primary" data-a="ble">${t('Chọn máy giữ phòng')}</button>` : '') + (s.locked === 'need' || s.locked === 'wrong' ? `<form id="unlock"><label>${t('Mật khẩu phòng')}<input name="password" autocomplete="off" spellcheck="false"></label><button class="btn primary">${t('Mở khoá')}</button></form>` : '') + `<button class="btn" data-a="leave">${s.role === 'host' ? t('Đóng phòng') : t('Rời phòng')}</button>`
       $('#unlock input')?.focus()
     }
   }
@@ -461,5 +462,27 @@ $('#app').innerHTML = `<aside id="side"></aside><div id="shade"></div><main id="
 $('#open-side').onclick = toggleSide
 $('#shade').onclick = () => $('#app').classList.remove('side-open')
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#app').classList.remove('side-open') })
+// Thông báo không lấy tiêu điểm khi đang gõ.
+let lastMove
+let picking = false
+let banner
+net.onStatus(s => {
+  const m = s.moved
+  const changed = m && lastMove !== undefined && lastMove !== m.n
+  lastMove = m?.n || 0
+  const prompt = s.pickHost && !picking
+  picking = !!s.pickHost
+  if (!changed && !prompt) return
+  banner?.remove()
+  const el = document.createElement('div')
+  banner = el
+  el.className = 'room-change'
+  el.setAttribute('role', 'status')
+  el.textContent = prompt ? roomState(s).text : m.how === 'back'
+    ? t('Máy {to} đang giữ phòng. Bạn đã nối lại.', m)
+    : t('Máy {from} đã rời, máy {to} giữ phòng tiếp.', m)
+  document.body.append(el)
+  setTimeout(() => el.remove(), 6000)
+})
 net.onStatus(drawPill); lib.onChange(() => { drawPill(); drawSubjects(); drawDue() }); onReview(drawDue); onRename(drawMe)
 net.start().then(() => { lib.start(); route(); window.addEventListener('hashchange', route) })
