@@ -26,12 +26,21 @@ pub struct Block {
     heading: bool,
     text: String,
 }
+/// Một tệp đính kèm được nhắc tới: ảnh, hoặc khối `file` (PDF)
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileRef {
+    pub hash: String,
+    pub size: u64,
+    pub name: String,         // trống với ảnh
+    pub block: Option<usize>, // khối chữ đứng ngay trước nó
+}
 #[derive(Clone, Default)]
 pub struct Info {
     pub meta: Meta,
     pub blocks: Vec<Block>,
     pub links: Vec<String>, // mã các trang được nhắc tới
     pub cards: Vec<String>, // mã các thẻ hỏi đáp
+    pub files: Vec<FileRef>,
 }
 
 pub fn meta_of(doc: &Doc) -> Meta {
@@ -99,8 +108,30 @@ fn walk<T: ReadTxn>(t: &T, node: XmlOut, depth: usize, out: &mut Info) {
             let cid = attr(t, &e, "cid");
             if !cid.is_empty() && !out.cards.contains(&cid) { out.cards.push(cid) }
         }
+        if matches!(tag.as_str(), "file" | "image") {
+            let hash = attr(t, &e, "file");
+            if crate::files::valid(&hash) {
+                let size = attr(t, &e, "size").parse::<f64>().unwrap_or(0.0) as u64;
+                out.files.push(FileRef { hash, size, name: if tag == "file" { tidy(&attr(t, &e, "name")) } else { String::new() }, block: out.blocks.len().checked_sub(1) });
+            }
+        }
         kids.into_iter().for_each(|k| walk(t, k, depth + 1, out));
     }
+}
+/// Các ảnh kiểu cũ: nội dung nằm thẳng trong thuộc tính src
+pub fn inline_images(doc: &Doc) -> Vec<String> {
+    fn go<T: ReadTxn>(t: &T, n: XmlOut, depth: usize, out: &mut Vec<String>) {
+        let XmlOut::Element(e) = n else { return };
+        if e.tag().as_ref() == "image" {
+            let src = attr(t, &e, "src");
+            if src.starts_with("data:") { out.push(src) }
+        } else if depth < 64 {
+            e.children(t).for_each(|k| go(t, k, depth + 1, out));
+        }
+    }
+    let (t, mut out) = (doc.transact(), vec![]);
+    if let Some(f) = t.get_xml_fragment("content") { f.children(&t).for_each(|n| go(&t, n, 0, &mut out)) }
+    out
 }
 
 /// Sửa môn/thẻ/ghim. `patch`: {"subject": "...", "add": ["thẻ"], "remove": ["thẻ"], "pin": true}
@@ -131,6 +162,12 @@ fn fold(c: char) -> char {
         'đ' | 'Đ' => 'd',
         _ => std::iter::once(c).nfd().find(|x| !is_combining_mark(*x)).and_then(|x| x.to_lowercase().next()).unwrap_or(' '),
     }
+}
+pub fn tidy(s: &str) -> String {
+    s.nfc().collect()
+}
+pub fn plain(s: &str) -> String {
+    s.chars().map(fold).collect()
 }
 fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
@@ -182,8 +219,9 @@ fn snippet(text: &str, marks: &[(usize, usize)]) -> Value {
     json!(parts)
 }
 
-/// Mọi từ trong câu hỏi đều phải có mặt đâu đó trong tài liệu (tên, môn, thẻ hoặc nội dung).
-pub fn search<'a>(docs: impl Iterator<Item = (Value, &'a Info)>, query: &str) -> Vec<Value> {
+/// Mọi từ trong câu hỏi đều phải có mặt đâu đó trong tài liệu (tên, môn, thẻ, nội dung, hoặc PDF đính kèm).
+/// `pages` cho biết chữ từng trang của một tệp; kết quả nằm trong PDF có thêm `file` và `page` (đếm từ 1).
+pub fn search<'a>(docs: impl Iterator<Item = (Value, &'a Info)>, query: &str, pages: &mut dyn FnMut(&str) -> Option<std::sync::Arc<Vec<crate::files::Page>>>) -> Vec<Value> {
     let terms: Vec<Term> = query.nfc().take(200).collect::<String>().split_whitespace().take(8)
         .map(|w| Term { plain: w.chars().map(fold).collect(), exact: w.chars().map(lower).collect() }).collect();
     if terms.is_empty() { return vec![] }
@@ -197,6 +235,21 @@ pub fn search<'a>(docs: impl Iterator<Item = (Value, &'a Info)>, query: &str) ->
         let labels = std::iter::once(&info.meta.subject).chain(&info.meta.tags).cloned().collect::<Vec<_>>().join(" | ");
         keep(&rate(&labels, &terms).0, 6);
         let (mut hits, mut under) = (vec![], "");
+        // PDF: lọc nhanh bằng chữ đã bỏ dấu rồi mới chấm điểm, vì một cuốn sách có thể dài hàng nghìn trang
+        let needles: Vec<String> = terms.iter().map(|t| t.plain.iter().collect()).collect();
+        let books: Vec<_> = info.files.iter().filter(|f| !f.name.is_empty()).filter_map(|f| Some((f, pages(&f.hash)?))).collect();
+        let mut leaves = vec![];
+        for (f, p) in &books {
+            let mut found: Vec<(usize, usize)> = p.iter().enumerate().map(|(i, p)| (needles.iter().filter(|n| p.plain.contains(n.as_str())).count(), i)).filter(|x| x.0 > 0).collect();
+            found.sort_by_key(|x| (std::cmp::Reverse(x.0), x.1));
+            for (_, i) in found.into_iter().take(60) {
+                let (points, marks) = rate(&p[i].text, &terms);
+                keep(&points, 2);
+                let matched = points.iter().filter(|x| **x > 0).count() as u32;
+                if matched > 0 { leaves.push((points.iter().sum::<u32>() + 20 * matched + if has_whole(&p[i].text) { 30 } else { 0 }, matched, *f, i, snippet(&p[i].text, &marks))) }
+            }
+        }
+        info.files.iter().for_each(|f| keep(&rate(&f.name, &terms).0, 5));
         for (n, b) in info.blocks.iter().enumerate() {
             let (p, marks) = rate(&b.text, &terms);
             keep(&p, if b.heading { 5 } else { 2 });
@@ -209,13 +262,17 @@ pub fn search<'a>(docs: impl Iterator<Item = (Value, &'a Info)>, query: &str) ->
         }
         if best.contains(&0) { return None }
         // bỏ đoạn chỉ dính một hai từ khi đã có đoạn khớp gần đủ
-        let most = hits.iter().map(|h| h.5).max().unwrap_or(0);
+        let most = hits.iter().map(|h| h.5).chain(leaves.iter().map(|l| l.1)).max().unwrap_or(0);
         hits.retain(|h| h.5 * 2 > most);
+        leaves.retain(|l| l.1 * 2 > most);
         hits.sort_by_key(|h| (std::cmp::Reverse(h.0), h.1));
-        let phrase = has_whole(&info.meta.title) as u32 * 40 + hits.first().is_some_and(|h| h.0 >= 50) as u32 * 10;
+        let phrase = has_whole(&info.meta.title) as u32 * 40 + (hits.iter().any(|h| h.0 >= 50) || leaves.iter().any(|l| l.0 >= 50)) as u32 * 10;
         d["score"] = json!(best.iter().sum::<u32>() + phrase);
         if !title_marks.is_empty() { d["titleParts"] = snippet(&info.meta.title, &title_marks) }
-        d["hits"] = hits.iter().take(MAX_HITS).map(|(_, n, under, b, marks, _)| json!({"block": n, "heading": b.heading, "under": under, "parts": snippet(&b.text, marks)})).collect();
+        let mut all: Vec<(u32, Value)> = hits.iter().take(MAX_HITS).map(|(score, n, under, b, marks, _)| (*score, json!({"block": n, "heading": b.heading, "under": under, "parts": snippet(&b.text, marks)}))).collect();
+        all.extend(leaves.into_iter().map(|(score, _, f, i, parts)| (score, json!({"block": f.block, "file": f.hash, "page": i + 1, "under": f.name, "parts": parts}))));
+        all.sort_by_key(|h| std::cmp::Reverse(h.0));
+        d["hits"] = all.into_iter().take(MAX_HITS).map(|h| h.1).collect();
         Some(d)
     }).collect();
     rank(&mut found);
@@ -253,7 +310,7 @@ pub mod tests {
         d
     }
     fn ask(docs: &[Info], q: &str) -> Vec<Value> {
-        search(docs.iter().enumerate().map(|(i, d)| (json!({"id": i, "updatedAt": i}), d)), q)
+        search(docs.iter().enumerate().map(|(i, d)| (json!({"id": i, "updatedAt": i}), d)), q, &mut |_| None)
     }
     fn marked(v: &Value) -> Vec<&str> {
         v.as_array().unwrap().iter().filter(|p| p[1] == true).map(|p| p[0].as_str().unwrap()).collect()
@@ -275,7 +332,7 @@ pub mod tests {
         e.transact_mut().apply_update(yrs::updates::decoder::Decode::decode_v1(&bytes).unwrap()).unwrap();
         let info = info_of(&e);
         assert_eq!((info.meta.kind.as_str(), info.blocks.len()), ("board", 1));
-        assert_eq!(search(std::iter::once((json!({}), &info)), "quang hop").len(), 1);
+        assert_eq!(search(std::iter::once((json!({}), &info)), "quang hop", &mut |_| None).len(), 1);
     }
     #[test]
     fn collects_links_and_cards() {
@@ -375,5 +432,27 @@ pub mod tests {
         set_meta(&d, &json!({"pin": true}));
         assert!(meta_of(&d).pin);
         assert_eq!(ask(&[info_of(&d)], "vat ly on thi").len(), 1);
+    }
+
+    #[test]
+    fn finds_text_inside_a_pdf() {
+        let hash = "ab".repeat(32);
+        let d = sample("Tài liệu Lý", &[("paragraph", "Đọc trước chương này")]);
+        {
+            let f = d.get_or_insert_xml_fragment("content");
+            let mut t = d.transact_mut();
+            let x = f.push_back(&mut t, XmlElementPrelim::empty("file"));
+            x.insert_attribute(&mut t, "file", hash.as_str());
+            x.insert_attribute(&mut t, "name", "sach-giao-khoa.pdf");
+            x.insert_attribute(&mut t, "size", 5e6);
+        }
+        let info = info_of(&d);
+        assert_eq!(info.files, [FileRef { hash: hash.clone(), size: 5_000_000, name: "sach-giao-khoa.pdf".into(), block: Some(0) }]);
+        let pages = std::sync::Arc::new(["Mở đầu", "Giao thoa ánh sáng qua khe Young"].map(|s| crate::files::Page { text: s.into(), plain: plain(s) }).into_iter().collect::<Vec<_>>());
+        let r = search(std::iter::once((json!({}), &info)), "giao thoa anh sang", &mut |h| (h == hash).then(|| pages.clone()));
+        let hit = &r[0]["hits"][0];
+        assert_eq!((hit["page"].as_u64(), hit["file"].as_str(), hit["block"].as_u64(), hit["under"].as_str()), (Some(2), Some(hash.as_str()), Some(0), Some("sach-giao-khoa.pdf")));
+        assert_eq!(marked(&hit["parts"]), ["Giao", "thoa", "ánh", "sáng"]);
+        assert_eq!(ask(&[info], "sach giao khoa").len(), 1); // chưa có chữ thì vẫn tìm được theo tên tệp
     }
 }

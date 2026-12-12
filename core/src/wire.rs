@@ -115,7 +115,7 @@ struct Item {
 impl Item {
     /// đi làn thường? (đã gửi dở thì giữ nguyên làn, vì CRC vừa nối thêm có thể làm nó vượt ngưỡng)
     fn light(&self) -> bool {
-        self.preparing.is_none() && self.bulk.is_none() && (self.pos > 0 || self.msg.len() < BULK_MIN)
+        self.room != FILES && self.preparing.is_none() && self.bulk.is_none() && (self.pos > 0 || self.msg.len() < BULK_MIN)
     }
 }
 struct Bulk {
@@ -139,6 +139,7 @@ struct Sent {
 #[derive(Default)]
 pub struct Outbox {
     items: VecDeque<Item>,
+    repeat: Option<Vec<u8>>,
     sent: VecDeque<Sent>,
     next_mid: u16,
     pub key: Option<(std::sync::Arc<Key>, u8)>, // phòng có mật khẩu: khoá và hướng gửi
@@ -163,9 +164,13 @@ fn prepare_body(key: &Option<(std::sync::Arc<Key>, u8)>, room: u16, plain: bool,
     (small.is_some(), pack(key, room, plain, small.as_deref().unwrap_or(msg)))
 }
 
+pub fn message_limit(room: u16) -> usize {
+    if room == FILES { 16 * 1024 } else { MAX_MSG }
+}
+
 impl Outbox {
     pub fn push(&mut self, id: u16, room: u16, msg: Vec<u8>) {
-        if let Some(last) = self.items.back_mut().filter(|l| l.id == id && l.room == room && room != 0 && l.preparing.is_none() && l.pos == 0 && l.bulk.is_none() && !l.plain) {
+        if let Some(last) = self.items.back_mut().filter(|l| l.id == id && l.room == room && room != 0 && room != FILES && l.preparing.is_none() && l.pos == 0 && l.bulk.is_none() && !l.plain) {
             // vị trí con trỏ: chỉ cần cái mới nhất (chỉ gộp khi cùng một người, tức cùng nội dung ngoài trạng thái)
             if last.msg[0] == 1 && msg[0] == 1 && same_single_client(&last.msg, &msg) {
                 last.msg = msg;
@@ -196,13 +201,17 @@ impl Outbox {
     pub fn waiting(&self, id: u16, room: u16) -> usize {
         self.items.iter().filter(|i| i.id == id && i.room == room && !i.light()).count()
     }
+    /// Còn mẩu tệp đang chờ phát (chỉ lấy mẩu kế khi hết, để tệp không bao giờ xếp hàng dài)
+    pub fn has_files(&self) -> bool {
+        self.items.iter().any(|i| i.room == FILES)
+    }
     pub fn clear(&mut self) {
         *self = Self { key: self.key.take(), ..Self::default() };
     }
     pub fn drop_for(&mut self, id: u16) {
         self.items.retain(|i| i.id != id);
         self.sent.retain(|s| s.id != id);
-        if !self.items.iter().any(|i| i.bulk.is_some()) {
+        if !self.items.iter().any(|i| i.bulk.is_some() && i.room != FILES) {
             self.progress = None;
         }
     }
@@ -229,14 +238,21 @@ impl Outbox {
         if cost > 0 {
             s.retry = Some(Instant::now());
             s.budget -= cost;
-            self.items.push_back(Item { id, room: s.room, msg: vec![], plain: false, bulk: Some(Bulk { mid, zip: s.zip, body: s.body.clone(), todo }), preparing: None, pos: 0 });
+            let at = self.items.iter().position(|i| s.room == FILES && i.room == FILES).unwrap_or(self.items.len());
+            self.items.insert(at, Item { id, room: s.room, msg: vec![], plain: false, bulk: Some(Bulk { mid, zip: s.zip, body: s.body.clone(), todo }), preparing: None, pos: 0 });
         }
         true
     }
 
-    // Chỉ một việc nặng mỗi lần. Khi chờ, mẩu chữ vẫn đi ngay và không phải giữ khoá Hub để nén.
+    // Chữ, con trỏ, lệnh trước, rồi tài liệu nặng, tệp đính kèm sau cùng.
+    fn next_index(&self) -> usize {
+        self.items.iter().position(Item::light).or_else(|| self.items.iter().position(|i| i.room != FILES)).unwrap_or(0)
+    }
+
+    // Khi chờ, mẩu chữ vẫn đi ngay và không phải giữ khoá Hub để nén.
     pub fn prepare(&mut self, wake: std::sync::Arc<tokio::sync::Notify>) {
-        let Some(it) = self.items.front_mut() else { return };
+        let at = self.next_index();
+        let Some(it) = self.items.get_mut(at) else { return };
         if it.light() || it.bulk.is_some() || it.preparing.is_some() { return }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -250,13 +266,18 @@ impl Outbox {
 
     pub fn next_chunk(&mut self, size: usize) -> Option<Vec<u8>> {
         let size = size.max(20);
-        let at = self.items.iter().position(Item::light).unwrap_or(0);
+        if let Some(c) = self.repeat.take().filter(|c| c.len() <= size) { return Some(c) }
+        let at = self.next_index();
         let it = self.items.get_mut(at)?;
         let mut c = Vec::with_capacity(size);
         c.extend_from_slice(&it.id.to_be_bytes());
         c.extend_from_slice(&it.room.to_be_bytes());
         if it.light() {
             // làn thường
+            // Chủ phòng phát không có xác nhận. Mất một lần gõ có thể chặn cả
+            // các lần sau của cùng người cho tới nhịp đồng bộ. Chỉ lặp UPDATE
+            // vừa một mẩu sau khi gộp, Yjs áp dụng hai bản giống nhau như một.
+            let repeat = it.pos == 0 && it.id == BROADCAST && it.room != 0 && update_of(&it.msg).is_some();
             if it.pos == 0 {
                 it.msg = pack(&self.key, it.room, it.plain, &it.msg);
             }
@@ -266,6 +287,7 @@ impl Outbox {
             c.extend_from_slice(&it.msg[it.pos..end]);
             it.pos = end;
             if done {
+                if repeat { self.repeat = Some(c.clone()) }
                 self.items.remove(at);
             }
             return Some(c);
@@ -279,8 +301,14 @@ impl Outbox {
             it.msg = vec![];
             self.next_mid = self.next_mid.wrapping_add(1);
             self.sent.push_back(Sent { budget: body.len() * 2, retry: None, at: Instant::now(), mid: self.next_mid, id: it.id, room: it.room, zip, body: body.clone() });
-            while self.sent.len() > KEEP_SENT && (self.sent.len() > 400 || self.sent[0].at.elapsed() > KEEP_FOR) {
-                self.sent.pop_front();
+            // Giữ riêng phần gửi bù của tệp và tài liệu.
+            let same = |s: &Sent| (s.room == FILES) == (it.room == FILES);
+            let mut count = self.sent.iter().filter(|s| same(s)).count();
+            while count > KEEP_SENT {
+                let Some(old) = self.sent.iter().position(same) else { break };
+                if count <= 400 && self.sent[old].at.elapsed() <= KEEP_FOR { break }
+                self.sent.remove(old);
+                count -= 1;
             }
             it.bulk = Some(Bulk { mid: self.next_mid, zip, todo: [(0, body.len())].into(), body });
         }
@@ -296,7 +324,7 @@ impl Outbox {
         c.extend_from_slice(&(from as u32).to_be_bytes());
         c.extend_from_slice(&(b.body.len() as u32).to_be_bytes());
         c.extend_from_slice(&b.body[from..end]);
-        self.progress = (!done).then_some((end, b.body.len()));
+        if it.room != FILES { self.progress = (!done).then_some((end, b.body.len())) }
         if done {
             self.items.remove(at);
         }
@@ -415,7 +443,7 @@ impl Inbox {
         let at = u32::from_be_bytes([h[2], h[3], h[4], h[5]]) as usize;
         let total = u32::from_be_bytes([h[6], h[7], h[8], h[9]]) as usize;
         let key = (from, mid);
-        let Some(end) = at.checked_add(data.len()).filter(|e| *e <= total && total <= MAX_MSG && !data.is_empty()) else { return Got::None };
+        let Some(end) = at.checked_add(data.len()).filter(|e| *e <= total && total <= message_limit(room) && !data.is_empty()) else { return Got::None };
         if self.done.contains(&key) {
             return Got::None;
         }
@@ -470,8 +498,9 @@ impl Inbox {
     pub fn give_up(&mut self, from: u16, mid: u16) -> Option<u16> {
         self.bulk.remove(&(from, mid)).map(|b| b.room)
     }
+    pub fn has_bulk(&self) -> bool { !self.bulk.is_empty() }
     pub fn progress(&self) -> Option<(usize, usize)> {
-        self.bulk.values().next().map(|b| (b.have.iter().map(|(a, b)| b - a).sum(), b.buf.len()))
+        self.bulk.values().find(|b| b.room != FILES).map(|b| (b.have.iter().map(|(a, b)| b - a).sum(), b.buf.len()))
     }
     pub fn drop_for(&mut self, from: u16) {
         self.parts.retain(|k, _| k.0 != from);
@@ -726,5 +755,24 @@ mod tests {
         o.push(777, 258, b"ab".repeat(1500));
         let hex: String = drain(&mut o, 495).iter().map(|c| crate::lock::hex(c) + "\n").collect();
         std::fs::write("../test/nen-rust.hex", hex).unwrap();
+    }
+
+    #[test]
+    fn files_go_last() {
+        let mut o = Outbox::default();
+        let room = |c: Vec<u8>| address(&c).unwrap().1;
+        o.push(1, FILES, vec![1; 100]); // mẩu ngắn cũng không được chen vào làn thường
+        o.push(1, FILES, vec![1; 12_000]);
+        assert_eq!(o.items.len(), 2, "mẩu tệp không bị hiểu nhầm là con trỏ rồi gộp mất");
+        assert_eq!(room(o.next_chunk(60).unwrap()), FILES);
+        o.push(1, 5, noise(5000));
+        o.push(1, 5, b"\x02go".to_vec());
+        assert_eq!(room(o.next_chunk(60).unwrap()), 5);
+        while o.items.iter().any(|i| i.room == 5) { assert_eq!(room(o.next_chunk(60).unwrap()), 5) }
+        assert!(o.progress.is_none() && o.has_files());
+        for _ in 0..40 { o.push(1, FILES, vec![1; 3000]) }
+        while o.next_chunk(244).is_some() {}
+        assert!(o.resend(1, 2, &[(0, 50)]), "mẩu tệp không đẩy mất tài liệu đang chờ gửi bù");
+        assert_eq!(room(o.next_chunk(60).unwrap()), 5);
     }
 }

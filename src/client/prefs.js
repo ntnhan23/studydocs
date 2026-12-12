@@ -134,6 +134,11 @@ const EN = {
   'Bảng trắng': 'Whiteboard', 'Tải ảnh PNG': 'Download PNG', 'Tải ảnh SVG': 'Download SVG', 'Bảng còn trống, chưa có gì để tải.': 'The board is empty, there is nothing to download.',
   // Markdown
   'Tải về file Markdown (.md)': 'Download as Markdown (.md)', 'Nhập file .md': 'Import .md files', 'Không đọc được: {names}.': 'Could not read: {names}.', 'Có {n} ảnh nằm ngoài file .md nên chỉ còn lại tên ảnh. Dán lại ảnh vào trang nếu cần.': '{n} images live outside the .md file, so only their names were kept. Paste them into the page if you need them.', 'Đã nhập {n} trang': '{n} pages imported',
+  // tệp đính kèm
+  'Tải lại': 'Try again', 'Chưa máy nào gửi ảnh này.': 'No computer has sent this image yet.', 'Đang tìm ảnh...': 'Looking for the image...', 'Đã dừng tải.': 'Download stopped.', 'Còn khoảng {n} giây': 'About {n} seconds left',
+  'Đang chờ ảnh tải về': 'Waiting for images', 'Còn {n} ảnh chưa tải xong. Cứ để đây, đủ ảnh là app làm tiếp. Không muốn chờ thì các ảnh đó sẽ là bản nhỏ và mờ.': '{n} images are still downloading. Leave this open and the app continues once they arrive. If you do not want to wait, those images will be small and blurry.', 'Dùng ảnh nhỏ': 'Use small images',
+  'ảnh thu nhỏ, lúc xuất chưa tải xong ảnh thật': 'small preview, the full image had not arrived yet', 'trang {n}': 'page {n}',
+  'Tệp rỗng hoặc lớn quá 64 MB': 'The file is empty or larger than 64 MB', 'Mã tệp không hợp lệ': 'Invalid file code', 'Không lưu được tệp xuống ổ cứng': 'Could not save the file to disk', 'Không lưu được chữ của tệp': 'Could not save the text of the file', 'Đang chờ quá nhiều tệp': 'Too many files are waiting',
   // lịch sử
   'Lịch sử phiên bản': 'Version history', 'Đóng': 'Close', 'Đánh dấu bản này': 'Mark this version', 'Chọn một mốc ở bên trái để xem.': 'Pick a version on the left to view it.', 'Giữ để khôi phục': 'Hold to restore', 'bạn đánh dấu': 'marked by you',
   'Chưa có mốc nào. App tự chụp khi bạn sửa trang, cách nhau ít nhất 10 phút.': 'No versions yet. The app saves one as you edit, at least 10 minutes apart.', 'Vạch vàng: chỗ khác với bản hiện tại ({n}).': 'Yellow bar: differs from the current version ({n}).', 'Mọi đoạn ở đây vẫn còn trong bản hiện tại.': 'Everything here is still in the current version.',

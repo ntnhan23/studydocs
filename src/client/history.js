@@ -5,6 +5,7 @@ import { prefs, t } from './prefs.js'
 import { $, esc, ago, dropDialog, notice } from './util.js'
 import { contentOf, htmlOf } from './schema.js'
 import { boardMap, boardElements, boardSVG, copyBoard } from './board.js'
+import { drawImages, sameKey } from './images.js'
 import { repaint, slideIn, holdButton } from './motion.js'
 
 // Mọi bảng vẽ của một bản: mã -> nội dung, để so sánh
@@ -32,11 +33,11 @@ export async function openHistory ({ docId, editor, ydoc: live }) {
     doc.descendants((n) => { if (n.type.name === 'board') ids.push(n.attrs.bid) })
     picked?.ydoc.destroy(); picked = { at, json: doc.toJSON(), ydoc, ids }
     // khối nào không còn y nguyên ở bản hiện tại thì có vạch vàng
-    const now = new Set(); editor.state.doc.forEach((n) => now.add(JSON.stringify(n.toJSON())))
+    const now = new Set(); editor.state.doc.forEach((n) => now.add(sameKey(n)))
     const box = $d('#old'); box.innerHTML = ''; let diff = 0
     const drawn = async (el, id) => { el.innerHTML = await boardSVG(boardElements(ydoc, id), prefs.theme === 'dark').catch(() => '') || `<p>${t('Bảng vẽ còn trống.')}</p>` }
-    if (isBoard) { const b = document.createElement('div'); b.className = 'board-pic' + (boardText(ydoc, 'main') !== boardText(live, 'main') ? ' changed' : ''); if (b.matches('.changed')) diff++; box.append(b); drawn(b, 'main') } else doc.forEach((n) => { const b = document.createElement('div'); b.innerHTML = htmlOf(n); if (!now.has(JSON.stringify(n.toJSON())) || (n.type.name === 'board' && boardText(ydoc, n.attrs.bid) !== boardText(live, n.attrs.bid))) { b.className = 'changed'; diff++ } box.append(b); b.querySelectorAll('[data-type=board]').forEach((x) => { x.className = 'board-pic'; drawn(x, x.dataset.bid) }) })
-    box.scrollTop = 0; slideIn(box)
+    if (isBoard) { const b = document.createElement('div'); b.className = 'board-pic' + (boardText(ydoc, 'main') !== boardText(live, 'main') ? ' changed' : ''); if (b.matches('.changed')) diff++; box.append(b); drawn(b, 'main') } else doc.forEach((n) => { const b = document.createElement('div'); b.innerHTML = htmlOf(n); if (!now.has(sameKey(n)) || (n.type.name === 'board' && boardText(ydoc, n.attrs.bid) !== boardText(live, n.attrs.bid))) { b.className = 'changed'; diff++ } box.append(b); b.querySelectorAll('[data-type=board]').forEach((x) => { x.className = 'board-pic'; drawn(x, x.dataset.bid) }) })
+    drawImages(box); box.scrollTop = 0; slideIn(box)
     $d('#old-note').textContent = diff ? t('Vạch vàng: chỗ khác với bản hiện tại ({n}).', { n: diff }) : t('Mọi đoạn ở đây vẫn còn trong bản hiện tại.')
     $d('#restore').disabled = false
     d.querySelectorAll('[data-at]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.at === at))

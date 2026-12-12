@@ -96,6 +96,7 @@ export async function deflate (b) {
   const z = await squeeze(zip(), b)
   return worth(z, b) ? z : null
 }
+const messageLimit = (room) => room === FILES ? 16 << 10 : MAX_MSG
 export const inflate = (z, max = MAX_MSG) => squeeze(new DecompressionStream('deflate-raw'), z, max)
 
 // ---------- "Bus": thứ thật sự chuyển từng mẩu byte ----------
@@ -163,6 +164,7 @@ class BleLink {
     this.partial = null; this.bulk = new Map(); this.done = []; this.mid = 0; this.tx = this.rx = null
     this.sent = []; this.since = 0; this.unzip = Promise.resolve() // đã gửi gần đây (để bù); số mẩu nặng từ mốc cuối; hàng chờ giải nén
     this.rpc = new Map(); this.rpcN = 1
+    this.files = null // phần tải tệp, files.js gắn vào
     this.listeners = new Set()
     this.retryTimer = null
   }
@@ -235,7 +237,7 @@ class BleLink {
   send (room, msg) {
     if (!this.connected) return
     const last = this.queue[this.queue.length - 1]
-    if (last && last.room === room && !last.body && !last.preparing && !last.plain) {
+    if (last && last.room === room && room !== FILES && !last.body && !last.preparing && !last.plain) {
       if (msg[0] === 1 && last.msg[0] === 1 && cursorOwner(msg) && cursorOwner(msg) === cursorOwner(last.msg)) { last.msg = msg; return } // vị trí con trỏ: chỉ cần cái mới nhất
       const a = last.msg.length < BULK_MIN && msg.length < BULK_MIN && parseUpdate(last.msg); const b = a && parseUpdate(msg)
       if (a && b) { last.msg = buildUpdate(Y.mergeUpdates([a, b])); return } // gộp các lần gõ đang chờ
@@ -247,9 +249,9 @@ class BleLink {
   sendPlain (obj) { if (!this.up) return; this.queue.push({ room: 0, msg: new TextEncoder().encode(JSON.stringify(obj)), plain: true, body: null, pos: 0 }); this.pump() } // lời bắt tay: không mã hoá
   // Mẩu tiếp theo và có cần phản hồi không. null = hàng đợi vừa bị xoá trong lúc chờ nén
   nextChunk () {
-    // làn thường luôn đi trước; làn nặng lấp vào chỗ trống
-    const light = (q) => !q.todo && q.msg.length < BULK_MIN
-    const item = this.queue.find(light) || this.queue[0]
+    // làn thường luôn đi trước; làn nặng lấp vào chỗ trống; tệp đính kèm sau cùng
+    const light = (q) => q.room !== FILES && !q.todo && q.msg.length < BULK_MIN
+    const item = this.queue.find(light) || this.queue.find((q) => q.room !== FILES) || this.queue[0]
     const bulk = !light(item)
     const head = bulk ? 5 + BULK_HEAD : 5
     if (!item.body) {
@@ -271,7 +273,13 @@ class BleLink {
       if (bulk) {
         item.mid = this.mid = (this.mid + 1) & 0xffff; item.zip = !!small; item.todo = [[0, item.body.length]]
         this.sent.push({ ...item, small: null, msg: null, at: Date.now(), budget: 2 * item.body.length })
-        while (this.sent.length > 12 && (this.sent.length > 400 || Date.now() - this.sent[0].at > 10000)) this.sent.shift()
+        const same = (s) => (s.room === FILES) === (item.room === FILES)
+        let count = this.sent.filter(same).length
+        while (count > 12) {
+          const old = this.sent.findIndex(same)
+          if (count <= 400 && Date.now() - this.sent[old].at <= 10000) break
+          this.sent.splice(old, 1); count--
+        }
       }
     }
     const [from, to] = bulk ? item.todo[0] : [item.pos, item.body.length]
@@ -288,7 +296,7 @@ class BleLink {
     chunk[4] = (from === 0 ? F_FIRST : 0) | (done ? F_LAST : 0) | (bulk ? F_BULK : 0) | (item.zip ? F_Z : 0)
     chunk.set(part, head)
     if (done) this.queue.splice(this.queue.indexOf(item), 1)
-    if (bulk) { this.tx = done ? null : { done: end, total: item.body.length }; this.emitSoon() }
+    if (bulk && item.room !== FILES) { this.tx = done ? null : { done: end, total: item.body.length }; this.emitSoon() }
     const ack = !bulk || done || ++this.since >= MARK
     if (ack) this.since = 0
     return { chunk, ack }
@@ -309,7 +317,11 @@ class BleLink {
     }
     const cost = todo.reduce((n, [a, b]) => n + b - a, 0)
     if (cost > s.budget) return this.sendCtrl({ t: 'gone', m: m.m })
-    if (cost) { s.retry = Date.now(); s.budget -= cost; this.queue.push({ ...s, todo }); this.pump() }
+    if (cost) {
+      s.retry = Date.now(); s.budget -= cost
+      const at = this.queue.findIndex((q) => s.room === FILES && q.room === FILES)
+      this.queue.splice(at < 0 ? this.queue.length : at, 0, { ...s, todo }); this.pump()
+    }
   }
   async pump () {
     if (this.sending) return
@@ -326,8 +338,9 @@ class BleLink {
     if (c.length <= 5) return
     const dv = new DataView(c.buffer, c.byteOffset)
     const dest = dv.getUint16(0); const room = dv.getUint16(2); const flags = c[4]
-    const mine = dest === this.sid || (dest === BROADCAST && this.sockets.has(room))
+    const mine = dest === this.sid || (dest === BROADCAST && (this.sockets.has(room) || (room === FILES && this.files?.wanting())))
     if (!mine) return
+    if (room === FILES) this.files?.air()
     if (flags & F_BULK) return this.onBulk(c, dv, room, flags)
     if (flags & F_FIRST) this.partial = { room, parts: [], size: 0 }
     const p = this.partial
@@ -343,7 +356,7 @@ class BleLink {
   onBulk (c, dv, room, flags) {
     if (c.length <= 15) return
     const mid = dv.getUint16(5); const at = dv.getUint32(7); const total = dv.getUint32(11); const data = c.subarray(15)
-    if (this.done.includes(mid) || at + data.length > total || total > MAX_MSG) return
+    if (this.done.includes(mid) || at + data.length > total || total > messageLimit(room)) return
     const zip = !!(flags & F_Z)
     let b = this.bulk.get(mid)
     if (b && (b.buf.length !== total || b.room !== room || b.zip !== zip)) { this.bulk.delete(mid); b = null } // mã bị dùng lại
@@ -357,11 +370,11 @@ class BleLink {
     const have = [...b.have, [at, at + data.length]].sort((x, y) => x[0] - y[0]); b.have = []
     for (const r of have) { const l = b.have[b.have.length - 1]; if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else b.have.push(r) }
     const done = b.have.length === 1 && b.have[0][0] === 0 && b.have[0][1] === total
-    this.rx = done ? null : { done: b.have.reduce((s, r) => s + r[1] - r[0], 0), total }; this.emitSoon()
+    if (room !== FILES) { this.rx = done ? null : { done: b.have.reduce((s, r) => s + r[1] - r[0], 0), total }; this.emitSoon() }
     if (done) {
       this.bulk.delete(mid); this.done.push(mid); if (this.done.length > 32) this.done.shift()
       this.deliver(room, b.buf, zip)
-    } else if (b.have.length > HOLES_MAX) { this.bulk.delete(mid); this.rx = null; this.resetSockets() } else if (flags & F_LAST) this.askMissing(mid, b)
+    } else if (b.have.length > HOLES_MAX) { this.bulk.delete(mid); if (room !== FILES) { this.rx = null; this.resetSockets() } } else if (flags & F_LAST) this.askMissing(mid, b)
   }
   askMissing (mid, b) {
     if (Date.now() - b.asked < 1500) return
@@ -374,11 +387,12 @@ class BleLink {
   stalled () {
     for (const [mid, b] of this.bulk) {
       const quiet = Date.now() - b.touched
-      if (quiet > 30000 || Date.now() - b.started > 600000) { this.bulk.delete(mid); this.rx = null; this.emit() } else if (quiet > 1500) this.askMissing(mid, b)
+      if (quiet > 30000 || Date.now() - b.started > 600000) { this.bulk.delete(mid); if (b.room !== FILES) { this.rx = null; this.emit() } } else if (quiet > 1500) this.askMissing(mid, b)
     }
   }
   deliver (room, buf, zip = false) {
     if (buf.length < 4 || crc32(buf.subarray(0, -4)) !== new DataView(buf.buffer).getUint32(buf.length - 4)) {
+      if (room === FILES) return // quá giờ thì files.js xin lại đúng mẩu đó
       console.warn('BLE: thông điệp hỏng, đồng bộ lại')
       this.sendCtrl({ t: 'slow' }); this.resetSockets(); return
     }
@@ -399,17 +413,19 @@ class BleLink {
         if (o?.t !== 'hello' && (o?.t !== 'denied' || this.connected)) return // đã vào phòng thì lời từ chối trần là giả
       }
     }
-    if (zip) msg = await inflate(msg)
+    if (zip) msg = await inflate(msg, messageLimit(room))
     if (this.up && turn === this.joined && socket === this.sockets.get(room)) this.take(room, msg)
   }
   take (room, msg) {
+    if (room === FILES) { if (this.connected) this.files?.piece(msg); return }
     if (room !== 0) return this.sockets.get(room)?._message(msg)
     let m = null; try { m = JSON.parse(new TextDecoder().decode(msg)) } catch { return }
     if (m) this.onCtrl(m)
   }
   onCtrl (m) {
     if (m.t === 'reset') return this.resetSockets()
-    if (m.t === 'gone') { if (this.bulk.delete(m.m)) { this.rx = null; this.resetSockets() } return }
+    if (m.t === 'gone') { if (this.bulk.get(m.m)?.room === FILES) this.bulk.delete(m.m); else if (this.bulk.delete(m.m)) { this.rx = null; this.resetSockets() } return }
+    if (this.connected && typeof m.t === 'string' && m.t.startsWith('file')) return this.files?.ctrl(m).catch((e) => console.error(e))
     if (m.t === 'hello') return this.onHello(m)
     if (m.t === 'miss') return this.resend(m)
     // Chỉ nhận "in" đã mở bằng khoá phòng và "denied" khi đang chờ kết quả.

@@ -22,6 +22,7 @@ import { prefs, t } from './prefs.js'
 import { lib } from './lib.js'
 import { esc, randomId } from './util.js'
 import { mathToHTML, mathText } from './math.js'
+import { smallNote } from './images.js'
 
 // ---------- Khối ghi nhớ ----------
 export const CALLOUTS = { def: () => t('Định nghĩa'), thm: () => t('Định lý'), ex: () => t('Ví dụ'), note: () => t('Lưu ý') }
@@ -165,11 +166,17 @@ const labelled = (label) => ({ node }) => label(node) + ': ' + getText(node, TEX
 const TEXT = { blockSeparator: '\n\n', textSerializers: { ...mathText, callout: labelled((n) => CALLOUTS[kindOf(n.attrs.kind)]()), cardQ: labelled(() => t('Hỏi')), cardA: labelled(() => t('Đáp')) } }
 export const toText = (editor) => editor.getText(TEXT)
 /// HTML đọc được ở nơi khác: nhãn khối thành chữ thật, liên kết trang chỉ còn tên trang
-export function toHTML (editor, boards = {}) {
+export function toHTML (editor, boards = {}, photos = new Map()) {
   const doc = new DOMParser().parseFromString(mathToHTML(editor.getHTML()), 'text/html')
   doc.querySelectorAll('[data-label]').forEach((el) => { const b = doc.createElement('b'); b.textContent = el.dataset.label; el.prepend(b) })
   doc.querySelectorAll('a.page-link').forEach((a) => a.replaceWith(a.textContent))
   doc.querySelectorAll('[data-type=board]').forEach((b) => { const svg = boards[b.dataset.bid]; b.innerHTML = svg || ''; if (!svg) b.remove() })
+  doc.querySelectorAll('img[data-file]').forEach((img) => {
+    const p = photos.get(img.dataset.file); if (!p) return
+    const w = img.getAttribute('width') || img.dataset.w; for (const k of Object.keys(img.dataset)) delete img.dataset[k]
+    img.src = p.url; if (w) img.setAttribute('width', w); img.removeAttribute('height')
+    if (p.small) { const s = doc.createElement('small'); s.textContent = `(${smallNote()})`; img.after(s) }
+  })
   return doc.body.innerHTML
 }
 

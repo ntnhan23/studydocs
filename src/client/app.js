@@ -13,6 +13,7 @@ import { mountReview, dueCards, allCards, onReview } from './review.js'
 import { prosemirrorToYXmlFragment } from '@tiptap/y-tiptap'
 import { renderEditor, createPage } from './editor.js'
 import { readHead, fromMarkdown } from './markdown.js'
+import { adoptDoc } from './images.js'
 
 const view = () => $('#view')
 const mKey = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
@@ -46,11 +47,11 @@ export function transferText (s) {
 }
 
 // ---------- Tra cứu và mở tài liệu ----------
-let jump = null // { id, block }: mở xong thì cuộn tới khối chữ này
+let jump = null // { id, block, file, page }: mở xong thì cuộn tới khối chữ này, hoặc tới trang `page` của PDF `file`
 export const takeJump = (id) => { const j = jump?.id === id ? jump : null; if (j) jump = null; return j }
-async function openDoc (id, block = null) {
+async function openDoc (id, block = null, inFile = null) {
   if (!user.name && !await askName()) return
-  jump = block == null ? null : { id, block }
+  jump = block == null && !inFile ? null : { id, block, ...inFile }
   if (location.hash === '#/d/' + id) window.dispatchEvent(new Event('studydocs-jump')); else location.hash = '#/d/' + id
 }
 const find = () => openFinder(openDoc)
@@ -255,8 +256,8 @@ async function importPages (files, subject) {
   let lost = 0; const bad = []
   for (const p of pages) {
     try {
-      const r = fromMarkdown(p.body, find); lost += r.lost
-      createPage(p.title, subject || p.subject, (ydoc) => { prosemirrorToYXmlFragment(r.doc, ydoc.getXmlFragment('content')); for (const x of p.tags) ydoc.getMap('meta').set('tag:' + x.replace(/^#/, ''), true) }, p.id)
+      const r = fromMarkdown(p.body, find); lost += r.lost; const doc = await adoptDoc(r.doc)
+      createPage(p.title, subject || p.subject, (ydoc) => { prosemirrorToYXmlFragment(doc, ydoc.getXmlFragment('content')); for (const x of p.tags) ydoc.getMap('meta').set('tag:' + x.replace(/^#/, ''), true) }, p.id)
     } catch (e) { console.error(e); bad.push(p.title) }
   }
   setTimeout(() => lib.load(), 800)
@@ -434,13 +435,21 @@ function arrive (navAt) {
   const y = navAt == null ? 0 : navAt - nav.getBoundingClientRect().top
   play(nav, [{ translate: `0 ${y}px`, scale: '.2 1' }, { translate: '0 0', scale: '1 1' }], { duration: 280, pseudoElement: '::before' })
 }
-function route (e) {
+let routeId = 0
+async function route (e) {
+  const current = ++routeId
+  const h = location.hash; const doc = h.match(/^#\/d\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$/)
+  let cached = false
+  if (doc && net.mode === 'ble' && net.status.role !== 'client') {
+    // Mở lại file HTML khi chưa vào phòng: chỉ mở trang đã có bản sao, tránh tạo tài liệu trắng.
+    try { cached = (await indexedDB.databases()).some((db) => db.name === 'studydocs-' + doc[1]) } catch (err) { console.warn('IndexedDB', err) }
+    if (current !== routeId || location.hash !== h) return
+  }
   const navAt = $('#side .nav[aria-current]')?.getBoundingClientRect().top
   cleanup?.(); cleanup = null; closePopover()
-  const h = location.hash; const doc = h.match(/^#\/d\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$/)
   $('#app').classList.remove('side-open'); $('#open-side').title = t('Mở thanh bên'); $('#open-side').setAttribute('aria-label', t('Mở thanh bên'))
   drawSide(); view().onclick = view().onsubmit = null; view().scrollTop = 0
-  if (doc && (net.mode === 'ws' || net.status.role === 'client')) cleanup = renderEditor(doc[1], view())
+  if (doc && (net.mode === 'ws' || net.status.role === 'client' || cached)) cleanup = renderEditor(doc[1], view())
   else if (h.startsWith('#/m/')) { let s = ''; try { s = decodeURIComponent(h.slice(4)) } catch {} cleanup = renderList(s) }
   else if (h === '#/all') cleanup = renderList(null)
   else if (h === '#/on-tap') cleanup = renderReview()

@@ -8,6 +8,7 @@ import { CALLOUTS } from './blocks.js'
 import { lib } from './lib.js'
 import { t } from './prefs.js'
 import { esc, randomId } from './util.js'
+import { smallNote } from './images.js'
 
 // ---------- Trang -> Markdown ----------
 const clean = (s) => s.replace(/[\\`*_[\]<$~]/g, '\\$&')
@@ -53,7 +54,7 @@ function table (node) {
   const w = Math.max(...rows.map((r) => r.length)); const line = (r) => '| ' + Array.from({ length: w }, (_, i) => r[i] || ' ').join(' | ') + ' |'
   return [line(rows[0]), '|' + ' --- |'.repeat(w), ...rows.slice(1).map(line)].join('\n')
 }
-const image = (n) => `![${clean(n.attrs.alt || '')}](${n.attrs.src})`
+const image = (n) => { const p = photos.get(n.attrs.file); return `![${clean(n.attrs.alt || '')}${p?.small ? ` (${smallNote()})` : ''}](${p ? p.url : n.attrs.src || n.attrs.thumb})` }
 function block (n) {
   switch (n.type.name) {
     case 'paragraph': return lineStart(inline(n))
@@ -75,8 +76,9 @@ function block (n) {
 }
 const b64 = (s) => { let b = ''; for (const c of new TextEncoder().encode(s)) b += String.fromCharCode(c); return btoa(b) }
 let boards = {} // mã bảng vẽ -> SVG, chỉ dùng trong lúc xuất
-export function toMarkdown (doc, { title = '', subject = '', tags = [] } = {}, pics = {}) {
-  boards = pics
+let photos = new Map() // mã tệp -> ảnh thật (xem gatherImages)
+export function toMarkdown (doc, { title = '', subject = '', tags = [] } = {}, pics = {}, images = new Map()) {
+  boards = pics; photos = images
   const head = subject || tags.length ? `---\n${subject ? 'subject: ' + JSON.stringify(subject) + '\n' : ''}${tags.length ? 'tags: ' + JSON.stringify(tags) + '\n' : ''}---\n\n` : ''
   return head + (title ? '# ' + clean(title) + '\n\n' : '') + blocks(doc) + '\n'
 }

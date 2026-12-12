@@ -7,6 +7,7 @@ import { lib } from './lib.js'
 import { esc } from './util.js'
 import { contentOf, htmlOf } from './schema.js'
 import { play, finished } from './motion.js'
+import { drawImages } from './images.js'
 
 const KEY = 'studydocs-on-tap'
 const DAYS = [0, 1, 3, 7, 14, 30, 60] // nhớ được n lần liền thì nghỉ DAYS[n] ngày
@@ -68,7 +69,7 @@ export function mountReview (deck, { subject = null, small = false } = {}) {
       ? `${from}<div class="review-face prose">${face.q}</div>${open ? `<div class="review-face review-answer prose">${face.a}</div>` : ''}${bar()}
         <div class="review-actions">${open ? `<button class="btn" data-r="no">${t('Chưa nhớ')}</button><button class="btn yellow" data-r="yes">${t('Nhớ rồi')}</button>` : `<button class="btn yellow" data-r="flip">${t('Lật thẻ')}</button>`}</div>`
       : `${from}<p class="hint">${t('Đang mở thẻ...')}</p>${bar()}`
-    if (had) el.querySelector('[data-r=flip], [data-r=yes]')?.focus()
+    drawImages(el); if (had) el.querySelector('[data-r=flip], [data-r=yes]')?.focus()
   }
   // away: thẻ cũ đang trượt đi (hướng -1 trái, 1 phải); thẻ kế được đọc sẵn trong lúc đó
   const next = async (away = 0) => {

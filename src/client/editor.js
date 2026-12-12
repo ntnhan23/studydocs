@@ -15,52 +15,25 @@ import { contentExtensions } from './schema.js'
 import { QuickInsert, insertables, toText, toHTML } from './blocks.js'
 import { insertMath } from './math.js'
 import { roomState, transferText, takeJump, takeFresh, toggleSide } from './app.js'
-import { shake, repaint, glideCarets, imageProgress, TICK, SPIN } from './motion.js'
+import { shake, repaint, glideCarets, TICK, SPIN } from './motion.js'
+import { storeImage, adoptImages, gatherImages, settleImages } from './images.js'
+import { validFile } from './files.js'
 import { openHistory } from './history.js'
 import { toMarkdown } from './markdown.js'
 import { openBoard, boardElements, boardSVG, boardPNG } from './board.js'
 import PACKED_FONTS from './fonts.json'
 
-// Ảnh đi qua Bluetooth rất chậm (vài chục KB mỗi giây) nên ép ảnh về dưới khoảng 120 KB:
-// thử lần lượt cạnh dài và chất lượng nhỏ dần tới khi vừa.
-const IMG_BUDGET = 120 * 1024
-const readDataURL = (file) => new Promise((resolve, reject) => {
-  const r = new FileReader(); r.onerror = () => reject(r.error); r.onload = () => resolve(r.result); r.readAsDataURL(file)
-})
-async function compressImage (file) {
-  const original = await readDataURL(file)
-  const img = new window.Image()
-  img.src = original
-  try { await img.decode() } catch { throw new Error(t('Không đọc được ảnh này. Thử ảnh PNG hoặc JPG.')) }
-  if (original.length <= IMG_BUDGET / 2) return original // ảnh đã nhỏ (kể cả GIF động) thì giữ nguyên
-  const W = img.naturalWidth || 800; const H = img.naturalHeight || 600
-  const c = document.createElement('canvas'); let best = original
-  for (const [side, q] of [[1100, 0.75], [1100, 0.55], [900, 0.55], [700, 0.5], [500, 0.45]]) {
-    const k = Math.min(1, side / Math.max(W, H))
-    c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k))
-    const ctx = c.getContext('2d')
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height)
-    ctx.drawImage(img, 0, 0, c.width, c.height)
-    let out = c.toDataURL('image/webp', q)
-    if (!out.startsWith('data:image/webp')) out = c.toDataURL('image/jpeg', q)
-    if (out.length < best.length) best = out
-    if (best.length <= IMG_BUDGET) break
-  }
-  return best
-}
-
-async function insertImages (editor, files, pos, onInsert) {
+async function insertImages (editor, files, pos) {
   for (const f of files) {
     if (!f.type.startsWith('image/')) continue
     try {
-      const src = await compressImage(f)
+      const attrs = await storeImage(f)
       if (editor.isDestroyed) return
       // ảnh vừa chèn đang được chọn: ảnh kế tiếp phải nằm sau nó chứ không thay nó
       const sel = editor.state.selection; const at = pos ?? (sel.node ? sel.to : { from: sel.from, to: sel.to })
-      editor.chain().focus().insertContentAt(typeof at === 'number' ? Math.min(at, editor.state.doc.content.size) : at, { type: 'image', attrs: { src } }).run()
+      editor.chain().focus().insertContentAt(typeof at === 'number' ? Math.min(at, editor.state.doc.content.size) : at, { type: 'image', attrs }).run()
       if (pos != null) pos++
-      onInsert(src)
-    } catch (e) { await notice(t('Chưa chèn được ảnh'), e.message) }
+    } catch (e) { await notice(t('Chưa chèn được ảnh'), t(e.message)) }
   }
 }
 // Dán từ Word/Excel có cả chữ lẫn ảnh chụp của chính nó: ưu tiên chữ. Chỉ lấy ảnh khi không có chữ.
@@ -68,12 +41,15 @@ function imagesToPaste (data) {
   const files = [...(data?.files || [])].filter((f) => f.type.startsWith('image/'))
   if (!files.length) return []
   const html = data.getData('text/html')
-  return html && new DOMParser().parseFromString(html, 'text/html').body.textContent.trim() ? [] : files
+  if (!html) return files
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  // Clipboard có thể kèm bản bitmap của ảnh thu nhỏ. Giữ mã tệp từ HTML khi chép trong app.
+  return body.textContent.trim() || [...body.querySelectorAll('img[data-file]')].some((i) => validFile(i.dataset.file)) ? [] : files
 }
 // Ảnh trỏ ra ngoài mạng không tải được (app không dùng mạng) nên bỏ khi dán
 function dropRemoteImages (html) {
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  doc.querySelectorAll('img').forEach((i) => { if (!(i.getAttribute('src') || '').startsWith('data:image/')) i.remove() })
+  doc.querySelectorAll('img').forEach((i) => { if (!(i.getAttribute('src') || '').startsWith('data:image/') && !validFile(i.dataset.file)) i.remove() })
   return doc.body.innerHTML
 }
 
@@ -153,7 +129,7 @@ export function renderEditor (docId, view) {
         const files = imagesToPaste(event.clipboardData)
         if (!files.length) return false
         event.preventDefault()
-        insertImages(editor, files, null, watchImage)
+        insertImages(editor, files, null)
         return true
       },
       handleDrop (view, event) {
@@ -161,16 +137,14 @@ export function renderEditor (docId, view) {
         if (!files.length) return false
         event.preventDefault()
         const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
-        insertImages(editor, files, pos, watchImage)
+        insertImages(editor, files, pos)
         return true
       }
     }
   })
   window.editor = editor // để kiểm thử
 
-  // ----- Ảnh đang chèn: khung "thả vào đây", tiến độ gửi -----
-  let images = []
-  const watchImage = (src) => images.push(imageProgress($('#page'), src))
+  // ----- Ảnh đang chèn: khung "thả vào đây" -----
   const paper = $('.paper'); let overs = 0
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files')
   paper.addEventListener('dragenter', (e) => { if (hasFiles(e)) { overs++; paper.classList.add('dropping') } })
@@ -178,7 +152,7 @@ export function renderEditor (docId, view) {
   paper.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault() })
   paper.addEventListener('drop', (e) => {
     overs = 0; paper.classList.remove('dropping')
-    if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); insertImages(editor, [...e.dataTransfer.files], null, watchImage) } // thả ngoài vùng chữ
+    if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); insertImages(editor, [...e.dataTransfer.files], null) } // thả ngoài vùng chữ
   })
   const glide = glideCarets($('#page')); editor.on('transaction', glide)
 
@@ -209,11 +183,16 @@ export function renderEditor (docId, view) {
   // ----- Người sửa cuối (hiện ở thư viện), ghi tối đa mỗi phút một lần cho đỡ tốn sóng -----
   let signed = 0
   const sign = (update, origin, d, txn) => {
-    if (!txn.local || origin === 'by' || !user.name || Date.now() - signed < 60000) return
+    if (!txn.local || origin === 'by' || origin === 'tep' || !user.name || Date.now() - signed < 60000) return
     signed = Date.now()
     if (meta.get('by') !== user.name) queueMicrotask(() => ydoc.transact(() => meta.set('by', user.name), 'by'))
   }
   ydoc.on('update', sign)
+
+  // ----- Ảnh kiểu cũ nằm trong tài liệu: đưa ra kho tệp -----
+  const adopt = adoptImages(ydoc); let adoptTimer
+  const adoptSoon = () => { clearTimeout(adoptTimer); adoptTimer = setTimeout(adopt, 700) }
+  ydoc.on('update', adoptSoon); provider.once('sync', adoptSoon)
 
   // ----- Bài cùng môn hoặc cùng thẻ -----
   const drawRelated = () => {
@@ -240,7 +219,6 @@ export function renderEditor (docId, view) {
       statusEl.face = face; statusEl.innerHTML = (cls === 'bad' ? '' : cls === 'ok' && !p ? TICK : SPIN) + `<span>${esc(text)}</span>`; if (lost) shake(statusEl)
     }
     statusEl.className = 'status ' + cls
-    images.forEach((f) => f(s.tx))
     $('#transfer').hidden = !p
     if (p) { $('#transfer-text').textContent = p.text; $('#transfer-bar').value = p.value }
   }
@@ -349,11 +327,12 @@ export function renderEditor (docId, view) {
     else ch().setHeading({ level: Number(v[1]) }).run()
   }
   $('#size').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setSize(parseFloat(e.target.value) || 11) } })
-  $('#file').onchange = (e) => { insertImages(editor, [...e.target.files], null, watchImage); e.target.value = '' }
+  $('#file').onchange = (e) => { insertImages(editor, [...e.target.files], null); e.target.value = '' }
 
   // Phím tắt thêm
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'p' && !isBoard) { e.preventDefault(); print() }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); actions.link() }
   }, { signal: ac.signal })
 
@@ -401,7 +380,15 @@ export function renderEditor (docId, view) {
   const fname = () => (meta.get('title') || 'tai-lieu').replace(/[\\/:*?"<>|]+/g, '_')
   // ảnh của mọi bảng vẽ trong trang, để kèm vào file xuất ra
   const pics = async () => { const out = {}; const ids = []; editor.state.doc.descendants((n) => { if (n.type.name === 'board') ids.push(n.attrs.bid) }); for (const id of ids) out[id] = await boardSVG(boardElements(ydoc, id)); return out }
-  const exportAs = (f) => async () => { try { f(await pics()) } catch (e) { console.error(e); notice(t('Chưa làm được'), t('Không mở được bảng vẽ.')) } }
+  const exportAs = (f) => async () => { try { const photos = await gatherImages(editor.state.doc); if (photos) f(await pics(), photos) } catch (e) { console.error(e); notice(t('Chưa làm được'), t('Không mở được bảng vẽ.')) } }
+  const print = async () => {
+    const photos = await gatherImages(editor.state.doc)
+    if (!photos || ac.signal.aborted) return
+    const restore = await settleImages($('#page'), photos)
+    if (ac.signal.aborted) return restore()
+    window.addEventListener('afterprint', restore, { once: true, signal: ac.signal })
+    if (window.ipc) window.ipc.postMessage('print'); else window.print()
+  }
   const boardMenu = () => [
     [t('Tải ảnh PNG'), async () => { const els = boardElements(ydoc, 'main'); if (els.length) download(fname() + '.png', '', await boardPNG(els)); else notice(t('Bảng trắng'), t('Bảng còn trống, chưa có gì để tải.')) }],
     [t('Tải ảnh SVG'), async () => { const svg = await boardSVG(boardElements(ydoc, 'main')); if (svg) download(fname() + '.svg', 'image/svg+xml', svg); else notice(t('Bảng trắng'), t('Bảng còn trống, chưa có gì để tải.')) }]
@@ -414,9 +401,9 @@ export function renderEditor (docId, view) {
     [t('Đổi tên của tôi'), rename]
   ])
   const pageMenu = () => [
-    [t('In hoặc lưu thành PDF'), () => window.ipc ? window.ipc.postMessage('print') : window.print()],
-    [t('Tải về file Markdown (.md)'), exportAs((p) => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels() }, p)))],
-    [t('Tải về file HTML'), exportAs((p) => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor, p)}`))],
+    [t('In hoặc lưu thành PDF'), print],
+    [t('Tải về file Markdown (.md)'), exportAs((p, photos) => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels() }, p, photos)))],
+    [t('Tải về file HTML'), exportAs((p, photos) => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor, p, photos)}`))],
     [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', toText(editor))]
   ]
 
@@ -436,7 +423,7 @@ export function renderEditor (docId, view) {
     for (let i = 0; i < 75 && !ac.signal.aborted; i++, await new Promise((resolve) => setTimeout(resolve, 200))) {
       let n = 0; let pos = null // thứ tự khối trùng với core/src/library.rs
       editor.state.doc.descendants((node, p) => {
-        if (['paragraph', 'heading', 'codeBlock', 'blockMath'].includes(node.type.name) && n++ === want.block) pos = p
+        if (want.file ? node.type.name === 'file' && node.attrs.file === want.file : ['paragraph', 'heading', 'codeBlock', 'blockMath'].includes(node.type.name) && n++ === want.block) pos = p
         return pos == null
       })
       if (pos == null || !provider.synced) continue
@@ -446,6 +433,7 @@ export function renderEditor (docId, view) {
       const page = $('#page').getBoundingClientRect(); const r = el.getBoundingClientRect()
       flash.style.top = r.top - page.top - 4 + 'px'; flash.style.height = r.height + 8 + 'px'
       $('#page').append(flash); setTimeout(() => flash.remove(), 2400)
+      if (want.file) window.dispatchEvent(new CustomEvent('studydocs-file', { detail: { file: want.file, page: want.page } })) // khối PDF mở đúng trang
       return
     }
   }
@@ -498,7 +486,7 @@ export function renderEditor (docId, view) {
   lib.here(docId); drawRelated()
 
   return () => {
-    closeBoard?.(); ac.abort(); clearTimeout(outlineTimer); offStatus(); offLib(); offRename(); lib.here(null)
+    closeBoard?.(); ac.abort(); clearTimeout(outlineTimer); clearTimeout(adoptTimer); offStatus(); offLib(); offRename(); lib.here(null)
     provider.awareness.off('change', renderPeople); provider.awareness.off('change', drawCarets)
     editor.destroy(); provider.destroy(); local?.destroy(); ydoc.destroy()
   }

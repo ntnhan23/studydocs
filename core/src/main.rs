@@ -2,6 +2,7 @@
 //! Một file chạy duy nhất: giữ tài liệu, nói chuyện Bluetooth, và hiện giao diện (127.0.0.1) trong cửa sổ riêng.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ble;
+mod files;
 mod history;
 mod hub;
 mod library;
@@ -12,7 +13,8 @@ mod wire;
 mod zip;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, Request, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -151,7 +153,10 @@ async fn search(State(app): Ctx, Query(q): Query<HashMap<String, String>>) -> Js
         }
     }
     for d in app.hub().search(&q) {
-        if !docs.iter().any(|x| x["id"] == d["id"]) { docs.push(d) }
+        match docs.iter_mut().find(|x| x["id"] == d["id"]) {
+            Some(x) => if d["score"].as_u64() > x["score"].as_u64() { *x = d }, // máy này có thể có thêm chữ của PDF
+            None => docs.push(d),
+        }
     }
     library::rank(&mut docs);
     Json(json!({"docs": docs, "partial": partial}))
@@ -165,6 +170,56 @@ async fn version(State(app): Ctx, Path((id, at)): Path<(String, u64)>) -> Respon
 /// Chụp bản hiện tại: {"keep": true} = người dùng tự đánh dấu, giữ mãi
 async fn mark_version(State(app): Ctx, Path(id): Path<String>, Json(b): Json<Value>) -> Response {
     reply(app.hub().mark_version(&id, b["keep"] == true).map(|_| json!({"ok": true})).map_err(String::from))
+}
+// tệp đính kèm, xem files.rs
+async fn put_file(State(app): Ctx, body: Bytes) -> Response {
+    if body.is_empty() || body.len() as u64 > files::MAX { return reply(Err("Tệp rỗng hoặc lớn quá 64 MB".into())) }
+    let (root, size) = (app.hub().files.root(), body.len());
+    // băm và ghi ngoài khoá: tệp lớn không được làm đứng người đang gõ
+    match tokio::task::spawn_blocking(move || files::store(&root, &body)).await {
+        Ok(Ok(hash)) => {
+            app.hub().files.stored(&hash);
+            reply(Ok(json!({"ok": true, "hash": hash, "size": size})))
+        }
+        e => {
+            log!("Không cất được tệp: {e:?}");
+            reply(Err("Không lưu được tệp xuống ổ cứng".into()))
+        }
+    }
+}
+/// `?co`: chưa có thì trả 204 thay cho 404, để trang hỏi dò mà không bị trình duyệt ghi lỗi
+async fn get_file(State(app): Ctx, Path(hash): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let path = app.hub().files.path(&hash);
+    let Some(b) = path.and_then(|p| std::fs::read(p).ok()) else { return if q.contains_key("co") { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }.into_response() };
+    // nội dung do máy khác gửi: không bao giờ được chạy như một trang web của app
+    ([(header::CONTENT_TYPE, "application/octet-stream"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::CONTENT_DISPOSITION, "attachment"), (header::CONTENT_SECURITY_POLICY, "sandbox")], b).into_response()
+}
+async fn want_file(State(app): Ctx, Path(hash): Path<String>, Json(b): Json<Value>) -> Response {
+    let mut h = app.hub();
+    let r = h.files.want(&hash, b["size"].as_u64().unwrap_or(0), b["now"] == true, true);
+    h.pump_files();
+    reply(r.map(|_| json!({"ok": true})).map_err(String::from))
+}
+async fn stop_file(State(app): Ctx, Path(hash): Path<String>) -> Response {
+    app.hub().stop_file(&hash);
+    reply(Ok(json!({"ok": true})))
+}
+async fn file_text(State(app): Ctx, Path(hash): Path<String>, Json(b): Json<Value>) -> Response {
+    let pages: Vec<String> = serde_json::from_value(b["pages"].clone()).unwrap_or_default();
+    reply(app.hub().files.save_text(&hash, &pages).map(|_| json!({"ok": true})).map_err(|e| { log!("Không lưu được chữ của tệp {hash}: {e}"); "Không lưu được chữ của tệp".into() }))
+}
+/// Dọn các tệp không còn tài liệu nào nhắc tới (xem files::sweep)
+async fn clean_files(app: Arc<App>, data: PathBuf) {
+    app.hub().save_all();
+    match tokio::task::spawn_blocking(move || files::sweep(&data)).await {
+        Ok(Ok(names)) if !names.is_empty() => {
+            let mut h = app.hub();
+            let open = h.open_docs();
+            log!("Dọn kho tệp: xoá {} file cũ không còn dùng", h.files.remove(&names, &open));
+        }
+        Ok(Err(e)) => log!("Chưa dọn kho tệp được: {e}"),
+        _ => {}
+    }
 }
 /// Mở phòng: {"password": "..."}; bỏ trống = ai ở gần cũng vào được
 async fn host(State(app): Ctx, Json(b): Json<Value>) -> Response {
@@ -454,6 +509,8 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         .route("/api/info", get(info)).route("/api/docs", get(docs)).route("/api/docs/{id}", delete(del))
         .route("/api/docs/{id}/meta", post(set_meta))
         .route("/api/docs/{id}/history", get(versions).post(mark_version)).route("/api/docs/{id}/history/{at}", get(version)).route("/api/search", get(search))
+        .route("/api/files", post(put_file).layer(DefaultBodyLimit::max(files::MAX as usize + 1024))).route("/api/files/{hash}", get(get_file))
+        .route("/api/files/{hash}/want", post(want_file).delete(stop_file)).route("/api/files/{hash}/text", post(file_text).layer(DefaultBodyLimit::max(32 << 20)))
         .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave)).route("/api/unlock", post(unlock))
         .route("/api/speed", post(speed_test)).route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
     let router = if app.cfg.debug_bus { router.route("/busdebug", get(busdebug)) } else { router };
@@ -468,6 +525,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         let mut alone = Instant::now();
         for n in 1u64.. {
             t.tick().await;
+            if n % 86_400 == 600 { tokio::spawn(clean_files(b.clone(), data.clone())); } // 10 phút sau khi mở, rồi mỗi ngày
             let busy = { let mut h = b.hub(); h.tick(n); h.role == Role::Host && h.peers() > 0 };
             if b.windows.load(Relaxed) > 0 || busy || !b.browser.load(Relaxed) || !b.had_window.load(Relaxed) { alone = Instant::now() }
             if alone.elapsed() > Duration::from_secs(15) { b.quit.notify_one(); return }

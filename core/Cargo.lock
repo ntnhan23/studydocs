@@ -2946,6 +2946,7 @@ dependencies = [
  "muda",
  "scrypt",
  "serde_json",
+ "sha2 0.10.9",
  "tao",
  "tokio",
  "tokio-tungstenite",

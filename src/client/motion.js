@@ -1,7 +1,7 @@
 // Chuyển động của giao diện. Mọi hiệu ứng chạy bằng play() để một chỗ lo việc tắt:
 // khi người dùng tắt trong Cài đặt hoặc hệ điều hành yêu cầu giảm chuyển động thì chỉ còn mờ dần.
 // Phần CSS tương ứng nằm ở cuối style.css, theo thuộc tính data-motion trên thẻ html.
-import { prefs } from './prefs.js'
+import { prefs, t } from './prefs.js'
 
 export const EASE = 'cubic-bezier(.2,.8,.2,1)'
 export const BOUNCE = 'cubic-bezier(.3,1.6,.5,1)'
@@ -140,27 +140,27 @@ export function glideCarets (page) {
   return () => { frame ||= requestAnimationFrame(look) }
 }
 
-/// Ảnh vừa chèn: phủ mờ, thanh gạch chéo chạy theo lượng đã gửi, gửi xong thì rõ dần và có dấu tick.
-/// Lớp phủ nằm ngoài nội dung bài. Trả về hàm nhận tiến độ: { done, total } hoặc null
-export function imageProgress (page, src) {
-  const find = () => [...page.querySelectorAll('.prose img')].find((i) => i.src === src)
-  let img = find(); let box = null; let sent = false; let over = false; const born = Date.now()
-  const end = () => {
-    if (over) return; over = true; clearInterval(iv)
-    if (!box) return
-    box.classList.add('done'); box.innerHTML = TICK.replace('width="16" height="16"', 'width="52" height="52"')
-    const b = box; after(play(b, [{ opacity: 1 }, { offset: 0.6, opacity: 1 }, { opacity: 0 }], { duration: 900, fill: 'forwards' }), () => b.remove())
+/// Ảnh đang tải về: phủ mờ, thanh gạch chéo chạy theo lượng đã nhận, xong thì có dấu tick. Lớp phủ nằm trong khung ảnh `box`.
+/// Trả về hàm nhận trạng thái từ watchFile, hoặc null để gỡ. again() = người dùng bấm tải lại
+export function imageProgress (box, again) {
+  let el = null; let quiet = 0
+  const end = () => { clearInterval(quiet); const b = el; el = null; return b }
+  const ask = () => { if (el) { el.querySelector('button').hidden = false; el.querySelector('span').textContent = t('Chưa máy nào gửi ảnh này.') } }
+  return (p) => {
+    if (!p) return end()?.remove()
+    if (p.state === 'ready') {
+      const b = end(); if (!b) return
+      b.classList.add('done'); b.innerHTML = TICK.replace('width="16" height="16"', 'width="52" height="52"')
+      return after(play(b, [{ opacity: 1 }, { offset: 0.6, opacity: 1 }, { opacity: 0 }], { duration: 900, fill: 'forwards' }), () => b.remove())
+    }
+    if (!el) {
+      el = document.createElement('div'); el.className = 'img-wait'; el.contentEditable = 'false'
+      el.innerHTML = `<span></span><button class="btn" type="button" hidden>${t('Tải lại')}</button><div class="img-bar"><i></i></div>`
+      el.querySelector('button').onclick = () => { el.querySelector('button').hidden = true; el.querySelector('span').textContent = t('Đang tìm ảnh...'); clearTimeout(quiet); quiet = setTimeout(ask, 8000); again() }
+      box.append(el)
+    }
+    clearTimeout(quiet); const note = el.querySelector('span'); const b = el.querySelector('button')
+    el.querySelector('i').style.transform = `scaleX(${Math.min(1, p.have / Math.max(1, p.size))})`
+    if (p.state === 'run') { b.hidden = true; note.textContent = p.eta >= 2 ? t('Còn khoảng {n} giây', { n: Math.ceil(p.eta) }) : '' } else if (p.state === 'stop') { b.hidden = false; note.textContent = t('Đã dừng tải.') } else quiet = setTimeout(ask, 5000)
   }
-  const draw = (p) => {
-    if (over) return
-    if (!img?.isConnected) img = find()
-    if (!page.isConnected || (!img && Date.now() - born > 1500)) { box?.remove(); box = null; return end() }
-    if (!img) return
-    if (!box) { box = document.createElement('div'); box.className = 'img-wait'; box.setAttribute('aria-hidden', 'true'); box.innerHTML = '<div class="img-bar" hidden><i></i></div>'; page.append(box) }
-    const o = page.getBoundingClientRect(); const r = img.getBoundingClientRect()
-    Object.assign(box.style, { left: r.left - o.left + 'px', top: r.top - o.top + 'px', width: r.width + 'px', height: r.height + 'px' })
-    if (p) { sent = true; const bar = box.firstElementChild; bar.hidden = false; bar.firstElementChild.style.transform = `scaleX(${Math.min(1, p.done / Math.max(1, p.total))})` } else if (sent || Date.now() - born > 1000) end()
-  }
-  let now = null; const iv = setInterval(() => draw(now), 200)
-  return (p) => { now = p; draw(p) }
 }

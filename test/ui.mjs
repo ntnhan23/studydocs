@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
 const [A, B, shots] = process.argv.slice(2)
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -63,10 +64,33 @@ const paste = (p, kind) => p.evaluate(async (kind) => {
   document.querySelector('.prose').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
 }, kind)
 await a.click('.prose'); await a.keyboard.press('Control+End'); await a.keyboard.press('Enter'); await paste(a, 'image')
-await a.waitForSelector('.prose img[src]', { timeout: 30000 })
-const size = await a.evaluate(() => document.querySelector('.prose img[src]').src.length)
+const photo = async (p) => {
+  await p.waitForFunction(() => {
+    const i = document.querySelector('.prose [data-node=image] img[src^="blob:"]')
+    return i?.complete && i.naturalWidth > 1
+  }, null, { timeout: 120000 })
+  const { file, size, src } = await p.evaluate(() => {
+    let attrs
+    editor.state.doc.descendants((n) => { if (n.type.name === 'image') attrs = n.attrs })
+    return attrs
+  })
+  assert.equal(src, null)
+  const bytes = p.url().startsWith('file:') ? Buffer.from(await p.evaluate((hash) => new Promise((resolve, reject) => {
+    const db = indexedDB.open('studydocs-tep')
+    db.onerror = () => reject(db.error)
+    db.onsuccess = () => {
+      const read = db.result.transaction('tep').objectStore('tep').get(hash)
+      read.onerror = () => reject(read.error)
+      read.onsuccess = () => { db.result.close(); read.result.arrayBuffer().then((b) => resolve([...new Uint8Array(b)]), reject) }
+    }
+  }), file)) : Buffer.from(await (await fetch(new URL('/api/files/' + file, p.url()))).arrayBuffer())
+  assert.equal(bytes.length, size)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), file)
+  return { file, size }
+}
+const { file, size } = await photo(a)
 console.log('     ảnh sau nén:', Math.round(size / 1024), 'KB'); assert.ok(size < 250 * 1024)
-await until(b, (n) => document.querySelector('.prose img[src]')?.src.length === n, size, 'ảnh sang B nguyên vẹn')
+assert.deepEqual(await photo(b), { file, size }); ok('ảnh sang B nguyên vẹn')
 await b.keyboard.press('Control+End'); await b.keyboard.press('Enter'); await paste(b, 'excel')
 await until(a, () => document.querySelector('.prose table')?.textContent.includes('ô Excel') && document.querySelectorAll('.prose img[src]').length === 1, null, 'dán từ Excel ra bảng, không ra ảnh, bỏ ảnh ngoài mạng')
 

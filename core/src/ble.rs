@@ -47,6 +47,7 @@ const MARK: usize = 16;
 async fn pump<F: Future<Output = Res<()>>>(app: &App, send: impl Fn(Vec<u8>, bool) -> F) -> String {
     let mut flying = FuturesUnordered::new();
     let (mut since, mut hold) = (0, false);
+    let mut next_send = Instant::now();
     loop {
         tokio::select! {
             Some((firm, r)) = flying.next() => {
@@ -56,14 +57,19 @@ async fn pump<F: Future<Output = Res<()>>>(app: &App, send: impl Fn(Vec<u8>, boo
                     return e;
                 }
             }
-            c = next_chunk(app), if !hold && flying.len() < WINDOW => {
+            // Chỉ giãn thời điểm bắt đầu gửi. Trong lúc chờ vẫn phải chạy các lượt
+            // đang bay, kể cả khi lượt cuối là mốc phải chờ phản hồi.
+            c = async {
+                if next_send > Instant::now() { tokio::time::sleep_until(next_send.into()).await }
+                next_chunk(app).await
+            }, if !hold && flying.len() < WINDOW => {
                 since += 1;
                 hold = !is_bulk(&c) || is_bulk_end(&c) || since >= MARK;
                 if hold { since = 0 }
                 let (firm, sent) = (hold, send(c, hold));
                 flying.push(async move { (firm, timeout(Duration::from_secs(10), sent).await.unwrap_or_else(|_| Err("Chủ phòng không nhận dữ liệu".into()))) });
-                let gap = if app.hub().role == Role::Host { app.hub().gap } else { Duration::ZERO };
-                if !gap.is_zero() { sleep(gap).await }
+                let hub = app.hub();
+                if hub.role == Role::Host { next_send = Instant::now() + hub.gap }
             }
         }
     }
