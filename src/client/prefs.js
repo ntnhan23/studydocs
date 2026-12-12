@@ -115,6 +115,7 @@ const EN = {
   'Xong! Hôm nay bạn đã ôn {n} thẻ.': 'Done! Cards reviewed today: {n}.', 'Hôm nay không còn thẻ nào cần ôn.': 'No cards are due today.', 'Đợt ôn tiếp theo: ngày mai.': 'Next review: tomorrow.', 'Đợt ôn tiếp theo: {n} ngày nữa.': 'Next review: in {n} days.', 'Chưa có thẻ hỏi đáp nào.': 'No flashcards yet.',
   'Trong một trang, gõ / rồi chọn "Thẻ hỏi đáp". Bôi đen chữ trước thì chữ đó thành câu hỏi.': 'In a page, type / and choose "Flashcard". Select text first and it becomes the question.',
   'Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Thẻ nhớ được sẽ giãn dần: 1, 3, 7, 14, 30 rồi 60 ngày. Tiến độ chỉ lưu trên máy bạn.': 'Space flips, 1 is not yet, 2 is got it. Remembered cards return after 1, 3, 7, 14, 30, then 60 days. Progress stays on your computer.',
+  'Hiệu ứng chuyển động': 'Animations', 'Thả ảnh vào đây': 'Drop the image here', 'Giữ để xoá': 'Hold to delete', 'Giữ để bỏ môn này': 'Hold to remove this subject',
   // câu báo lỗi do app Rust gửi lên (phần sau dấu ": " là chi tiết kỹ thuật, giữ nguyên)
   'Bluetooth đang tắt. Bật Bluetooth trong cài đặt máy, app sẽ tự thử lại.': 'Bluetooth is off. Turn it on in your system settings and the app will retry.',
   'Không phát được Bluetooth': 'Bluetooth could not broadcast',
@@ -148,6 +149,9 @@ export const prefs = {
   // thanh bên thu gọn khi soạn thảo
   folded: read('studydocs-side') === 'off',
   foldSide (on) { this.folded = on; write('studydocs-side', on ? 'off' : 'on') },
+  // hiệu ứng chuyển động
+  motion: read('studydocs-motion') !== 'off',
+  setMotion (on) { this.motion = on; write('studydocs-motion', on ? 'on' : 'off') },
   toggleTheme () { this.theme = this.theme === 'dark' ? 'light' : 'dark'; write('studydocs-theme', this.theme); apply() },
   get locale () { return this.lang === 'en' ? 'en-GB' : 'vi-VN' }
 }

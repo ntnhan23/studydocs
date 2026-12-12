@@ -3,10 +3,11 @@
 import { icon } from './icons.js'
 import { net } from './net.js'
 import { prefs, t } from './prefs.js'
-import { $, esc, hex, user, saveUser, onRename, dialog, notice, askName, popover, closePopover, randomId, ago, initial } from './util.js'
+import { $, esc, hex, user, saveUser, onRename, dialog, notice, askName, popover, closePopover, randomId, ago, initial, dropDialog } from './util.js'
 import { lib, CHALKS, setMeta, askLabels, askSubject } from './lib.js'
 import { caretSwitches } from './carets.js'
 import { openFinder } from './finder.js'
+import { play, slideIn, pop, flash, shake, repaint, roll, num, openBook, openSheet, crossfade, slideSide, setMotion, holdButton } from './motion.js'
 import logo from '../../packaging/logo/vo.svg'
 import { mountReview, dueCards, allCards, onReview } from './review.js'
 import { renderEditor } from './editor.js'
@@ -71,7 +72,7 @@ const narrow = matchMedia('(max-width: 900px)')
 const inDoc = () => location.hash.startsWith('#/d/')
 export function toggleSide () {
   if (narrow.matches) $('#app').classList.toggle('side-open')
-  else { prefs.foldSide(!prefs.folded); foldSide() }
+  else slideSide($('#side'), view(), () => { prefs.foldSide(!prefs.folded); foldSide() })
 }
 // Chỉ thu gọn khi đang soạn thảo; các trang khác luôn có thanh bên
 const foldSide = () => $('#app').classList.toggle('folded', prefs.folded && inDoc())
@@ -95,11 +96,11 @@ function drawSubjects () {
   const html = lib.names().map((s) => `<a class="nav" href="${esc(subjectLink(s))}"${location.hash === subjectLink(s) ? ' aria-current="page"' : ''}><i class="chip ${lib.chalk(s)}"></i><span>${esc(s)}</span></a>`).join('') || `<p>${t('Chưa có môn nào.')}</p>`
   const el = $('#side-subjects'); if (el && el.shown !== html) { el.shown = html; el.innerHTML = html }
 }
-function drawDue () { const el = $('#due'); if (el) { const n = dueCards().length; el.textContent = n || ''; el.title = n ? t('{n} thẻ cần ôn hôm nay', { n }) : '' } }
+function drawDue () { const el = $('#due'); if (el) { const n = dueCards().length; roll(el, n || ''); el.title = n ? t('{n} thẻ cần ôn hôm nay', { n }) : '' } }
 function drawMe () { if ($('#settings')) $('#settings').innerHTML = avatar(user) + `<span>${esc(user.name || t('Chưa có tên'))}</span>${icon('settings', 20)}` }
 function drawPill () {
   const st = roomState(net.status); const pill = $('#pill'); const d = $('#room-dot')
-  if (pill) { pill.hidden = !prefs.pill; pill.className = 'pill ' + st.cls; pill.title = st.text; pill.innerHTML = `<i></i><span>Bluetooth: ${esc(st.short)}</span>` }
+  if (pill) { if (st.cls === 'bad' && !pill.classList.contains('bad')) shake(pill); pill.hidden = !prefs.pill; pill.className = 'pill ' + st.cls; pill.title = st.text; pill.innerHTML = `<i></i><span>Bluetooth: ${esc(st.short)}</span>` }
   if (d) { d.hidden = prefs.pill; d.className = 'room-dot ' + st.cls; d.title = st.text; d.setAttribute('aria-label', st.text) }
 }
 async function addSubject () { const s = await askSubject(); if (s) location.hash = subjectLink(s) }
@@ -112,7 +113,7 @@ function openSettings () {
   d.innerHTML = `<form method="dialog"><h2>${t('Cài đặt')}</h2>
     <label>${t('Tên của bạn')}<input id="my-name" value="${esc(user.name)}" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${t('Ghi tên bạn vào đây')}"></label>
     <label>${t('Ngôn ngữ')}<select id="lang"><option value="vi" lang="vi">Tiếng Việt</option><option value="en" lang="en">English</option></select></label>
-    <div class="switches">${row('theme', t('Chế độ tối'), prefs.theme === 'dark')}${row('pill-switch', t('Hiện trạng thái Bluetooth ở Tổng quan'), prefs.pill)}</div>
+    <div class="switches">${row('theme', t('Chế độ tối'), prefs.theme === 'dark')}${row('motion-switch', t('Hiệu ứng chuyển động'), prefs.motion)}${row('pill-switch', t('Hiện trạng thái Bluetooth ở Tổng quan'), prefs.pill)}</div>
     <h3>${t('Con trỏ của người khác')}</h3><div class="switches" id="my-carets"></div>
     <div class="dialog-actions"><button class="btn primary">${t('Xong')}</button></div></form>`
   document.body.append(d)
@@ -120,12 +121,13 @@ function openSettings () {
   $d('#lang').value = prefs.lang
   $d('#my-name').oninput = (e) => saveUser(e.target.value)
   $d('#lang').onchange = (e) => { prefs.setLang(e.target.value); d.close(); d.remove(); route(); openSettings(); $('#lang').focus() }
-  $d('#theme').onchange = () => prefs.toggleTheme()
+  $d('#theme').onchange = () => crossfade(() => prefs.toggleTheme())
+  $d('#motion-switch').onchange = (e) => setMotion(e.target.checked)
   $d('#pill-switch').onchange = (e) => { prefs.showPill(e.target.checked); drawPill() }
   const draw = () => caretSwitches($d('#my-carets'), lib.people(), t('Khi có bạn vào phòng, tên từng người hiện ở đây.'))
   const off = lib.onChange(draw); draw()
   d.onclick = (e) => { if (e.target === d) d.close() }
-  d.onclose = () => { off(); d.remove() }
+  d.onclose = () => { off(); dropDialog(d) }
   d.showModal()
 }
 
@@ -145,14 +147,20 @@ function docRow (d, live) {
 async function docClick (e) {
   const b = e.target.closest('[data-pin], [data-label], [data-del]'); if (!b) return
   const d = lib.docs.find((x) => x.id === (b.dataset.pin || b.dataset.label || b.dataset.del)); if (!d) return
-  if (b.dataset.pin) return setMeta(d.id, { pin: !d.pin })
+  if (b.dataset.pin) {
+    await setMeta(d.id, { pin: !d.pin })
+    const now = view().querySelector(`[data-pin="${CSS.escape(d.id)}"]`)
+    play(now?.querySelector('svg'), [{ transform: 'translateY(-7px) rotate(-18deg) scale(1.3)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.3,1.6,.5,1)' }); if (!d.pin) flash(now?.closest('.doc'))
+    return
+  }
   if (b.dataset.label) return askLabels(d)
-  if (!await dialog({ title: t('Xoá "{title}"?', { title: d.title || t('Chưa đặt tên') }), text: t('Trang biến mất khỏi danh sách. File cũ vẫn nằm trong thư mục dữ liệu, đuôi .deleted.'), ok: t('Xoá'), danger: true })) return
+  if (!await dialog({ title: t('Xoá "{title}"?', { title: d.title || t('Chưa đặt tên') }), text: t('Trang biến mất khỏi danh sách. File cũ vẫn nằm trong thư mục dữ liệu, đuôi .deleted.'), ok: t('Giữ để xoá'), danger: true })) return
   const r = await net.deleteDoc(d.id).catch((err) => ({ ok: false, error: err.message }))
   if (!r.ok) return notice(t('Chưa xoá được'), t(r.error || t('Thử lại sau.')))
   indexedDB.deleteDatabase('studydocs-' + d.id) // để bản lưu trong trình duyệt không "sống lại"
   lib.load()
 }
+let greeted = false // các cuốn vở chỉ hiện lần lượt ở lần đầu mở app
 /// Vẽ lại phần nào đổi khi danh sách, người trong phòng hay kết nối đổi. `parts()` trả { '#id': html }
 function livePage (parts) {
   let alive = true; const shown = {}
@@ -163,7 +171,8 @@ function livePage (parts) {
       const el = $(sel); const f = el.contains(document.activeElement) && document.activeElement
       const key = f && (f.id ? '#' + f.id : f.getAttribute('href') ? `[href="${CSS.escape(f.getAttribute('href'))}"]` : Object.keys(f.dataset).map((k) => `[data-${k}="${CSS.escape(f.dataset[k])}"]`)[0])
       const typed = f?.tagName === 'INPUT' ? f.value : null
-      shown[sel] = html; el.innerHTML = html
+      shown[sel] = html; repaint(el, html, { intro: sel === '#shelf' && !greeted })
+      if (sel === '#shelf' && el.querySelector('.book:not(.add)')) greeted = true
       const again = key && el.querySelector(key); if (again) { again.focus(); if (typed != null) again.value = typed }
     }
   }
@@ -191,7 +200,7 @@ function renderHome () {
     <section><div class="head"><h2>${t('Vở của nhóm')}</h2><button class="link" id="add-subject">${icon('plus', 18)} ${t('Thêm môn')}</button></div><ul class="shelf" id="shelf"></ul></section>
     <section class="split">
       <div><div class="head"><h2>${t('Viết tiếp')}</h2><a class="link" href="#/all">${t('Xem tất cả')}</a></div><div class="card"><ul class="docs" id="recent"></ul></div></div>
-      <div><div class="head"><h2>${t('Ôn tập hôm nay')}</h2><a class="link" href="#/on-tap">${t('Mở rộng')}</a></div><div class="note" id="review"></div>
+      <div><div class="head"><h2>${t('Ôn tập hôm nay')}</h2><a class="link" href="#/on-tap">${t('Mở rộng')}</a></div><div id="review"></div>
         <div class="head pins-head"><h2>${t('Đã ghim')}</h2></div><div class="card" id="pins"></div></div>
     </section></div>`
   const page = livePage(() => {
@@ -204,7 +213,7 @@ function renderHome () {
     const pins = docs.filter((d) => d.pin)
     return {
       '#hello': user.name
-        ? `<h1>${esc(t('Chào {name}, hôm nay ôn gì nào?', { name: user.name.split(/\s+/).pop() }))}</h1><p>${t('{n} trang ghi chép trong {m} cuốn vở của nhóm.', { n: docs.length, m: subjects.length })}</p>`
+        ? `<h1>${esc(t('Chào {name}, hôm nay ôn gì nào?', { name: user.name.split(/\s+/).pop() }))}</h1><p>${t('{n} trang ghi chép trong {m} cuốn vở của nhóm.', { n: num(docs.length), m: num(subjects.length) })}</p>`
         : `<h1>${t('Chào bạn, bạn tên gì?')}</h1><form id="name-form"><input id="name" maxlength="40" autocomplete="off" spellcheck="false" aria-label="${t('Họ và tên')}" placeholder="${t('Ghi tên bạn vào đây')}"><button class="btn">${t('Lưu tên')}</button></form>`,
       '#here': lib.people().slice(0, 6).map((p) => avatar(p)).join(''),
       '#new-box': newButton(),
@@ -242,25 +251,26 @@ function renderList (subject) { // null = tất cả
     const tags = [...new Set(mine.flatMap((d) => d.tags || []))].sort((a, b) => a.localeCompare(b, 'vi'))
     if (!tags.includes(tag)) tag = null
     const live = readers(); const shown = mine.filter((d) => !tag || d.tags?.includes(tag))
-    const count = `<p>${t('{n} trang', { n: mine.length })}</p>`
-    const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Bỏ môn này')}</button>`}` : ''}${newButton()}</div>`
+    const count = `<p>${t('{n} trang', { n: num(mine.length) })}</p>`
+    const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}${newButton()}</div>`
     return {
       '#banner': all ? `<div class="plain"><div><h1>${esc(name)}</h1>${count}</div>${tools}</div>` : `<div class="cover ${lib.chalk(subject)}"><div class="plate"><h1>${esc(name)}</h1>${count}</div>${tools}</div>`,
       '#filter': tags.map((x) => `<button class="tag" data-tag="${esc(x)}" aria-pressed="${x === tag}">#${esc(x)}</button>`).join(''),
       '#list': shown.map((d) => docRow(d, live)).join('') || emptyDocs()
     }
   })
+  const arm = () => { const b = $('#drop-subject'); if (b && !b.armed) { b.armed = true; holdButton(b, () => { lib.drop(subject); location.hash = '#/' }) } }
+  const offArm = lib.onChange(arm); arm()
   view().onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return
     if (b.id === 'new') newDoc(subject || '')
-    if (b.id === 'drop-subject') { lib.drop(subject); location.hash = '#/' }
     if (b.id === 'recolor') {
       popover(b, `<div class="swatches chalks">${CHALKS.map((c, i) => `<button class="sw c-${c}" data-c="${c}" aria-label="${t('Màu {n}', { n: i + 1 })}" aria-pressed="${'c-' + c === lib.chalk(subject)}"></button>`).join('')}</div>`,
-        (el) => el.querySelectorAll('[data-c]').forEach((x) => { x.onclick = () => { closePopover(); lib.setChalk(subject, x.dataset.c) } }))
+        (el) => el.querySelectorAll('[data-c]').forEach((x) => { x.onclick = () => { closePopover(); lib.setChalk(subject, x.dataset.c); flash($('.cover')) } }))
     }
     if (b.dataset.tag != null) { tag = b.dataset.tag === tag ? null : b.dataset.tag; page.paint() }
   }
-  return page.stop
+  return () => { offArm(); page.stop() }
 }
 
 // =====================================================================
@@ -269,7 +279,7 @@ function renderList (subject) { // null = tất cả
 function renderReview () {
   document.title = t('Ôn tập') + ' | StudyDocs'
   view().className = 'page-review'
-  view().innerHTML = `<div class="wrap narrow"><h1>${t('Ôn tập')}</h1><div class="filter" id="filter"></div><div class="note big" id="review"></div>
+  view().innerHTML = `<div class="wrap narrow"><h1>${t('Ôn tập')}</h1><div class="filter" id="filter"></div><div class="big" id="review"></div>
     <p class="hint">${t('Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Thẻ nhớ được sẽ giãn dần: 1, 3, 7, 14, 30 rồi 60 ngày. Tiến độ chỉ lưu trên máy bạn.')}</p></div>`
   let subject = null; let review = mountReview($('#review'))
   const draw = () => {
@@ -301,23 +311,27 @@ function renderRoom () {
     try { await fn() } catch (e) { if (e.name !== 'NotFoundError') await notice(t('Chưa làm được'), t(e.message)) } finally { btn.disabled = false; btn.innerHTML = old }
   }
   const scanBox = $('#scan')
+  const WAVES = `<div class="waves" aria-hidden="true"><i></i><i></i><i></i>${icon('people', 26)}</div>`
   const doScan = (btn) => run(btn, t('Đang tìm...'), async () => {
-    const list = await net.scan()
-    scanBox.hidden = false
+    scanBox.hidden = false; scanBox.innerHTML = WAVES
+    const list = await net.scan().catch((e) => { scanBox.hidden = true; throw e })
     scanBox.innerHTML = list.length
       ? `<p>${t('Chọn máy của chủ phòng:')}</p>` + list.map((d) => `<button class="btn" data-join="${esc(d.id)}">${esc(d.name || t('Máy không tên'))}</button>`).join('')
       : `<p>${t('Không thấy phòng nào ở gần. Nhờ chủ phòng bấm "Tạo phòng", lại gần nhau hơn rồi bấm "Vào phòng" lần nữa. Cả nhóm phải dùng cùng một bản app.')}</p>`
-    scanBox.querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => run(b, t('Đang vào...'), async () => { await net.join(b.dataset.join); scanBox.hidden = true }) })
+    scanBox.querySelectorAll('[data-join]').forEach((b, i) => { pop(b, { delay: i * 60 })
+      b.onclick = () => run(b, t('Đang vào...'), async () => { await net.join(b.dataset.join); scanBox.hidden = true }) })
   })
-  let lastKey = ''
+  let lastKey = ''; let lastCls = ''
   const draw = () => {
     const s = net.status; const st = roomState(s); const people = lib.people()
     $('#room').textContent = st.text; $('#room').className = 'room-state ' + st.cls
-    const person = (p, name, note) => `<li>${avatar(p)}<span><b>${esc(name)}</b><small>${esc(note)}</small></span></li>`
+    if (s.role === 'host' && s.ble === 'starting') { scanBox.hidden = false; if (!scanBox.querySelector('.waves')) scanBox.innerHTML = WAVES } else if (s.role === 'host') scanBox.hidden = true
+    if (st.cls === 'bad' && lastCls && lastCls !== 'bad') shake($('#room')); lastCls = st.cls || 'none'
+    const person = (p, name, note) => `<li data-key="${esc(p === user ? '' : p.name || '?')}">${avatar(p)}<span><b>${esc(name)}</b><small>${esc(note)}</small></span></li>`
     const html = person(user, t('{name} (bạn)', { name: user.name || t('Chưa có tên') }), t('đang ở đây')) +
       people.map((p) => person(p, p.name || t('Không tên'), p.doc ? t('đang mở "{title}"', { title: lib.docs.find((d) => d.id === p.doc)?.title || t('Chưa đặt tên') }) : t('đang xem danh sách'))).join('') +
       (people.length ? '' : `<li>${empty(t('Chưa có ai khác. Tạo phòng hoặc vào phòng để ghi cùng nhau.'))}</li>`)
-    const box = $('#people-list'); if (box.shown !== html) { box.shown = html; box.innerHTML = html }
+    const box = $('#people-list'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
     const key = s.role + net.mode + s.connected
     if (key === lastKey) return
     lastKey = key
@@ -326,7 +340,7 @@ function renderRoom () {
         ? (net.bleSupported() ? `<button class="btn primary" data-a="ble">${t('Vào phòng')}</button>` : `<p class="bad">${t('Trình duyệt này không dùng được Bluetooth. Mở file bằng Chrome hoặc Edge.')}</p>`)
         : `<button class="btn primary" data-a="host">${t('Tạo phòng')}</button><button class="btn" data-a="scan">${t('Vào phòng')}</button>`
     } else {
-      scanBox.hidden = true
+      if (s.ble !== 'starting') scanBox.hidden = true
       $('#room-actions').innerHTML = `<button class="btn" data-a="leave">${s.role === 'host' ? t('Đóng phòng') : t('Rời phòng')}</button>`
     }
   }
@@ -345,7 +359,24 @@ function renderRoom () {
 
 // ---------- Điều hướng bằng hash (không tải lại trang nên không rớt Bluetooth) ----------
 let cleanup = null
-function route () {
+let from = null // thứ vừa bấm để mở: { hash, r, node }
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#/m/"], a[href^="#/d/"]'); if (!a) return
+  const box = a.matches('.book') ? a : a.closest('.doc, li') || a
+  from = { hash: a.getAttribute('href'), r: box.getBoundingClientRect(), node: a.matches('.book') ? a.cloneNode(true) : null }
+}, true)
+/// Màn mới hiện ra: bìa vở hoặc tờ giấy phóng từ chỗ vừa bấm, còn lại trượt nhẹ lên. Vệt dạ quang trượt sang mục mới.
+function arrive (navAt) {
+  const f = from?.hash === location.hash ? from : null; from = null
+  const cover = $('.cover', view()); const paper = $('.paper', view())
+  if (f?.node && cover) { openBook(f, cover); slideIn($('.wrap > .card', view()), { delay: 80 }) } else if (f && paper) openSheet(f, paper)
+  else slideIn(paper || $('.wrap', view()))
+  const nav = $('#side .nav[aria-current]'); if (!nav) return
+  const y = navAt == null ? 0 : navAt - nav.getBoundingClientRect().top
+  play(nav, [{ translate: `0 ${y}px`, scale: '.2 1' }, { translate: '0 0', scale: '1 1' }], { duration: 280, pseudoElement: '::before' })
+}
+function route (e) {
+  const navAt = $('#side .nav[aria-current]')?.getBoundingClientRect().top
   cleanup?.(); cleanup = null; closePopover()
   const h = location.hash; const doc = h.match(/^#\/d\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$/)
   $('#app').classList.remove('side-open'); $('#open-side').title = t('Mở thanh bên'); $('#open-side').setAttribute('aria-label', t('Mở thanh bên'))
@@ -356,6 +387,7 @@ function route () {
   else if (h === '#/on-tap') cleanup = renderReview()
   else if (h === '#/room') cleanup = renderRoom()
   else cleanup = renderHome()
+  if (e) arrive(navAt)
 }
 $('#app').innerHTML = `<aside id="side"></aside><div id="shade"></div><main id="view" tabindex="-1"></main><button class="icon-btn" id="open-side">${icon('side')}</button>`
 $('#open-side').onclick = toggleSide

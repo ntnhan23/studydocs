@@ -3,7 +3,8 @@ import { net } from './net.js'
 import { t } from './prefs.js'
 import { icon } from './icons.js'
 import { lib } from './lib.js'
-import { esc } from './util.js'
+import { esc, dropDialog } from './util.js'
+import { play } from './motion.js'
 
 const marked = (parts) => parts.map(([s, on]) => on ? `<mark>${esc(s)}</mark>` : esc(s)).join('')
 
@@ -23,6 +24,7 @@ export function openFinder (onPick) {
     at = (i + r.length) % r.length
     r.forEach((x, k) => { x.id = 'found-' + k; x.setAttribute('aria-selected', k === at) })
     input.setAttribute('aria-activedescendant', 'found-' + at); r[at].scrollIntoView({ block: 'nearest' })
+    const m = box.querySelector('.f-mark'); m.style.transform = `translateY(${r[at].offsetTop}px)`; m.style.height = r[at].offsetHeight + 'px'
   }
   const row = (d, block, html) => `<button type="button" role="option" tabindex="-1" data-id="${esc(d.id)}"${block == null ? '' : ` data-block="${Number(block)}"`} class="${block == null ? 'f-doc' : 'f-hit'}">${html}</button>`
   const run = async () => {
@@ -38,9 +40,11 @@ export function openFinder (onPick) {
       }
     } catch { docs = []; note = t('Chưa tìm được. Thử lại sau.') }
     if (mine !== turn || !d.open) return
+    const had = new Set(rows().map((x) => x.dataset.id + '/' + x.dataset.block)); const mk = box.querySelector('.f-mark') || Object.assign(document.createElement('i'), { className: 'f-mark' })
     box.innerHTML = docs.map((d) => row(d, null, `<i class="chip ${lib.chalk(d.subject)}"></i><span>${d.titleParts ? marked(d.titleParts) : esc(d.title || t('Chưa đặt tên'))}</span><small>${esc([d.subject, ...(d.tags || []).map((x) => '#' + x)].filter(Boolean).join(' '))}</small>`) +
       (d.hits || []).map((h) => row(d, h.block, `${h.under ? `<b>${esc(h.under)}</b>` : ''}<span>${marked(h.parts)}</span>`)).join('')).join('') + (note ? `<p>${esc(note)}</p>` : '')
-    mark(0)
+    box.prepend(mk); mk.hidden = !docs.length; mark(0)
+    rows().filter((x) => !had.has(x.dataset.id + '/' + x.dataset.block)).slice(0, 10).forEach((x, i) => play(x, [{ transform: 'translateY(6px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 160, delay: i * 18 }))
   }
   input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 150) }
   input.onkeydown = (e) => {
@@ -53,6 +57,6 @@ export function openFinder (onPick) {
     d.close(); onPick(b.dataset.id, b.dataset.block == null ? null : Number(b.dataset.block))
   }
   d.onclick = (e) => { if (e.target === d) d.close() }
-  d.onclose = () => { clearTimeout(timer); d.remove() }
+  d.onclose = () => { clearTimeout(timer); dropDialog(d) }
   d.showModal(); run()
 }

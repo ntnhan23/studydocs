@@ -10,6 +10,7 @@ import { lib } from './lib.js'
 import { esc } from './util.js'
 import { contentExtensions } from './schema.js'
 import { drawMath } from './math.js'
+import { play, finished } from './motion.js'
 
 const KEY = 'studydocs-on-tap'
 const DAYS = [0, 1, 3, 7, 14, 30, 60] // nhớ được n lần liền thì nghỉ DAYS[n] ngày
@@ -58,11 +59,13 @@ function load (card) {
 }
 
 /// Vẽ bộ lật thẻ vào `el`. Trả { key(e), stop() }
-export function mountReview (el, { subject = null, small = false } = {}) {
+export function mountReview (deck, { subject = null, small = false } = {}) {
+  deck.classList.add('review', 'deck'); deck.classList.toggle('small', small); deck.innerHTML = '<div class="note"></div>'; const el = deck.firstElementChild
   let queue = dueCards(subject); let total = queue.length; let done = 0; let open = false; let face = null; let alive = true; let turn = 0
   const bar = () => `<div class="review-bar"><progress max="${total}" value="${done}" aria-label="${t('Đã ôn')}"></progress><span>${done}/${total}</span></div>`
   const draw = () => {
     if (!alive) return
+    deck.dataset.left = Math.min(3, queue.length)
     const card = queue[0]
     if (!card) {
       const all = allCards(subject)
@@ -79,25 +82,44 @@ export function mountReview (el, { subject = null, small = false } = {}) {
       : `${from}<p class="hint">${t('Đang mở thẻ...')}</p>${bar()}`
     if (had) el.querySelector('[data-r=flip], [data-r=yes]')?.focus()
   }
-  const next = async () => {
-    const mine = ++turn; face = null; open = false; draw()
-    const card = queue[0]; if (!card) return
-    const f = await load(card)
+  // away: thẻ cũ đang trượt đi (hướng -1 trái, 1 phải); thẻ kế được đọc sẵn trong lúc đó
+  const next = async (away = 0) => {
+    const mine = ++turn; face = null; open = false
+    const card = queue[0]; const got = card && load(card)
+    if (away) {
+      await finished(play(el, [{ transform: base(), opacity: 1 }, { transform: `translateX(${away * 70}%) rotate(${away * 9}deg)`, opacity: 0 }], { duration: 190, easing: 'ease-in', fill: 'both' }))
+      if (!alive || mine !== turn) return
+    }
+    const slow = setTimeout(() => { if (alive && mine === turn) { reset(); draw() } }, away ? 250 : 0)
+    const f = card ? await got : null; clearTimeout(slow)
     if (!alive || mine !== turn) return
-    if (!f) { queue.shift(); total--; return next() } // thẻ vừa bị xoá, hoặc chưa tải được: bỏ qua lần này
-    face = f; draw()
+    if (card && !f) { queue.shift(); total--; return next() } // thẻ vừa bị xoá, hoặc chưa tải được: bỏ qua lần này
+    face = f; reset(); draw()
+    if (away) play(el, [{ transform: 'translateY(8px) rotate(-1.6deg)', opacity: 0.4 }, { transform: base(), opacity: 1 }], { duration: 200 })
+  }
+  const reset = () => el.getAnimations().forEach((a) => a.cancel())
+  const base = () => { const m = getComputedStyle(el).transform; return m === 'none' ? 'rotate(0)' : m }
+  const flip = async () => {
+    const mine = turn; const b = base(); const edge = (deg) => `${b} perspective(1000px) rotateY(${deg}deg)`
+    await finished(play(el, [{ transform: edge(0) }, { transform: edge(90) }], { duration: 130, easing: 'ease-in', fill: 'both' }))
+    if (!alive || mine !== turn) return
+    reset(); draw(); play(el, [{ transform: edge(-90) }, { transform: edge(0) }], { duration: 170, easing: 'ease-out' })
   }
   const act = (r) => {
     if (!face) return
-    if (r === 'flip' && !open) { open = true; draw() } else if (open && (r === 'yes' || r === 'no')) {
+    if (r === 'flip' && !open) { open = true; flip() } else if (open && (r === 'yes' || r === 'no')) {
       const card = queue.shift(); grade(card, r === 'yes')
       if (r === 'yes') done++; else queue.push(card) // chưa nhớ: lát nữa hỏi lại
-      next()
+      next(r === 'yes' ? 1 : -1)
     }
   }
-  el.classList.add('review'); el.classList.toggle('small', small)
   const click = (e) => { const b = e.target.closest('[data-r]'); if (b) act(b.dataset.r) }
   el.addEventListener('click', click)
+  // vuốt bằng ngón tay hoặc bút khi đã lật: sang phải là nhớ, sang trái là chưa
+  let x0 = null
+  el.onpointerdown = (e) => { if (open && e.pointerType !== 'mouse' && !e.target.closest('button, a')) { x0 = e.clientX; el.setPointerCapture(e.pointerId) } }
+  el.onpointermove = (e) => { if (x0 != null) el.style.translate = e.clientX - x0 + 'px 0' }
+  el.onpointerup = el.onpointercancel = (e) => { if (x0 == null) return; const d = e.clientX - x0; x0 = null; el.style.translate = ''; if (e.type === 'pointerup' && Math.abs(d) > 80) act(d > 0 ? 'yes' : 'no') }
   const off = lib.onChange(() => {
     if (queue.length) return
     const more = dueCards(subject); if (more.length) { queue = more; total = done + more.length; next() } else draw()

@@ -1,5 +1,6 @@
 // Đồ dùng chung: tìm phần tử, người dùng, hộp thoại, bảng thả xuống, thời gian
 import { prefs, t } from './prefs.js'
+import { holdButton } from './motion.js'
 
 export const $ = (s, el = document) => el.querySelector(s)
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -22,18 +23,21 @@ export function saveUser (name) {
 }
 
 // ---------- Hộp thoại ----------
+/// Bỏ hộp thoại khỏi trang sau khi hiệu ứng đóng (style.css) chạy xong
+export const dropDialog = (d) => setTimeout(() => d.remove(), 160)
 // fields: [{ name, label, value, list }]; trả về giá trị các ô, hoặc null nếu bấm Huỷ / Esc
 export function dialog ({ title, text = '', fields = [], ok = t('Xong'), cancel = t('Huỷ'), danger = false }) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog')
     d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}
       ${fields.map((f) => `<label>${esc(f.label)}<input name="${f.name}" value="${esc(f.value || '')}" autocomplete="off" spellcheck="false"${f.list ? ` list="dl-${f.name}"` : ''}></label>${f.list ? `<datalist id="dl-${f.name}">${f.list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`).join('')}
-      <div class="dialog-actions">${cancel ? `<button type="button" class="btn" data-cancel>${esc(cancel)}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" value="ok">${esc(ok)}</button></div></form>`
+      <div class="dialog-actions">${cancel ? `<button type="button" class="btn" data-cancel>${esc(cancel)}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" value="ok"${danger ? ' type="button" data-hold' : ''}>${esc(ok)}</button></div></form>`
     document.body.append(d)
     let result = null
     d.querySelector('form').onsubmit = () => { result = Object.fromEntries(new FormData(d.querySelector('form'))) }
     d.querySelector('[data-cancel]')?.addEventListener('click', () => d.close())
-    d.onclose = () => { d.remove(); resolve(result) }
+    const hold = d.querySelector('[data-hold]'); if (hold) holdButton(hold, () => { result = {}; d.close() })
+    d.onclose = () => { dropDialog(d); resolve(result) }
     d.showModal()
     d.querySelector('input')?.select()
   })

@@ -69,7 +69,7 @@ function ask (latex, block, isNew) {
     ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); d.querySelector('form').requestSubmit() } }
     d.querySelector('form').onsubmit = () => { result = { latex: ta.value.trim(), block: box ? box.checked : block } }
     d.querySelector('[data-cancel]').onclick = () => d.close()
-    d.onclose = () => { d.remove(); resolve(result) }
+    d.onclose = () => { setTimeout(() => d.remove(), 160); resolve(result) }
     draw(); d.showModal(); ta.select()
   })
 }

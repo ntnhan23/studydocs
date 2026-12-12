@@ -15,6 +15,7 @@ import { contentExtensions } from './schema.js'
 import { QuickInsert, insertables, toText, toHTML } from './blocks.js'
 import { insertMath } from './math.js'
 import { roomState, transferText, takeJump, takeFresh, toggleSide } from './app.js'
+import { shake, repaint, glideCarets, imageProgress, TICK, SPIN } from './motion.js'
 import PACKED_FONTS from './fonts.json'
 
 // Ảnh đi qua Bluetooth rất chậm (vài chục KB mỗi giây) nên ép ảnh về dưới khoảng 120 KB:
@@ -45,16 +46,17 @@ async function compressImage (file) {
   return best
 }
 
-async function insertImages (editor, files, pos) {
+async function insertImages (editor, files, pos, onInsert) {
   for (const f of files) {
     if (!f.type.startsWith('image/')) continue
     try {
       const src = await compressImage(f)
       if (editor.isDestroyed) return
-      const chain = editor.chain().focus()
-      if (pos != null) chain.insertContentAt(Math.min(pos, editor.state.doc.content.size), { type: 'image', attrs: { src } })
-      else chain.setImage({ src })
-      chain.run()
+      // ảnh vừa chèn đang được chọn: ảnh kế tiếp phải nằm sau nó chứ không thay nó
+      const sel = editor.state.selection; const at = pos ?? (sel.node ? sel.to : { from: sel.from, to: sel.to })
+      editor.chain().focus().insertContentAt(typeof at === 'number' ? Math.min(at, editor.state.doc.content.size) : at, { type: 'image', attrs: { src } }).run()
+      if (pos != null) pos++
+      onInsert(src)
     } catch (e) { await notice(t('Chưa chèn được ảnh'), e.message) }
   }
 }
@@ -109,7 +111,7 @@ export function renderEditor (docId, view) {
     <div class="workspace">
       <nav class="outline" aria-label="${t('Mục lục')}"><div id="outline" hidden></div></nav>
       <div class="canvas">
-        <div class="paper">
+        <div class="paper" data-drop="${t('Thả ảnh vào đây')}">
           <input id="title" class="doc-title" placeholder="${t('Chưa đặt tên')}" aria-label="${t('Tên trang')}" spellcheck="false" autocomplete="off">
           <div class="tags" id="tags"></div>
           <div id="page" style="position:relative"></div>
@@ -146,7 +148,7 @@ export function renderEditor (docId, view) {
         const files = imagesToPaste(event.clipboardData)
         if (!files.length) return false
         event.preventDefault()
-        insertImages(editor, files)
+        insertImages(editor, files, null, watchImage)
         return true
       },
       handleDrop (view, event) {
@@ -154,12 +156,26 @@ export function renderEditor (docId, view) {
         if (!files.length) return false
         event.preventDefault()
         const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
-        insertImages(editor, files, pos)
+        insertImages(editor, files, pos, watchImage)
         return true
       }
     }
   })
   window.editor = editor // để kiểm thử
+
+  // ----- Ảnh đang chèn: khung "thả vào đây", tiến độ gửi -----
+  let images = []
+  const watchImage = (src) => images.push(imageProgress($('#page'), src))
+  const paper = $('.paper'); let overs = 0
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files')
+  paper.addEventListener('dragenter', (e) => { if (hasFiles(e)) { overs++; paper.classList.add('dropping') } })
+  paper.addEventListener('dragleave', (e) => { if (hasFiles(e) && --overs <= 0) { overs = 0; paper.classList.remove('dropping') } })
+  paper.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault() })
+  paper.addEventListener('drop', (e) => {
+    overs = 0; paper.classList.remove('dropping')
+    if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); insertImages(editor, [...e.dataTransfer.files], null, watchImage) } // thả ngoài vùng chữ
+  })
+  const glide = glideCarets($('#page')); editor.on('transaction', glide)
 
   // ----- Tiêu đề đồng bộ -----
   const titleEl = $('#title')
@@ -167,7 +183,8 @@ export function renderEditor (docId, view) {
   const drawLabels = () => {
     const { subject, tags } = labels(); const name = esc(subject || t('Chưa xếp môn'))
     $('#crumb').innerHTML = `<a href="${esc(subject ? '#/m/' + encodeURIComponent(subject) : '#/')}"><i class="chip ${lib.chalk(subject)}"></i>${subject ? name : t('Thư viện')}</a> / <span>${esc(meta.get('title') || t('Chưa đặt tên'))}</span>`
-    $('#tags').innerHTML = `<button class="tag subject ${lib.chalk(subject)}">${name}</button>${tags.map((x) => `<button class="tag">#${esc(x)}</button>`).join('')}<button class="tag">+ ${t('Môn, thẻ')}</button>`
+    const html = `<button class="tag subject ${lib.chalk(subject)}">${name}</button>${tags.map((x) => `<button class="tag">#${esc(x)}</button>`).join('')}<button class="tag">+ ${t('Môn, thẻ')}</button>`
+    const box = $('#tags'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
   }
   $('#tags').onclick = (e) => { if (e.target.closest('button')) askLabels(labels()) }
   const offLib = lib.onChange(() => { drawLabels(); drawRelated() })
@@ -212,9 +229,13 @@ export function renderEditor (docId, view) {
     let cls = ''; let text = t('Đang mở...')
     if (!s.alive || (s.role === 'host' && s.ble === 'error') || (s.role === 'client' && !s.connected)) ({ cls, text } = roomState(s))
     else if (provider.wsconnected && provider.synced) { cls = 'ok'; text = s.role === 'none' ? t('Đã lưu trên máy này') : t('Đã lưu, đang ghi chung') }
-    if (statusEl.textContent !== text) statusEl.textContent = text
+    const p = transferText(s); const face = cls + (p ? '+' : '') + text
+    if (statusEl.face !== face) { // vòng xoay khi đang mở hoặc đang gửi, xong thì vẽ dấu tick, mất nối thì lắc một cái
+      const lost = cls === 'bad' && statusEl.face && !statusEl.face.startsWith('bad')
+      statusEl.face = face; statusEl.innerHTML = (cls === 'bad' ? '' : cls === 'ok' && !p ? TICK : SPIN) + `<span>${esc(text)}</span>`; if (lost) shake(statusEl)
+    }
     statusEl.className = 'status ' + cls
-    const p = transferText(s)
+    images.forEach((f) => f(s.tx))
     $('#transfer').hidden = !p
     if (p) { $('#transfer-text').textContent = p.text; $('#transfer-bar').value = p.value }
   }
@@ -226,7 +247,7 @@ export function renderEditor (docId, view) {
   const offRename = onRename(() => { if (!editor.isDestroyed) editor.commands.updateUser({ name: user.name, color: user.color }) })
   const renderPeople = () => {
     if (ac.signal.aborted) return
-    $('#people').innerHTML = [...provider.awareness.getStates()].filter(([, s]) => s.user)
+    const html = [...provider.awareness.getStates()].filter(([, s]) => s.user)
       .sort(([a], [b]) => (a === ydoc.clientID) - (b === ydoc.clientID))
       .map(([id, s]) => {
         const color = hex(s.user.color); const name = esc(s.user.name || t('Không tên'))
@@ -234,6 +255,7 @@ export function renderEditor (docId, view) {
           ? `<button class="avatar" data-me style="background:${color}" title="${t('{name} (bạn). Bấm để đổi tên', { name })}">${esc(initial(s.user.name))}</button>`
           : `<span class="avatar" style="background:${color}" title="${name}">${esc(initial(s.user.name))}</span>`
       }).join('')
+    const box = $('#people'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
   }
   $('#people').onclick = (e) => { if (e.target.closest('[data-me]')) rename() }
   provider.awareness.on('change', renderPeople); renderPeople()
@@ -322,7 +344,7 @@ export function renderEditor (docId, view) {
     else ch().setHeading({ level: Number(v[1]) }).run()
   }
   $('#size').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setSize(parseFloat(e.target.value) || 11) } })
-  $('#file').onchange = (e) => { insertImages(editor, [...e.target.files]); e.target.value = '' }
+  $('#file').onchange = (e) => { insertImages(editor, [...e.target.files], null, watchImage); e.target.value = '' }
 
   // Phím tắt thêm
   window.addEventListener('keydown', (e) => {

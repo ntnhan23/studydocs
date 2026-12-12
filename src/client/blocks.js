@@ -253,7 +253,10 @@ export const QuickInsert = Extension.create({
       return name && !exact && name.length <= 80 ? [...found, { name: t('Tạo trang "{name}"', { name }), run: (e, r) => link(createPage(name), name)(e, r) }] : found
     }
     return [
-      suggest(this.editor, 'slash', '/', (query) => { const q = plain(query.trim()); return insertables(actions()).filter((x) => plain(x.name).includes(q) || x.key.includes(q)) }),
+      suggest(this.editor, 'slash', '/', (query) => { // khớp đầu từ trong tên đứng trước, rồi tới từ khoá
+        const q = plain(query.trim()); const score = (x) => (' ' + plain(x.name)).includes(' ' + q) ? 0 : (' ' + x.key).includes(' ' + q) ? 1 : plain(x.name).includes(q) ? 2 : 3
+        return insertables(actions()).map((x) => [score(x), x]).filter(([n]) => n < 3).sort((a, b) => a[0] - b[0]).map(([, x]) => x)
+      }),
       suggest(this.editor, 'pages', '[[', pages, {
         // gõ trọn [[Tên trang]]: chọn luôn
         onQuery: (p) => { if (!p.query.endsWith(']]') || !p.items.length) return; const name = plain(p.query.slice(0, -2).trim()); const hit = p.items.find((x) => plain(x.name) === name) || p.items.at(-1); if (name) setTimeout(() => p.command(hit)) }
