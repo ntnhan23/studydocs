@@ -1,26 +1,19 @@
 // Trang soạn thảo một tài liệu (TipTap + Yjs)
 import { Editor } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
-import Image from '@tiptap/extension-image'
-import { TextStyle, Color, FontFamily, FontSize, BackgroundColor } from '@tiptap/extension-text-style'
-import TextAlign from '@tiptap/extension-text-align'
-import Highlight from '@tiptap/extension-highlight'
-import { TableKit } from '@tiptap/extension-table'
-import { TaskList, TaskItem } from '@tiptap/extension-list'
 import Placeholder from '@tiptap/extension-placeholder'
-import Subscript from '@tiptap/extension-subscript'
-import Superscript from '@tiptap/extension-superscript'
 import * as Y from 'yjs'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import { icon } from './icons.js'
 import { net } from './net.js'
 import { prefs, t } from './prefs.js'
-import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
+import { $, esc, hex, user, initial, randomId, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
 import { lib, setMeta, askLabels } from './lib.js'
 import { caretSwitches } from './carets.js'
-import { mathExtensions, insertMath, mathToHTML, mathText } from './math.js'
+import { contentExtensions } from './schema.js'
+import { QuickInsert, insertables, toText, toHTML } from './blocks.js'
+import { insertMath } from './math.js'
 import { roomState, transferText, takeJump, takeFresh, toggleSide } from './app.js'
 import PACKED_FONTS from './fonts.json'
 
@@ -84,6 +77,15 @@ const SYSTEM_FONTS = ['Arial', 'Times New Roman', 'Georgia', 'Verdana', 'Tahoma'
 const TEXT_COLORS = ['#000000', '#434343', '#666666', '#999999', '#cccccc', '#ffffff', '#e6194b', '#f58231', '#ffe119', '#3cb44b', '#4363d8', '#911eb4', '#c5221f', '#b45f06', '#bf9000', '#38761d', '#1155cc', '#741b47']
 const HL_COLORS = ['#fff475', '#ccff90', '#a7ffeb', '#cbf0f8', '#aecbfa', '#d7aefb', '#fdcfe8', '#f28b82', '#fbbc04', '#e8eaed']
 
+/// Tạo một trang trống có sẵn tên (khi gõ [[Tên chưa có]]); trả về mã trang
+function createPage (title, subject) {
+  const id = randomId(); const ydoc = new Y.Doc(); const m = ydoc.getMap('meta')
+  ydoc.transact(() => { m.set('title', title); if (subject) m.set('subject', subject); if (user.name) m.set('by', user.name) })
+  const p = net.provider(id, ydoc)
+  p.once('sync', () => setTimeout(() => { p.destroy(); ydoc.destroy(); lib.load() }, 1500)) // chờ gửi xong
+  return id
+}
+
 export function renderEditor (docId, view) {
   const ydoc = new Y.Doc()
   const meta = ydoc.getMap('meta')
@@ -112,6 +114,7 @@ export function renderEditor (docId, view) {
           <div class="tags" id="tags"></div>
           <div id="page" style="position:relative"></div>
         </div><p class="count" id="count"></p>
+        <div id="backlinks" hidden></div>
       </div>
       <aside class="aside"><div id="related" hidden></div></aside>
     </div>
@@ -121,7 +124,7 @@ export function renderEditor (docId, view) {
   const editor = new Editor({
     element: $('#page'),
     extensions: [
-      StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true } }), // undo/redo do Collaboration lo
+      ...contentExtensions(() => editor),
       Collaboration.configure({ document: ydoc, field: 'content' }),
       CollaborationCaret.configure({ provider,
         user: { name: user.name, color: user.color },
@@ -133,15 +136,8 @@ export function renderEditor (docId, view) {
         },
         selectionRender: (u) => ({ class: 'collaboration-carets__selection', 'data-user': u.name || '', style: `background-color: ${u.color}70` })
       }),
-      TextStyle, Color, FontFamily, FontSize, BackgroundColor,
-      Highlight.configure({ multicolor: true }),
-      TextAlign.configure({ types: ['heading', 'paragraph'] }),
-      Image.configure({ allowBase64: true, resize: { enabled: true, directions: ['bottom-right', 'bottom-left', 'top-right', 'top-left'], minWidth: 60, minHeight: 40, alwaysPreserveAspectRatio: true } }),
-      TableKit.configure({ table: { resizable: true } }),
-      TaskList, TaskItem.configure({ nested: true }),
-      Subscript, Superscript,
-      ...mathExtensions(() => editor),
-      Placeholder.configure({ placeholder: t('Ghi ở đây. Dán ảnh bằng Ctrl + V.') })
+      QuickInsert.configure({ docId, actions: () => actions, createPage: (name) => createPage(name, labels().subject) }),
+      Placeholder.configure({ placeholder: t('Ghi ở đây. Gõ / để chèn nhanh, [[ để liên kết trang.') })
     ],
     editorProps: {
       attributes: { class: 'prose', spellcheck: 'false', 'aria-label': t('Nội dung tài liệu') },
@@ -204,6 +200,8 @@ export function renderEditor (docId, view) {
     const list = lib.docs.filter((d) => d.id !== docId).map((d) => [(subject && d.subject === subject) + (d.tags || []).filter((x) => tags.includes(x)).length * 2, d]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).slice(0, 8)
     $('#related').hidden = !list.length
     $('#related').innerHTML = `<h2>${t('Trang liên quan')}</h2>` + list.map(([, d]) => `<a href="#/d/${esc(d.id)}" title="${esc(d.title || '')}">${esc(d.title || t('Chưa đặt tên'))}</a>`).join('')
+    const from = lib.docs.filter((d) => d.links?.includes(docId) && d.id !== docId); const html = `<h2>${t('Được nhắc tới ở')}</h2>` + from.map((d) => `<a href="#/d/${esc(d.id)}"><i class="chip ${lib.chalk(d.subject)}"></i>${esc(d.title || t('Chưa đặt tên'))}</a>`).join('')
+    const box = $('#backlinks'); box.hidden = !from.length; if (box.shown !== html) { box.shown = html; box.innerHTML = html }
   }
 
   // ----- Trạng thái -----
@@ -265,7 +263,7 @@ export function renderEditor (docId, view) {
     B('bold', 'bold', t('Đậm (Ctrl+B)')), B('italic', 'italic', t('Nghiêng (Ctrl+I)')), B('underline', 'underline', t('Gạch chân (Ctrl+U)')),
     B('color', 'color', t('Màu chữ')), B('highlight', 'highlight', t('Tô sáng')), SEP,
     B('bullet', 'bullet', t('Danh sách chấm')), B('ordered', 'numbered', t('Danh sách số')), B('task', 'checklist', t('Việc cần làm')), B('align', 'alignLeft', t('Căn lề')), SEP,
-    B('image', 'image', t('Chèn ảnh (hoặc Ctrl+V)')), B('table', 'table', t('Bảng')), B('link', 'link', t('Liên kết (Ctrl+Shift+K)')), B('math', 'formula', t('Công thức LaTeX')), SEP,
+    B('insert', 'plus', t('Chèn')), B('image', 'image', t('Chèn ảnh (hoặc Ctrl+V)')), B('table', 'table', t('Bảng')), B('link', 'link', t('Liên kết (Ctrl+Shift+K)')), B('math', 'formula', t('Công thức LaTeX')), SEP,
     B('more', 'more', t('Định dạng khác'))
   ].join('')
 
@@ -294,6 +292,7 @@ export function renderEditor (docId, view) {
     },
     image: () => $('#file').click(),
     math: () => insertMath(editor),
+    insert: (btn) => menu(btn, insertables(actions).filter((x) => x.main).map((x) => [x.name, () => x.run(editor)])),
     font: (btn) => fontMenu(btn),
     table: (btn) => tableMenu(btn),
     align: (btn) => menu(btn, [[t('Căn trái'), 'left'], [t('Căn giữa'), 'center'], [t('Căn phải'), 'right'], [t('Căn đều hai bên'), 'justify']].map(([t, v]) => [t, () => ch().setTextAlign(v).run()])),
@@ -305,7 +304,6 @@ export function renderEditor (docId, view) {
       [t('Chỉ số trên (x²)'), () => ch().toggleSuperscript().run()],
       [t('Chỉ số dưới (H₂O)'), () => ch().toggleSubscript().run()],
       [t('Trích dẫn'), () => ch().toggleBlockquote().run()],
-      [t('Khối code'), () => ch().toggleCodeBlock().run()],
       [t('Đường kẻ ngang'), () => ch().setHorizontalRule().run()],
       [t('Thụt vào (trong danh sách)'), () => ch().sinkListItem(listType()).run()],
       [t('Thụt ra (trong danh sách)'), () => ch().liftListItem(listType()).run()],
@@ -376,8 +374,8 @@ export function renderEditor (docId, view) {
   const fname = () => (meta.get('title') || 'tai-lieu').replace(/[\\/:*?"<>|]+/g, '_')
   $('[data-menu=file]').onclick = (e) => menu(e.currentTarget, [
     [t('In hoặc lưu thành PDF'), () => window.ipc ? window.ipc.postMessage('print') : window.print()],
-    [t('Tải về file HTML'), () => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}</style><h1>${esc(meta.get('title') || '')}</h1>${mathToHTML(editor.getHTML())}`)],
-    [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', editor.getText({ blockSeparator: '\n\n', textSerializers: mathText }))],
+    [t('Tải về file HTML'), () => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor)}`)],
+    [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', toText(editor))],
     [t('Môn học và thẻ'), () => askLabels(labels())],
     [meta.get('pin') ? t('Bỏ ghim') : t('Ghim'), () => setMeta(docId, { pin: !meta.get('pin') })],
     [t('Đổi tên của tôi'), rename]
@@ -448,7 +446,7 @@ export function renderEditor (docId, view) {
   // Tài liệu mới: đặt con trỏ vào ô tên
   const fresh = takeFresh(docId)
   if (fresh) provider.once('sync', () => { if (fresh.subject) meta.set('subject', fresh.subject); if (user.name) titleEl.focus() })
-  lib.here(docId)
+  lib.here(docId); drawRelated()
 
   return () => {
     ac.abort(); clearTimeout(outlineTimer); offStatus(); offLib(); offRename(); lib.here(null)

@@ -103,6 +103,21 @@ await a.click('.doc a:has-text("Ôn tập chương 3")')
 await until(a, () => document.querySelector('.prose img[src]') && document.querySelector('.prose').textContent.includes('Bình gõ ở đây'), null, 'mở lại vẫn đủ chữ và ảnh')
 await a.setViewportSize({ width: 390, height: 780 }); await shot(a, '7-hep')
 assert.equal(await a.evaluate(() => document.documentElement.scrollWidth > innerWidth), false); ok('màn hình hẹp không tràn ngang')
+// khối ghi nhớ, thẻ hỏi đáp, [[trang]], code
+const page1 = await a.evaluate(() => location.hash)
+await a.setViewportSize({ width: 1280, height: 860 }); await a.goto(A + '#/'); await a.click('#new'); await a.waitForSelector('.prose'); await until(a, () => document.querySelector('#status').classList.contains('ok'), null, 'trang thứ hai')
+const say = async (s) => { await a.keyboard.type(s); await a.waitForTimeout(350) }; const enter = async () => { await a.keyboard.press('Enter'); await a.waitForTimeout(150) }
+await a.waitForTimeout(400); await a.fill('#title', 'Đạo hàm'); await enter(); await say('/dinh nghia'); await enter(); await say('Giới hạn của tỉ số'); await enter(); await enter()
+await say('/hoi dap'); await enter(); await say('Đạo hàm của sin x?'); await a.keyboard.press('Tab'); await say('cos x'); await enter(); await enter()
+await say('Xem [[on tap chuong'); await enter(); await say('và [[Tích phân]]'); await enter(); await say('/code'); await enter(); await say('int x = 42;'); await a.selectOption('.code select', 'cpp')
+await b.evaluate((h) => { location.hash = h }, await a.evaluate(() => location.hash)); await b.waitForSelector('.prose')
+await until(b, () => document.querySelector('[data-kind=def]')?.textContent.includes('tỉ số') && document.querySelector('[data-type=card-a]')?.textContent === 'cos x' && document.querySelectorAll('.page-link').length === 2 && document.querySelector('.code .hljs-number')?.textContent === '42', null, 'khối ghi nhớ, thẻ, liên kết trang, code tô màu sang B')
+await shot(b, '5b-khoi-moi')
+await b.click('.page-link >> nth=0'); await until(b, () => document.querySelector('#title')?.value === 'Ôn tập chương 3' && document.querySelector('#backlinks').textContent.includes('Đạo hàm'), null, 'bấm liên kết sang trang kia, có mục được nhắc tới')
+await b.click('nav a[href="#/on-tap"]'); await until(b, () => document.querySelector('#review .review-face')?.textContent.includes('sin x') && document.querySelector('#due').textContent === '1', null, 'B ôn được thẻ A vừa viết')
+await b.keyboard.press('Space'); await b.waitForSelector('.review-answer:has-text("cos x")'); await b.keyboard.press('1'); await b.waitForSelector('[data-r=flip]'); await b.keyboard.press('Space'); await b.waitForSelector('.review-answer'); await b.keyboard.press('2')
+await until(b, () => document.querySelector('.review-end') && document.querySelector('#due').textContent === '', null, 'chưa nhớ thì hỏi lại, nhớ rồi thì hết lượt'); await until(a, () => document.querySelector('#due').textContent === '1', null, 'tiến độ ôn riêng từng người')
+await b.click('.brand'); await b.waitForSelector('.docs'); await a.evaluate((h) => { location.hash = h }, page1); await a.waitForSelector('.prose img[src]')
 // sáng/tối và ngôn ngữ, nhớ qua lần tải lại
 await a.setViewportSize({ width: 1280, height: 860 }); const bg = () => a.evaluate(() => getComputedStyle(document.querySelector('.paper')).backgroundColor)
 const light = await bg(); const setting = async (p, sel) => { await p.click('#settings'); await p.click(`label:has(${sel})`); await p.keyboard.press('Escape') }; await setting(a, '#theme'); assert.notEqual(await bg(), light); for (const f of [() => a.click('.prose h1'), () => a.keyboard.press('Home'), () => a.keyboard.press('Shift+End')]) { await f(); await a.waitForTimeout(400) }

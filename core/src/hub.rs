@@ -95,6 +95,9 @@ fn entry(id: &str, m: &Meta, updated: SystemTime, online: usize) -> Value {
     if m.pin { v["pin"] = json!(true) }
     v
 }
+fn list_hash(docs: &Value) -> u64 {
+    crc32fast::hash(docs.to_string().as_bytes()) as u64
+}
 fn load(bytes: &[u8]) -> Result<Doc, String> {
     let doc = Doc::new();
     let u = Update::decode_v1(bytes).map_err(|e| e.to_string())?;
@@ -207,11 +210,13 @@ impl Hub {
     }
     fn local_docs(&mut self) -> Vec<Value> {
         let mut out: Vec<_> = self.scan_files().into_iter().map(|(id, at)| {
-            let meta = match self.rooms.get(&id) {
-                Some(r) => library::meta_of(&r.doc),
-                None => self.index.get(&id).map(|i| i.2.meta.clone()).unwrap_or_default(),
-            };
-            entry(&id, &meta, at, self.online(&id))
+            let open = self.rooms.get(&id).map(|r| library::info_of(&r.doc));
+            let none = Info::default();
+            let info = open.as_ref().or_else(|| self.index.get(&id).map(|i| &i.2)).unwrap_or(&none);
+            let mut v = entry(&id, &info.meta, at, self.online(&id));
+            if !info.links.is_empty() { v["links"] = json!(info.links) }
+            if !info.cards.is_empty() { v["cards"] = json!(info.cards) }
+            v
         }).collect();
         out.sort_by_key(|d| std::cmp::Reverse(d["updatedAt"].as_u64()));
         out
@@ -533,8 +538,11 @@ impl Hub {
                 }
             }
             "list" => {
-                let docs = self.local_docs();
-                self.ctrl(sid, json!({"t": "list", "n": m["n"], "docs": docs}));
+                let docs = json!(self.local_docs());
+                // khách gửi kèm mã kiểm của danh sách đang có; chưa đổi gì thì khỏi gửi lại cho đỡ tốn sóng
+                if m["h"].as_u64() != Some(list_hash(&docs)) {
+                    self.ctrl(sid, json!({"t": "list", "n": m["n"], "docs": docs}));
+                }
             }
             "del" => {
                 let r = self.delete_local(m["id"].as_str().unwrap_or(""));
@@ -733,8 +741,9 @@ impl Hub {
         }
         if self.role == Role::Client && self.link.connected && n.is_multiple_of(5) {
             self.send_up(0, br#"{"t":"ping"}"#.to_vec());
-            if self.list_wanted.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
-                self.send_up(0, json!({"t": "list", "n": 0}).to_string().into_bytes());
+            if self.list_wanted.is_some_and(|t| t.elapsed() < Duration::from_secs(16)) {
+                let h = list_hash(&json!(self.link.docs));
+                self.send_up(0, json!({"t": "list", "n": 0, "h": h}).to_string().into_bytes());
             }
         }
     }

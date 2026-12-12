@@ -100,10 +100,13 @@ export async function insertMath (editor) {
   if (!r?.latex || editor.isDestroyed) return
   editor.chain().focus().insertContent({ type: r.block ? 'blockMath' : 'inlineMath', attrs: { latex: r.latex } }).run()
 }
+export function drawMath (root, output = 'htmlAndMathml') {
+  root.querySelectorAll('[data-latex]').forEach((el) => { el.innerHTML = katex.renderToString(el.dataset.latex, { ...KATEX, displayMode: el.dataset.type === 'block-math', output }) })
+}
 // Xuất ra ngoài: HTML dùng MathML (trình duyệt nào cũng đọc được), file chữ thì giữ nguyên LaTeX
 export function mathToHTML (html) {
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  doc.querySelectorAll('[data-latex]').forEach((el) => { el.innerHTML = katex.renderToString(el.dataset.latex, { ...KATEX, displayMode: el.dataset.type === 'block-math', output: 'mathml' }) })
+  drawMath(doc, 'mathml')
   return doc.body.innerHTML
 }
 export const mathText = { inlineMath: ({ node }) => `$${node.attrs.latex}$`, blockMath: ({ node }) => `$$${node.attrs.latex}$$` }

@@ -1,3 +1,5 @@
+<img src="packaging/icon.png" width="96" alt="">
+
 # StudyDocs
 
 *[English below](#english)*
@@ -8,6 +10,9 @@ Ghi chép chung kiểu Google Docs cho nhóm ngồi cùng phòng, nối với nh
 - Xếp trang theo môn học và thẻ, ghim trang hay dùng
 - Tra cứu toàn bộ bằng Ctrl+K, gõ không dấu vẫn ra, mở đúng đoạn tìm thấy
 - Công thức LaTeX: gõ `$...$` trong dòng, `$$...$$` thành khối, bấm để sửa
+- Khối Định nghĩa, Định lý, Ví dụ, Lưu ý; khối code tô màu; gõ `/` để chèn nhanh
+- Liên kết giữa các trang bằng `[[tên trang]]`, trang kia tự hiện "Được nhắc tới ở"
+- Thẻ hỏi đáp ngay trong bài và mục Ôn tập giãn cách ngày, tiến độ riêng từng người
 - 13 phông chữ đủ dấu tiếng Việt đóng gói sẵn
 - Định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh, in/lưu PDF
 - Tiếng Việt và tiếng Anh, nền sáng và tối
@@ -29,7 +34,7 @@ cd core
 cargo build --release    # ra core/target/release/studydocs
 ```
 
-Đóng gói kèm: phông chữ (giấy phép OFL), KaTeX (MIT), biểu tượng Lucide (ISC).
+Đóng gói kèm: phông chữ (giấy phép OFL), KaTeX (MIT), highlight.js (BSD-3) và lowlight (MIT), biểu tượng Lucide (ISC). Logo nằm ở `packaging/logo/`, đổi xong thì chạy `node packaging/icons.mjs` để dựng lại icon.
 
 Chạy test: `cargo test` trong `core/`. Test giao diện bằng đường truyền giả lập: chép file chạy vào `dist/`, đặt biến `PLAYWRIGHT_CORE` trỏ tới thư mục `playwright-core`, rồi `bash test/all.sh`.
 
@@ -41,6 +46,9 @@ Google Docs style shared notes for a group in the same room, connected over Blue
 - Pages sorted by subject and tag, with pins
 - Ctrl+K searches everything, with or without Vietnamese accents, and opens the matching passage
 - LaTeX formulas: `$...$` inline, `$$...$$` as a block, click to edit
+- Definition, Theorem, Example and Note blocks, highlighted code, and `/` to insert anything
+- Link pages with `[[page name]]`; the other page shows "Mentioned in"
+- Flashcards inside your notes with a spaced Review screen; progress is yours alone
 - 13 bundled fonts with full Vietnamese support
 - Text formatting, headings with an outline, lists, tables, pasted images, print/PDF
 - Vietnamese and English, light and dark

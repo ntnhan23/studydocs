@@ -27,10 +27,10 @@ css += fs.readFileSync('node_modules/katex/dist/katex.min.css', 'utf8').replace(
   `src:url(data:font/woff2;base64,${fs.readFileSync(`node_modules/katex/dist/fonts/${n}.woff2`, 'base64')}) format("woff2")`)
 css += fs.readFileSync('src/client/style.css', 'utf8')
 
-const r = await build({ entryPoints: ['src/client/app.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false, legalComments: 'none', charset: 'utf8' })
+const r = await build({ entryPoints: ['src/client/app.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false, legalComments: 'none', charset: 'utf8', loader: { '.svg': 'text' } })
 const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
 // dùng hàm thay thế để ký tự $ trong mã không bị hiểu là mẫu
-const html = fs.readFileSync('src/client/index.html', 'utf8').replace('/*CSS*/', () => css).replace('/*JS*/', () => js)
+const html = fs.readFileSync('src/client/index.html', 'utf8').replace('/*ICON*/', () => encodeURIComponent(fs.readFileSync('packaging/logo/vo-nho.svg', 'utf8').trim())).replace('/*CSS*/', () => css).replace('/*JS*/', () => js)
 fs.mkdirSync('dist', { recursive: true })
 fs.writeFileSync('dist/StudyDocs.html', html)
 console.log(`dist/StudyDocs.html ${(html.length / 1024).toFixed(0)} KB`)

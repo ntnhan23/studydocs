@@ -18,7 +18,7 @@ const EN = {
   'Tạo phòng': 'Create room', 'Vào phòng': 'Join room', 'Đóng phòng': 'Close room', 'Rời phòng': 'Leave room',
   'Đang mở...': 'Opening...', 'Đang vào...': 'Joining...', 'Đang đóng...': 'Closing...', 'Đang tìm...': 'Searching...',
   'Chọn máy của chủ phòng:': 'Choose the host computer:', 'Máy không tên': 'Unnamed computer',
-  'Không thấy phòng nào ở gần. Nhờ chủ phòng bấm "Tạo phòng", lại gần nhau hơn rồi bấm "Vào phòng" lần nữa.': 'No room found nearby. Ask the host to press "Create room", move closer, then press "Join room" again.',
+  'Không thấy phòng nào ở gần. Nhờ chủ phòng bấm "Tạo phòng", lại gần nhau hơn rồi bấm "Vào phòng" lần nữa. Cả nhóm phải dùng cùng một bản app.': 'No room found nearby. Ask the host to press "Create room", move closer, then press "Join room" again. Everyone must use the same version of the app.',
   'Trình duyệt này không dùng được Bluetooth. Mở file bằng Chrome hoặc Edge.': 'This browser cannot use Bluetooth. Open the file in Chrome or Edge.',
   'Chưa làm được': 'That did not work', 'Ứng dụng không trả lời': 'The app did not respond',
   // danh sách
@@ -107,6 +107,14 @@ const EN = {
   'đang ở đây': 'here',
   'đang xem danh sách': 'browsing',
   'Mở thanh bên': 'Open sidebar',
+  // khối ghi nhớ, liên kết trang, ôn tập
+  'Định nghĩa': 'Definition', 'Định lý': 'Theorem', 'Ví dụ': 'Example', 'Lưu ý': 'Note', 'Hỏi': 'Ask', 'Đáp': 'Answer',
+  'Khối Định nghĩa': 'Definition block', 'Khối Định lý': 'Theorem block', 'Khối Ví dụ': 'Example block', 'Khối Lưu ý': 'Note block', 'Thẻ hỏi đáp': 'Flashcard', 'để ôn tập': 'for review', 'Liên kết tới trang': 'Link to a page', 'Ảnh': 'Image', 'Ngày giờ': 'Date and time', 'Chèn': 'Insert',
+  'Tự nhận ra': 'Detect', 'Ngôn ngữ lập trình': 'Programming language', 'Tạo trang "{name}"': 'Create page "{name}"', 'Được nhắc tới ở': 'Mentioned in', 'Ghi ở đây. Gõ / để chèn nhanh, [[ để liên kết trang.': 'Write here. Type / to insert, [[ to link a page.',
+  'Ôn tập': 'Review', 'Ôn tập hôm nay': "Today's review", 'Mở rộng': 'Open', '{n} thẻ cần ôn hôm nay': 'Cards due today: {n}', 'Tất cả': 'All', 'Đã ôn': 'Reviewed', 'Lật thẻ': 'Flip', 'Chưa nhớ': 'Not yet', 'Nhớ rồi': 'Got it', 'Đang mở thẻ...': 'Opening card...',
+  'Xong! Hôm nay bạn đã ôn {n} thẻ.': 'Done! Cards reviewed today: {n}.', 'Hôm nay không còn thẻ nào cần ôn.': 'No cards are due today.', 'Đợt ôn tiếp theo: ngày mai.': 'Next review: tomorrow.', 'Đợt ôn tiếp theo: {n} ngày nữa.': 'Next review: in {n} days.', 'Chưa có thẻ hỏi đáp nào.': 'No flashcards yet.',
+  'Trong một trang, gõ / rồi chọn "Thẻ hỏi đáp". Bôi đen chữ trước thì chữ đó thành câu hỏi.': 'In a page, type / and choose "Flashcard". Select text first and it becomes the question.',
+  'Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Thẻ nhớ được sẽ giãn dần: 1, 3, 7, 14, 30 rồi 60 ngày. Tiến độ chỉ lưu trên máy bạn.': 'Space flips, 1 is not yet, 2 is got it. Remembered cards return after 1, 3, 7, 14, 30, then 60 days. Progress stays on your computer.',
   // câu báo lỗi do app Rust gửi lên (phần sau dấu ": " là chi tiết kỹ thuật, giữ nguyên)
   'Bluetooth đang tắt. Bật Bluetooth trong cài đặt máy, app sẽ tự thử lại.': 'Bluetooth is off. Turn it on in your system settings and the app will retry.',
   'Không phát được Bluetooth': 'Bluetooth could not broadcast',

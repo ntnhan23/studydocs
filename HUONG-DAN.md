@@ -37,6 +37,14 @@ Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi
 - Nút phông chữ có 13 phông đóng gói sẵn, máy nào mở cũng giống nhau. Nhóm "Phông của máy" ở dưới thì máy khác có thể không có.
 - Chèn liên kết: **Ctrl+Shift+K**.
 
+## Chèn nhanh, liên kết và ôn tập
+
+- **Gõ `/`** ở bất kỳ đâu trong bài để chèn: khối Định nghĩa, Định lý, Ví dụ, Lưu ý, thẻ hỏi đáp, code, công thức, bảng, ảnh... Gõ tiếp vài chữ để lọc, không cần dấu. Nút dấu cộng trên thanh công cụ có các khối hay dùng.
+- **Gõ `[[`** rồi tên trang để liên kết sang trang khác. Chưa có trang đó thì chọn "Tạo trang". Cuối trang được liên kết có mục "Được nhắc tới ở".
+- **Khối code** có ô chọn ngôn ngữ ở góc phải, để trống thì app tự đoán.
+- **Thẻ hỏi đáp:** gõ `/the`, ghi câu hỏi, bấm Tab để sang đáp án. Enter hai lần ở đáp án để ra khỏi thẻ. Bôi đen chữ rồi bấm dấu cộng, chọn "Thẻ hỏi đáp" thì chữ đó thành câu hỏi.
+- **Ôn tập** gom thẻ từ mọi trang. Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Nhớ được thì hôm khác mới hỏi lại: sau 1, 3, 7, 14, 30 rồi 60 ngày. Thẻ là của chung, còn tiến độ chỉ lưu trên máy bạn.
+
 ## Chưa cài app mà vẫn muốn vào phòng
 
 Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồi bấm **Vào phòng**. Cách này chỉ vào phòng được, không tạo phòng được. Trên Linux, Chrome thường cần bật `chrome://flags/#enable-experimental-web-platform-features`.
@@ -63,7 +71,7 @@ Trong thư mục `StudyDocs` ở thư mục cá nhân, ví dụ `C:\Users\<tên 
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| Không thấy phòng nào | Kiểm tra chủ phòng đã bấm Tạo phòng, lại gần hơn, bấm Vào phòng lần nữa |
+| Không thấy phòng nào | Kiểm tra chủ phòng đã bấm Tạo phòng, lại gần hơn, bấm Vào phòng lần nữa. Cả nhóm phải dùng cùng một bản app |
 | Không phát được Bluetooth | Tắt bật lại Bluetooth, hoặc để máy khác làm chủ phòng |
 | Vào được nhưng hay rớt | Ngồi gần hơn, bớt tai nghe/chuột Bluetooth trên máy chủ phòng |
 | Mac không thấy ai | Kiểm tra quyền Bluetooth trong Privacy & Security |

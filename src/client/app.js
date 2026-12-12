@@ -7,6 +7,8 @@ import { $, esc, hex, user, saveUser, onRename, dialog, notice, askName, popover
 import { lib, CHALKS, setMeta, askLabels, askSubject } from './lib.js'
 import { caretSwitches } from './carets.js'
 import { openFinder } from './finder.js'
+import logo from '../../packaging/logo/vo.svg'
+import { mountReview, dueCards, allCards, onReview } from './review.js'
 import { renderEditor } from './editor.js'
 
 const view = () => $('#view')
@@ -65,7 +67,6 @@ document.addEventListener('click', (e) => {
 // =====================================================================
 // THANH BÊN
 // =====================================================================
-const LOGO = '<svg class="logo" viewBox="0 0 36 36" width="36" height="36" aria-hidden="true"><path d="M5 4.5c8-1.4 18-1 26 .2 1 8 .8 18-.3 26.3-8 1.2-18 1-26.2-.2C3.4 22 3.600 12 5 4.5z"/><path d="M10 12.500c5-.6 11-.6 16 0M10 18.500c5 .5 10 .3 16-.1M10 24.500c3-.4 7-.4 10 0"/></svg>'
 const narrow = matchMedia('(max-width: 900px)')
 const inDoc = () => location.hash.startsWith('#/d/')
 export function toggleSide () {
@@ -76,24 +77,25 @@ export function toggleSide () {
 const foldSide = () => $('#app').classList.toggle('folded', prefs.folded && inDoc())
 
 function drawSide () {
-  const h = location.hash; const here = h.startsWith('#/room') ? 'room' : h === '#/all' ? 'all' : h.startsWith('#/m/') || inDoc() ? '' : 'home'
+  const h = location.hash; const here = h.startsWith('#/room') ? 'room' : h === '#/all' ? 'all' : h === '#/on-tap' ? 'review' : h.startsWith('#/m/') || inDoc() ? '' : 'home'
   const nav = (k, href, ic, label, extra = '') => `<a class="nav" href="${href}"${here === k ? ' aria-current="page"' : ''}>${icon(ic)}<span>${label}</span>${extra}</a>`
   $('#side').innerHTML = `
-    <a class="brand" href="#/" aria-label="${t('StudyDocs, về Tổng quan')}">${LOGO}<b>StudyDocs</b></a>
+    <a class="brand" href="#/" aria-label="${t('StudyDocs, về Tổng quan')}">${logo}<b>StudyDocs</b></a>
     <button class="find" id="find" aria-keyshortcuts="Control+K">${icon('search', 18)}<span>${t('Tìm trong vở')}</span><kbd>${mKey}</kbd></button>
-    <nav aria-label="${t('Điều hướng')}">${nav('home', '#/', 'home', t('Tổng quan'))}${nav('all', '#/all', 'library', t('Thư viện'))}${nav('room', '#/room', 'people', t('Phòng học'), '<i id="room-dot" role="img" hidden></i>')}</nav>
+    <nav aria-label="${t('Điều hướng')}">${nav('home', '#/', 'home', t('Tổng quan'))}${nav('all', '#/all', 'library', t('Thư viện'))}${nav('review', '#/on-tap', 'review', t('Ôn tập'), '<b class="due" id="due"></b>')}${nav('room', '#/room', 'people', t('Phòng học'), '<i id="room-dot" role="img" hidden></i>')}</nav>
     <div class="side-head"><h2>${t('Môn học')}</h2><button class="icon-btn" id="side-add" aria-label="${t('Thêm môn')}" title="${t('Thêm môn')}">${icon('plus', 18)}</button></div>
     <nav id="side-subjects" aria-label="${t('Môn học')}"></nav>
     <button class="me-btn" id="settings" aria-label="${t('Cài đặt')}" title="${t('Cài đặt')}"></button>`
   $('#find').onclick = find
   $('#side-add').onclick = addSubject
   $('#settings').onclick = openSettings
-  foldSide(); drawSubjects(); drawMe(); drawPill()
+  foldSide(); drawSubjects(); drawMe(); drawPill(); drawDue()
 }
 function drawSubjects () {
   const html = lib.names().map((s) => `<a class="nav" href="${esc(subjectLink(s))}"${location.hash === subjectLink(s) ? ' aria-current="page"' : ''}><i class="chip ${lib.chalk(s)}"></i><span>${esc(s)}</span></a>`).join('') || `<p>${t('Chưa có môn nào.')}</p>`
   const el = $('#side-subjects'); if (el && el.shown !== html) { el.shown = html; el.innerHTML = html }
 }
+function drawDue () { const el = $('#due'); if (el) { const n = dueCards().length; el.textContent = n || ''; el.title = n ? t('{n} thẻ cần ôn hôm nay', { n }) : '' } }
 function drawMe () { if ($('#settings')) $('#settings').innerHTML = avatar(user) + `<span>${esc(user.name || t('Chưa có tên'))}</span>${icon('settings', 20)}` }
 function drawPill () {
   const st = roomState(net.status); const pill = $('#pill'); const d = $('#room-dot')
@@ -189,7 +191,8 @@ function renderHome () {
     <section><div class="head"><h2>${t('Vở của nhóm')}</h2><button class="link" id="add-subject">${icon('plus', 18)} ${t('Thêm môn')}</button></div><ul class="shelf" id="shelf"></ul></section>
     <section class="split">
       <div><div class="head"><h2>${t('Viết tiếp')}</h2><a class="link" href="#/all">${t('Xem tất cả')}</a></div><div class="card"><ul class="docs" id="recent"></ul></div></div>
-      <div><div class="head"><h2>${t('Đã ghim')}</h2></div><div class="note" id="pins"></div></div>
+      <div><div class="head"><h2>${t('Ôn tập hôm nay')}</h2><a class="link" href="#/on-tap">${t('Mở rộng')}</a></div><div class="note" id="review"></div>
+        <div class="head pins-head"><h2>${t('Đã ghim')}</h2></div><div class="card" id="pins"></div></div>
     </section></div>`
   const page = livePage(() => {
     const docs = lib.docs; const live = readers(); const subjects = lib.names(); const loose = docs.filter((d) => !d.subject)
@@ -215,13 +218,14 @@ function renderHome () {
     }
   })
   drawPill()
+  const review = mountReview($('#review'), { small: true })
   view().onclick = (e) => {
     if (e.target.closest('#new')) newDoc()
     if (e.target.closest('#add-subject, [data-add-subject]')) addSubject()
   }
   view().onsubmit = (e) => { e.preventDefault(); const v = $('#name').value; if (v.trim()) { saveUser(v); view().focus() } else $('#name').focus() }
   $('#name')?.focus()
-  return page.stop
+  return () => { review.stop(); page.stop() }
 }
 
 // =====================================================================
@@ -260,6 +264,26 @@ function renderList (subject) { // null = tất cả
 }
 
 // =====================================================================
+// ÔN TẬP
+// =====================================================================
+function renderReview () {
+  document.title = t('Ôn tập') + ' | StudyDocs'
+  view().className = 'page-review'
+  view().innerHTML = `<div class="wrap narrow"><h1>${t('Ôn tập')}</h1><div class="filter" id="filter"></div><div class="note big" id="review"></div>
+    <p class="hint">${t('Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Thẻ nhớ được sẽ giãn dần: 1, 3, 7, 14, 30 rồi 60 ngày. Tiến độ chỉ lưu trên máy bạn.')}</p></div>`
+  let subject = null; let review = mountReview($('#review'))
+  const draw = () => {
+    const names = [...new Set(allCards().map((c) => c.doc.subject || ''))].sort((a, b) => a.localeCompare(b, 'vi'))
+    const html = names.length < 2 ? '' : [null, ...names].map((s) => `<button class="tag" data-s="${s === null ? '*' : esc(s)}" aria-pressed="${s === subject}">${esc(s === null ? t('Tất cả') : s || t('Chưa xếp môn'))} (${dueCards(s).length})</button>`).join('')
+    const el = $('#filter'); if (el.shown !== html) { el.shown = html; el.innerHTML = html }
+  }
+  view().onclick = (e) => { const b = e.target.closest('[data-s]'); if (!b) return; subject = b.dataset.s === '*' ? null : b.dataset.s; review.stop(); review = mountReview($('#review'), { subject }); draw() }
+  const key = (e) => review.key(e); window.addEventListener('keydown', key)
+  const offs = [lib.onChange(draw), onReview(draw)]; draw(); lib.load()
+  return () => { review.stop(); offs.forEach((f) => f()); window.removeEventListener('keydown', key) }
+}
+
+// =====================================================================
 // PHÒNG HỌC
 // =====================================================================
 function renderRoom () {
@@ -282,7 +306,7 @@ function renderRoom () {
     scanBox.hidden = false
     scanBox.innerHTML = list.length
       ? `<p>${t('Chọn máy của chủ phòng:')}</p>` + list.map((d) => `<button class="btn" data-join="${esc(d.id)}">${esc(d.name || t('Máy không tên'))}</button>`).join('')
-      : `<p>${t('Không thấy phòng nào ở gần. Nhờ chủ phòng bấm "Tạo phòng", lại gần nhau hơn rồi bấm "Vào phòng" lần nữa.')}</p>`
+      : `<p>${t('Không thấy phòng nào ở gần. Nhờ chủ phòng bấm "Tạo phòng", lại gần nhau hơn rồi bấm "Vào phòng" lần nữa. Cả nhóm phải dùng cùng một bản app.')}</p>`
     scanBox.querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => run(b, t('Đang vào...'), async () => { await net.join(b.dataset.join); scanBox.hidden = true }) })
   })
   let lastKey = ''
@@ -329,6 +353,7 @@ function route () {
   if (doc && (net.mode === 'ws' || net.status.role === 'client')) cleanup = renderEditor(doc[1], view())
   else if (h.startsWith('#/m/')) { let s = ''; try { s = decodeURIComponent(h.slice(4)) } catch {} cleanup = renderList(s) }
   else if (h === '#/all') cleanup = renderList(null)
+  else if (h === '#/on-tap') cleanup = renderReview()
   else if (h === '#/room') cleanup = renderRoom()
   else cleanup = renderHome()
 }
@@ -336,5 +361,5 @@ $('#app').innerHTML = `<aside id="side"></aside><div id="shade"></div><main id="
 $('#open-side').onclick = toggleSide
 $('#shade').onclick = () => $('#app').classList.remove('side-open')
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#app').classList.remove('side-open') })
-net.onStatus(drawPill); lib.onChange(() => { drawPill(); drawSubjects() }); onRename(drawMe)
+net.onStatus(drawPill); lib.onChange(() => { drawPill(); drawSubjects(); drawDue() }); onReview(drawDue); onRename(drawMe)
 net.start().then(() => { lib.start(); route(); window.addEventListener('hashchange', route) })

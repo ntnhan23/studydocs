@@ -42,7 +42,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p out studydocs
-          cp core/target/release/studydocs dist/StudyDocs.html HUONG-DAN.md studydocs/
+          cp core/target/release/studydocs dist/StudyDocs.html HUONG-DAN.md packaging/studydocs.desktop studydocs/
+          cp packaging/icon.png studydocs/studydocs.png
           tar czf out/studydocs-linux-x64.tar.gz studydocs
       - name: Đóng gói macOS (chạy cả chip Apple lẫn Intel)
         if: runner.os == 'macOS'

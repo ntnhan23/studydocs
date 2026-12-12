@@ -6,9 +6,9 @@
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 
-export const SERVICE_UUID = '5d0c0001-7a3b-4c1e-9f52-5ad0c5000001'
-const RX_UUID = '5d0c0002-7a3b-4c1e-9f52-5ad0c5000001'
-const TX_UUID = '5d0c0003-7a3b-4c1e-9f52-5ad0c5000001'
+export const SERVICE_UUID = '5d0c0001-7a3b-4c1e-9f52-5ad0c5000002'
+const RX_UUID = '5d0c0002-7a3b-4c1e-9f52-5ad0c5000002'
+const TX_UUID = '5d0c0003-7a3b-4c1e-9f52-5ad0c5000002'
 const BROADCAST = 0xffff
 const F_FIRST = 1; const F_LAST = 2
 // Làn "hàng nặng" (ảnh): được cắt xen kẽ với làn thường để người khác vẫn gõ được trong lúc ảnh đang gửi.
@@ -273,7 +273,7 @@ class BleLink {
     if (m.t === 'gone') { if (this.bulk.delete(m.m)) { this.rx = null; this.resetSockets() } return }
     if (m.t === 'hello') { this.hostName = m.name; return this.emit() }
     const waiter = this.rpc.get(m.n)
-    if (waiter) { this.rpc.delete(m.n); clearTimeout(waiter.timer); waiter.resolve(m) }
+    if (waiter) { this.rpc.delete(m.n); clearTimeout(waiter.timer); clearInterval(waiter.again); waiter.resolve(m) }
   }
   // Đóng các "WebSocket giả" -> y-websocket tự mở lại và bắt tay đồng bộ từ đầu (tự chữa lành)
   resetSockets () { for (const s of [...this.sockets.values()]) s._closed() }
@@ -281,8 +281,10 @@ class BleLink {
     return new Promise((resolve, reject) => {
       if (!this.connected) return reject(new Error('chưa kết nối'))
       const n = this.rpcN++
-      const timer = setTimeout(() => { this.rpc.delete(n); reject(new Error('máy chủ không trả lời')) }, 15000)
-      this.rpc.set(n, { resolve, reject, timer })
+      // sóng có thể rớt câu hỏi hoặc câu trả lời; việc chỉ đọc thì hỏi lại được
+      const again = ['list', 'find'].includes(obj.t) ? setInterval(() => { if (this.rpc.has(n) && this.connected) this.sendCtrl({ ...obj, n }); else clearInterval(again) }, 4000) : 0
+      const timer = setTimeout(() => { clearInterval(again); this.rpc.delete(n); reject(new Error('máy chủ không trả lời')) }, 15000)
+      this.rpc.set(n, { resolve, reject, timer, again })
       this.sendCtrl({ ...obj, n })
     })
   }

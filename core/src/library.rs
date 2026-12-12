@@ -29,6 +29,8 @@ pub struct Block {
 pub struct Info {
     pub meta: Meta,
     pub blocks: Vec<Block>,
+    pub links: Vec<String>, // mã các trang được nhắc tới
+    pub cards: Vec<String>, // mã các thẻ hỏi đáp
 }
 
 pub fn meta_of(doc: &Doc) -> Meta {
@@ -42,16 +44,16 @@ pub fn meta_of(doc: &Doc) -> Meta {
 pub fn info_of(doc: &Doc) -> Info {
     let meta = meta_of(doc);
     let t = doc.transact();
-    let mut blocks = vec![];
+    let mut info = Info { meta, ..Default::default() };
     if let Some(f) = t.get_xml_fragment("content") {
-        f.children(&t).for_each(|n| walk(&t, n, 0, &mut blocks));
+        f.children(&t).for_each(|n| walk(&t, n, 0, &mut info));
     }
-    Info { meta, blocks }
+    info
 }
-fn latex<T: ReadTxn>(t: &T, e: &XmlElementRef) -> String {
-    e.get_attribute(t, "latex").map(|v| v.to_string(t)).unwrap_or_default()
+fn attr<T: ReadTxn>(t: &T, e: &XmlElementRef, name: &str) -> String {
+    e.get_attribute(t, name).map(|v| v.to_string(t)).unwrap_or_default()
 }
-fn walk<T: ReadTxn>(t: &T, node: XmlOut, depth: usize, out: &mut Vec<Block>) {
+fn walk<T: ReadTxn>(t: &T, node: XmlOut, depth: usize, out: &mut Info) {
     let XmlOut::Element(e) = node else { return };
     if depth > 64 {
         return;
@@ -65,17 +67,26 @@ fn walk<T: ReadTxn>(t: &T, node: XmlOut, depth: usize, out: &mut Vec<Block>) {
                 XmlOut::Text(x) => for d in x.diff(t, YChange::identity) {
                     if let Out::Any(Any::String(s)) = d.insert { text.push_str(&s) }
                 },
+                XmlOut::Element(x) if x.tag().as_ref() == "pageLink" => {
+                    text.push_str(&attr(t, &x, "label"));
+                    let page = attr(t, &x, "page");
+                    if !page.is_empty() && !out.links.contains(&page) { out.links.push(page) }
+                }
                 XmlOut::Element(x) => { // công thức trong dòng, hoặc xuống dòng
                     text.push(' ');
-                    text.push_str(&latex(t, &x));
+                    text.push_str(&attr(t, &x, "latex"));
                 }
                 _ => {}
             }
         }
-        out.push(Block { heading: tag == "heading", text: text.nfc().collect() });
+        out.blocks.push(Block { heading: tag == "heading", text: text.nfc().collect() });
     } else if tag == "blockMath" {
-        out.push(Block { heading: false, text: latex(t, &e).nfc().collect() });
+        out.blocks.push(Block { heading: false, text: attr(t, &e, "latex").nfc().collect() });
     } else {
+        if tag == "flashcard" {
+            let cid = attr(t, &e, "cid");
+            if !cid.is_empty() && !out.cards.contains(&cid) { out.cards.push(cid) }
+        }
         kids.into_iter().for_each(|k| walk(t, k, depth + 1, out));
     }
 }
@@ -234,6 +245,26 @@ pub mod tests {
     }
     fn marked(v: &Value) -> Vec<&str> {
         v.as_array().unwrap().iter().filter(|p| p[1] == true).map(|p| p[0].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn collects_links_and_cards() {
+        let d = Doc::new();
+        let f = d.get_or_insert_xml_fragment("content");
+        {
+            let mut t = d.transact_mut();
+            let card = f.push_back(&mut t, XmlElementPrelim::empty("flashcard"));
+            card.insert_attribute(&mut t, "cid", "c1");
+            let q = card.push_back(&mut t, XmlElementPrelim::empty("cardQ"));
+            let p = q.push_back(&mut t, XmlElementPrelim::empty("paragraph"));
+            p.push_back(&mut t, XmlTextPrelim::new("Xem "));
+            let a = p.push_back(&mut t, XmlElementPrelim::empty("pageLink"));
+            a.insert_attribute(&mut t, "page", "trang2");
+            a.insert_attribute(&mut t, "label", "Quang hợp");
+        }
+        let i = info_of(&d);
+        assert_eq!((i.links.as_slice(), i.cards.as_slice()), (&["trang2".to_string()][..], &["c1".to_string()][..]));
+        assert_eq!(i.blocks[0].text, "Xem Quang hợp");
     }
 
     #[test]
