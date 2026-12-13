@@ -203,7 +203,8 @@ export async function checkTray (a, b, shots) {
   await line(a, 640, 365, 640, 401); await same(1)
   assert.equal((await elements(b))[0][1], 'freedraw')
   await button('felt').click(); await b.click('[data-pen=highlighter]')
-  await Promise.all([line(a, 420, 560, 680, 560), line(b, 500, 610, 740, 610)])
+  // A đang mở bảng thuộc tính của bút lông ở bên trái: vẽ ngoài vùng bảng đó
+  await Promise.all([line(a, 700, 560, 960, 560), line(b, 500, 610, 740, 610)])
   await same(3)
   for (const key of ['felt', 'highlighter']) assert.ok((await elements(b)).some(e => styles[key].every((v, i) => e[i + 2] === v)))
 }
