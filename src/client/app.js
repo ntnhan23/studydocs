@@ -378,7 +378,7 @@ function renderList (subject) { // null = tất cả
   const field = all ? '' : `<label class="subject-find">${icon('search', 20)}<input id="subject-query" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="${t('Tìm trong môn này')}" aria-label="${t('Tìm trong môn này')}"></label>`
   view().innerHTML = `<div class="wrap"><header id="banner"></header>${field}<div class="filter" id="filter"></div><div class="card"><ul class="docs" id="list"></ul></div></div>`
   const input = $('#subject-query')
-  let ids = null; let note = ''; let timer; let turn = 0
+  let ids = null; let note = ''; let timer; let turn = 0; let mine = []
   const page = livePage(() => {
     mine = all ? lib.docs : lib.docs.filter((d) => (d.subject || '') === subject).sort((a, b) => !!b.pin - !!a.pin)
     const tags = [...new Set(mine.flatMap((d) => d.tags || []))].sort((a, b) => a.localeCompare(b, 'vi'))
