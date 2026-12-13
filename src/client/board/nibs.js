@@ -8,7 +8,8 @@ export function studyInsertStroke (scene, el, onChange) {
     el.customData = { pen }
     el.simulatePressure = pen === 'fountain'
     el.pressures = el.simulatePressure ? [] : [0]
-    if (pen === 'highlighter') return scene.insertElementAtIndex(el, 0)
+    // Dạ quang nằm dưới nét và chữ nhưng trên ảnh (ảnh dán, trang PDF), để tô lên ảnh vẫn thấy
+    if (pen === 'highlighter') { const all = scene.getElementsIncludingDeleted(); let i = 0; all.forEach((e, k) => { if (e.type === 'image' && !e.isDeleted) i = k + 1 }); return scene.insertElementAtIndex(el, i) }
   }
   scene.insertElement(el)
 }
