@@ -129,9 +129,15 @@ Các bước chi tiết hơn và kịch bản chạy thử cả nhóm nằm tron
 
 ![Hộp tra cứu Ctrl+K tìm "dong nang" ra các đoạn có chữ "động năng"](docs/anh/tra-cuu.png)
 
-**Bảng trắng.** Vẽ hình, mũi tên, chữ và vẽ tay, cả nhóm cùng vẽ. Tải về dạng PNG hoặc SVG.
+**Bảng trắng.** Vẽ hình, mũi tên, chữ và vẽ tay, cả nhóm cùng vẽ. Khay bút có bút bi, bút máy, bút chì, bút lông, dạ quang và bút chỉ laser. Mỗi cây nhớ màu và độ đậm riêng, chỉnh bằng thanh kéo. Tẩy xoá cả nét hoặc xoá từng đoạn. Tải về dạng PNG hoặc SVG.
 
 ![Bảng trắng với hình tròn, mũi tên, chữ và bảng chỉnh nét vẽ](docs/anh/bang-ve.png)
+
+**Bình luận và trò chuyện.** Chọn chữ rồi bấm Ctrl+Alt+M để bình luận bên lề, trả lời theo luồng, đánh dấu đã xong, gõ @tên để nhắc ai đó. Cả phòng có một khung trò chuyện riêng, không lẫn vào trang.
+
+**Làm việc nhóm trong phòng.** Bình chọn nhanh cho cả phòng. Pomodoro chung để cả nhóm học và nghỉ cùng nhịp. Bật **Tô màu theo người viết** để thấy đoạn nào do ai gõ. Khách đưa được trang của mình vào phòng. Lưu cả phòng về máy để giữ lại sau khi rời.
+
+**Mẫu trang.** Tạo trang mới từ mẫu Cornell, đề cương, biên bản hoặc giải bài tập. Ctrl+F để tìm trong trang đang mở.
 
 **Lịch sử, xuất và nhập.** Xem lại và khôi phục các phiên bản cũ của trang. Xuất trang ra Markdown, in hoặc lưu PDF. Nhập file `.md`.
 
@@ -153,8 +159,9 @@ Các bước chi tiết hơn và kịch bản chạy thử cả nhóm nằm tron
 
 Đây là bản đầu. Nói thật những gì đã và chưa thử:
 
-- **Đã thử:** trên Windows, đã phát phòng và quét bằng Bluetooth thật. Đồng bộ nhiều máy đã chạy bằng đường truyền giả lập, kể cả khi sóng chậm và mất mẩu.
-- **Chưa thử:** Bluetooth thật giữa hai máy. Chưa chạy app trên macOS và Linux thật.
+- **Đã thử bằng Bluetooth thật:** hai máy, MacBook làm chủ phòng (bản 0.2.0) và máy Windows làm khách, gõ chung một trang. Khoảng 17 KB/s chiều lên, 37 KB/s chiều xuống.
+- **Mới thử bằng giả lập:** các tính năng của bản 0.3 (bình luận, trò chuyện, bình chọn, Pomodoro, tô màu người viết, đưa trang vào phòng, lưu cả phòng, kiểu bút) và đồng bộ nhiều máy khi sóng chậm, mất mẩu. Chưa thử các tính năng này giữa hai máy thật.
+- **Chưa thử:** app trên Linux thật. Máy chủ phòng bản cũ vẫn mở được trang, nhưng không thấy bình luận, trò chuyện, bình chọn và Pomodoro.
 - **Chế độ chuyển tiếp** mới chạy bằng giả lập 20 máy trên một máy tính. Độ trễ chữ trung vị khoảng 30 ms qua 1 tầng, 125 ms qua 2 tầng, 200 ms qua 3 tầng, lúc mất gói có khi 1–3 giây. Chưa biết card Bluetooth thật có vừa nối lên vừa nhận máy khác cùng lúc ổn không.
 - Cả nhóm dùng chung một khoá, nên thành viên có thể giả làm chủ phòng. Người ghi lại tín hiệu có thể dò mật khẩu yếu khi không có mạng. Hãy dùng mật khẩu dài, khó đoán.
 - Phòng có mật khẩu chưa chống phát lại: máy nhận có thể chấp nhận lại gói xác thực hoặc lệnh cũ, kể cả từ phiên trước.
@@ -201,11 +208,11 @@ If something fails, press **Copy log** in the Study room and send it to whoever 
 
 ### Features
 
-Typing together with live cursors and offline merging · headings, lists, tables, images and PDF attachments · LaTeX formulas · Definition, Theorem, Example and Note blocks · flashcards with a spaced Review screen · subjects, tags, pins and `[[page links]]` · Ctrl+K search that ignores Vietnamese accents · a shared whiteboard · version history · Markdown and PDF export · light and dark themes · Vietnamese and English.
+Typing together with live cursors and offline merging · margin comments with threads and @mentions, plus a room chat · polls, a shared Pomodoro timer and author colors · page templates and Ctrl+F · pen tray with ballpoint, fountain pen, pencil, felt pen, highlighter and laser · headings, lists, tables, images and PDF attachments · LaTeX formulas · Definition, Theorem, Example and Note blocks · flashcards with a spaced Review screen · subjects, tags, pins and `[[page links]]` · Ctrl+K search that ignores Vietnamese accents · a shared whiteboard · version history · Markdown and PDF export · light and dark themes · Vietnamese and English.
 
 ### Known limitations
 
-- Broadcasting and scanning have run on real Bluetooth on Windows. Multi-computer sync, including relay mode, has only been tested over a simulated link (20 computers on one PC for relay). Bluetooth between two real computers, and running on macOS and Linux, remain untested.
+- Real Bluetooth has been tested between two computers: a MacBook hosting (version 0.2.0) and a Windows guest typing on the same page. The 0.3 features (comments, chat, polls, Pomodoro, author colors, sharing pages into a room, saving the whole room, pen types) and relay mode have only been tested over a simulated link. Linux remains untested on real hardware.
 - The group shares one key, so a member can impersonate the host, and a weak password can be guessed offline from a recording. Password-protected rooms lack replay protection.
 - Anyone who knows a file's hash can request it. Images embedded directly in pages do not count toward the disk quota.
 - The macOS app has no Apple Developer ID signature.
