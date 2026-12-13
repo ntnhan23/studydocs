@@ -58,17 +58,22 @@ async function quickPens () {
     await tool('arrow'); await tool('freedraw', 'ink')
     await pick('marker')
     if (await a.locator('.board-tab').getAttribute('aria-expanded') === 'false') await a.click('.board-tab')
-    await a.click('label:has([data-testid=strokeWidth-bold])'); await checkTool('freedraw')
-    await tool('arrow'); await tool('freedraw')
-    await pick('ink')
+    const width = a.locator('.stroke-slider input')
+    await width.fill('7.5')
+    await a.waitForFunction(() => board.getAppState().currentItemStrokeWidth === 7.5)
+    await width.fill('5'); await checkTool('freedraw', 'marker')
+    await tool('arrow'); await tool('freedraw', 'ink')
     for (const [key, type] of [['1', 'selection'], ['r', 'rectangle'], ['5', 'arrow'], ['t', 'text'], ['0', 'eraser'], ['7', 'freedraw'], ['h', 'hand'], ['p', 'freedraw']]) {
       await a.keyboard.press(key); await checkTool(type, type === 'freedraw' ? 'ink' : null)
     }
     await a.locator('.panelColumn .color-picker__top-picks').first().locator('button').nth(1).click()
     await checkTool('freedraw'); await tool('selection'); await tool('freedraw')
-    await pick('red'); await a.click('label:has([data-testid=strokeWidth-thin])'); await checkTool('freedraw')
-    await pick('ink'); await a.locator('input[data-testid=opacity]').press('ArrowLeft'); await checkTool('freedraw')
-    await pick('ink'); await a.click('.board-tab')
+    await pick('red'); await width.fill('1'); await width.fill('2'); await checkTool('freedraw', 'red')
+    const opacity = a.locator('input[data-testid=opacity]')
+    await pick('ink'); await opacity.press('ArrowLeft')
+    await a.waitForFunction(() => board.getAppState().currentItemOpacity === 99)
+    await opacity.press('ArrowRight'); await checkTool('freedraw', 'ink')
+    await a.click('.board-tab')
     let y = theme === 'light' ? 295 : 400
     for (const key of Object.keys(styles)) {
       if (key !== 'ink') await pick(key)

@@ -477,6 +477,15 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 .pen-popup input { accent-color: var(--ink); cursor: pointer; vertical-align: middle; }
 .pen-popup input[type=range] { display: block; width: 100%; margin: 6px 0; padding: 0; }
 .pen-popup output { float: right; font-variant-numeric: tabular-nums; }
+.board-host .excalidraw fieldset:has([data-testid="strokeWidth-thin"]) > :is(legend, .buttonList) { display: none; }
+.board-host .stroke-slider, .erase-panel { font: 400 12px/1.4 var(--font); color: var(--text); }
+.board-host :is(.stroke-slider, .erase-panel) label { display: block; cursor: pointer; }
+.board-host :is(.stroke-slider, .erase-panel) output { float: right; font-variant-numeric: tabular-nums; }
+.board-host :is(.stroke-slider, .erase-panel) input { accent-color: var(--ink); cursor: pointer; vertical-align: middle; }
+.board-host :is(.stroke-slider, .erase-panel) input[type=range] { display: block; width: 100%; margin: 4px 0 0; padding: 0; }
+.erase-panel { position: absolute; pointer-events: auto; left: 12px; top: 102px; width: 196px; max-height: var(--panel-height); overflow: auto; padding: 12px; border: var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.erase-panel label + label { margin-top: 12px; }
+.properties-folded .erase-panel { display: none; }
 .pen-sliders { display: grid; grid-template-columns: 1fr 42px; align-items: center; gap: 10px; }
 .pen-popup:has(input[type=radio]) .pen-sliders { grid-template-columns: 1fr 82px; min-height: 84px; }
 .pen-sample, .pen-ring { display: block; width: var(--size); height: var(--size); border-radius: 50%; box-shadow: 0 0 0 1px var(--ink), 0 0 0 2px var(--surface); justify-self: center; }

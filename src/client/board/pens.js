@@ -5,7 +5,7 @@ import { cutStrokes } from './cut.js'
 const palette = { ink: '#2a2470', black: '#000000', red: '#c8102e', green: '#08764b', marker: '#ffd84d', pink: '#ff80b4' }
 const colors = [...Object.values(palette), '#2176da', '#ff872b']
 const marker = key => key === 'marker' || key === 'pink'
-const number = (v, max, fallback) => Number.isInteger(v) && v >= 1 && v <= max ? v : fallback
+const number = (v, max, fallback) => Number.isFinite(v) && v >= (max === 100 ? 0 : 1) && v <= max ? v : fallback
 const style = p => ({ currentItemStrokeColor: p.color, currentItemStrokeWidth: p.width, currentItemOpacity: p.opacity })
 const rubber = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 21 2 14 14 2 22 10 11 21H9M7 9l8 8M10 21h12"/></svg>'
 
@@ -42,7 +42,19 @@ export function penTray (host) {
     const size = pen === eraser && !eraser.partial ? 16 : pen.width * scale
     node.style.setProperty('--size', Math.max(3, size) + 'px')
     node.style.backgroundColor = pen.color || 'transparent'
-    node.style.opacity = pen.opacity ? Math.max(0.25, pen.opacity / 100) : 1
+    node.style.opacity = pen.opacity != null ? Math.max(0.25, pen.opacity / 100) : 1
+  }
+  const slider = (p, name, label, max, unit) => `<label>${label}<output>${p[name]} ${unit}</output>
+    <input type="range" min="${name === 'opacity' ? 0 : 1}" max="${max}" step="${max === 24 ? 0.1 : 1}" value="${p[name]}" name="${name}" aria-label="${label}" data-unit="${unit}"></label>`
+  const widthSlider = p => p === eraser ? slider(p, 'width', t('Cỡ đầu tẩy'), 80, 'px') : slider(p, 'width', t('Độ đậm nét'), 24, 'px')
+  const setSlider = (input, value, mixed = false) => {
+    if (input.valueAsNumber !== value) input.value = value
+    const text = mixed ? '—' : input.value + ' ' + input.dataset.unit
+    if (input.previousElementSibling.value !== text) input.previousElementSibling.value = text
+  }
+  const savePen = key => {
+    prefs.board[key] = pens[key] || eraser
+    prefs.saveBoard()
   }
   const show = key => {
     const p = pens[key] || eraser
@@ -50,21 +62,20 @@ export function penTray (host) {
     if (pens[key]) preferred = key
     buttons[key].setAttribute('aria-expanded', 'true')
     popup.setAttribute('aria-label', labels[key])
-    const slider = (name, label, max, unit) => `<label>${label}<output>${p[name]} ${unit}</output>
-      <input type="range" min="1" max="${max}" step="1" value="${p[name]}" name="${name}" aria-label="${label}" data-unit="${unit}"></label>`
     const tip = t('Chỉ tẩy nét vẽ tay. Bỏ qua hình khối, mũi tên và chữ.')
     popup.innerHTML = `<strong>${labels[key]}</strong><button type="button" class="pen-close" aria-label="${t('Đóng')}">${icon('close', 17)}</button>` +
       (p === eraser
         ? `<label><input type="radio" name="erase" value="whole" ${!p.partial ? 'checked' : ''}> ${t('Xoá cả nét/hình')}</label>
            <label title="${tip}"><input type="radio" name="erase" value="part" title="${tip}" ${p.partial ? 'checked' : ''}> ${t('Xoá một đoạn')}</label>`
         : `<div class="pen-colors" role="group" aria-label="${t('Màu mực')}">${colors.map(c => `<button type="button" style="background:${c}" data-color="${c}" aria-label="${t('Màu mực')} ${c}" aria-pressed="${p.color === c}"></button>`).join('')}</div>`) +
-      `<div class="pen-sliders" ${p === eraser && !p.partial ? 'hidden' : ''}><div>${p === eraser ? slider('width', t('Cỡ đầu tẩy'), 80, 'px') : slider('width', t('Độ đậm nét'), 24, 'px') + slider('opacity', t('Độ đậm nhạt'), 100, '%')}</div><i class="pen-sample"></i></div>`
+      `<div class="pen-sliders" ${p === eraser && !p.partial ? 'hidden' : ''}><div>${widthSlider(p) + (p === eraser ? '' : slider(p, 'opacity', t('Độ đậm nhạt'), 100, '%'))}</div><i class="pen-sample"></i></div>`
     const sample = popup.querySelector('.pen-sample')
     preview(sample, p, 1)
     const apply = () => {
-      prefs.board[key] = p; prefs.saveBoard()
+      savePen(key)
       preview(sample, p, 1); preview(ring, p, zoom)
-      if (p !== eraser) {
+      if (p === eraser) syncEraser()
+      else {
         buttons[key].style.setProperty('--swatch', p.color)
         board.api.updateScene({ appState: style(p) })
       }
@@ -82,7 +93,7 @@ export function penTray (host) {
         popup.querySelector('.pen-sliders').hidden = !p.partial
       } else {
         p[input.name] = input.valueAsNumber
-        input.previousElementSibling.value = input.value + ' ' + input.dataset.unit
+        setSlider(input, p[input.name])
       }
       apply()
     }
@@ -99,17 +110,80 @@ export function penTray (host) {
     if (e.detail) host.querySelector('.excalidraw').focus({ preventScroll: true })
   }
 
+  // Excalidraw không dựng bảng thuộc tính cho tẩy. Kéo cỡ tẩy cũng bật xoá một đoạn.
+  const erasePanel = document.createElement('div')
+  erasePanel.className = 'erase-panel'
+  erasePanel.hidden = true
+  erasePanel.innerHTML = widthSlider(eraser) + `<label><input type="checkbox"> ${t('Xoá một đoạn')}</label>`
+  ui.append(erasePanel)
+  const [eraseWidth, partial] = erasePanel.querySelectorAll('input')
+  const syncEraser = () => {
+    setSlider(eraseWidth, eraser.width)
+    partial.checked = eraser.partial
+  }
+  syncEraser()
+  erasePanel.oninput = e => {
+    eraser.partial = e.target === eraseWidth || partial.checked
+    eraser.width = eraseWidth.valueAsNumber
+    syncEraser(); savePen('eraser'); preview(ring, eraser, zoom)
+  }
+
+  const widthControl = document.createElement('div')
+  widthControl.className = 'stroke-slider'
+  widthControl.innerHTML = widthSlider(pens.ink)
+  const width = widthControl.querySelector('input')
+  const selectedStrokes = s => Object.keys(s.selectedElementIds).length
+    ? board.api.getSceneElements().filter(el => s.selectedElementIds[el.id] && !el.locked &&
+      ['freedraw', 'rectangle', 'diamond', 'ellipse', 'line', 'arrow', 'iframe', 'embeddable'].includes(el.type))
+    : []
+  const changePen = (name, value) => {
+    if (!pens[active]) return
+    const p = pens[active]
+    p[name] = value
+    savePen(active); preview(ring, p, zoom)
+    if (opened === active) {
+      setSlider(popup.querySelector('[name=' + name + ']'), value)
+      preview(popup.querySelector('.pen-sample'), p, 1)
+    }
+  }
+  width.oninput = () => {
+    const selected = selectedStrokes(state())
+    setSlider(width, width.valueAsNumber)
+    if (!selected.length) changePen('width', width.valueAsNumber)
+    board.strokeWidth(width.valueAsNumber, new Set(selected.map(el => el.id)))
+  }
+  const opacitySelector = '.excalidraw .panelColumn input[data-testid=opacity]'
+  const syncWidth = s => {
+    const field = host.querySelector('[data-testid="strokeWidth-thin"]')?.closest('fieldset')
+    if (!field) return
+    if (widthControl.parentNode !== field) field.append(widthControl)
+    const selected = selectedStrokes(s)
+    const value = selected[0]?.strokeWidth ?? s.currentItemStrokeWidth
+    setSlider(width, value, selected.some(el => el.strokeWidth !== value))
+    // Thanh gốc bước 10%, làm tròn cả những giá trị lẻ của khay bút.
+    const opacity = host.querySelector(opacitySelector)
+    if (opacity && opacity.step !== '1') {
+      opacity.step = '1'
+      opacity.value = opacity.defaultValue
+    }
+  }
+  // React dựng lại nhóm khi đổi công cụ, mở menu hẹp hoặc đổi vùng chọn.
+  const observer = new MutationObserver(records => {
+    if (records.some(r => Array.from(r.addedNodes).some(n => n.nodeType === 1 && n !== widthControl))) syncWidth(state())
+  })
   const narrow = matchMedia('(max-width: 999px)')
   let panelState = ''; let mobileTool
   const panel = s => {
     const tool = s.activeTool.type
-    const available = !s.viewModeEnabled && !!(s.editingTextElement || !['selection', 'eraser', 'hand', 'laser', 'custom'].includes(tool) || Object.keys(s.selectedElementIds).length)
+    const available = !s.viewModeEnabled && !!(s.editingTextElement || !['selection', 'hand', 'laser', 'custom'].includes(tool) || Object.keys(s.selectedElementIds).length)
     const saved = prefs.board.panel
     const expanded = active && tool === 'freedraw' ? prefs.board.penPanel === true : typeof saved === 'boolean' ? saved : !narrow.matches
     const key = [tool, available, expanded, s.height, s.width, s.openMenu].join('/')
     if (panelState === key) return
     panelState = key
-    const mobile = !!host.querySelector('.App-bottom-bar')
+    erasePanel.hidden = tool !== 'eraser' || !available
+    erasePanel.classList.toggle('panelColumn', !erasePanel.hidden)
+    const mobile = tool !== 'eraser' && !!host.querySelector('.App-bottom-bar')
     const open = mobile ? s.openMenu === 'shape' : expanded
     // Giao diện hẹp chỉ dựng bảng khi menu thuộc tính được mở.
     if (mobile && mobileTool !== tool && available && open !== expanded && (!s.openMenu || open)) {
@@ -128,7 +202,7 @@ export function penTray (host) {
     const s = state()
     prefs.board[active && s.activeTool.type === 'freedraw' ? 'penPanel' : 'panel'] = expanded
     prefs.saveBoard()
-    if (host.querySelector('.App-bottom-bar')) board.api.updateScene({ appState: { openMenu: expanded ? 'shape' : null } })
+    if (s.activeTool.type !== 'eraser' && host.querySelector('.App-bottom-bar')) board.api.updateScene({ appState: { openMenu: expanded ? 'shape' : null } })
     else panel(s)
     if (e.detail) host.querySelector('.excalidraw').focus({ preventScroll: true })
   }
@@ -149,17 +223,18 @@ export function penTray (host) {
     }
     if (drawing && tool === lastTool && zoom === s.zoom.value) return
     const key = tool === 'freedraw' ? matching(s) : tool === 'eraser' ? 'eraser' : null
-    if (active !== key || zoom !== s.zoom.value) {
+    if (active !== key || zoom !== s.zoom.value || (tool === 'freedraw' && !key)) {
       zoom = s.zoom.value
       if (key) preview(ring, pens[key] || eraser, zoom)
+      else if (tool === 'freedraw') preview(ring, { color: s.currentItemStrokeColor, width: s.currentItemStrokeWidth, opacity: s.currentItemOpacity }, zoom)
       else ring.hidden = true
-      host.classList.toggle('pen-cursor', !!key)
+      host.classList.toggle('pen-cursor', !!key || tool === 'freedraw')
       if (active !== key) {
         close(); active = key
         for (const k in buttons) buttons[k].setAttribute('aria-pressed', String(k === key))
       }
     }
-    if (!s.newElement) panel(s)
+    if (!s.newElement) { panel(s); syncWidth(s) }
     if (lastTool !== tool) {
       lastTool = tool
       if (!['freedraw', 'selection', 'hand', 'eraser'].includes(tool) && marker(matching(s))) board.api.updateScene({ appState: style(pens.ink) })
@@ -176,14 +251,15 @@ export function penTray (host) {
       e.stopPropagation()
       drag.path.push(point(e))
     }
-    if (!active) return
+    if (!host.classList.contains('pen-cursor')) return
     const s = state()
-    if (e.pointerType === 'touch' || !e.target.matches('canvas') || e.clientX < s.offsetLeft || e.clientY < s.offsetTop ||
-        e.clientX > s.offsetLeft + s.width || e.clientY > s.offsetTop + s.height) {
+    const sizing = e.buttons === 1 && e.target.matches('input[type=range][name=width]')
+    if (!sizing && (e.pointerType === 'touch' || !e.target.matches('canvas') || e.clientX < s.offsetLeft || e.clientY < s.offsetTop ||
+        e.clientX > s.offsetLeft + s.width || e.clientY > s.offsetTop + s.height)) {
       if (!ring.hidden) ring.hidden = true
       return
     }
-    ring.style.transform = `translate3d(${e.clientX - s.offsetLeft}px,${e.clientY - s.offsetTop}px,0) translate(-50%,-50%)`
+    ring.style.transform = `translate3d(${e.clientX - s.offsetLeft}px,${e.clientY - s.offsetTop - (sizing ? 36 : 0)}px,0) translate(-50%,-50%)`
     if (ring.hidden) ring.hidden = false
   }
   const start = e => {
@@ -195,6 +271,7 @@ export function penTray (host) {
     drag = { id: e.pointerId, path: [point(e)] }
   }
   const end = e => {
+    if (e.target.matches('input[type=range]')) ring.hidden = true
     if (drag?.id !== e.pointerId) return
     e.stopPropagation()
     const { path } = drag; drag = null
@@ -207,6 +284,10 @@ export function penTray (host) {
     initial: style(pens.ink),
     mount (b) {
       board = b; host.append(ui); update(state())
+      observer.observe(host.querySelector('.excalidraw'), { childList: true, subtree: true })
+      listen(host, 'input', e => {
+        if (e.target.matches(opacitySelector)) changePen('opacity', e.target.valueAsNumber)
+      }, true)
       listen(narrow, 'change', () => panel(state()))
       listen(document, 'pointerdown', e => { if (!popup.contains(e.target) && !box.contains(e.target)) close() }, true)
       listen(document, 'keydown', e => {
@@ -225,6 +306,6 @@ export function penTray (host) {
       for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(host, name, end, true)
     },
     update,
-    stop () { abort.abort(); ui.remove(); board = null; host.classList.remove('properties-folded', 'pen-cursor', 'board-drawing'); host.style.removeProperty('--panel-height') }
+    stop () { observer.disconnect(); abort.abort(); ui.remove(); board = null; host.classList.remove('properties-folded', 'pen-cursor', 'board-drawing'); host.style.removeProperty('--panel-height') }
   }
 }
