@@ -298,8 +298,8 @@ where
                 asked = true;
                 out.push(sid, 0, text(json!({"t": "heirq"})));
             }
-            "denied" if m["reason"] == "full" => return Err("Phòng đã đầy".into()),
-            "denied" if key.is_some() && !sealed => return Err("cùng mã phòng nhưng mật khẩu khác".into()),
+            "denied" if !asked && m["reason"] == "full" => return Err("Phòng đã đầy".into()),
+            "denied" if !asked && key.is_some() && !sealed => return Err("cùng mã phòng nhưng mật khẩu khác".into()),
             "heirs" if asked && (sealed || password.is_empty()) => {
                 let other = Crew::read(&m).filter(|c| c.room == crew.room).ok_or("thư hỏng")?;
                 if mesh::wins((crew.term, &crew.host.id), (other.term, &other.host.id)) {

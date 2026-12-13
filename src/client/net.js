@@ -504,6 +504,11 @@ class BleLink {
     if (!b) {
       let held = total; for (const x of this.bulk.values()) held += x.buf.length
       if (this.bulk.size >= OPEN_MAX || held > MAX_MSG) return // quá nhiều thứ đang dở; lần hỏi đồng bộ sau sẽ lấy lại
+      // Chủ chỉ lấy thông điệp tệp mới khi đã phát hết thông điệp trước.
+      // Nếu rơi cờ cuối, xin bù ngay khi thấy mã mới. Mẩu gửi bù giữ mã cũ.
+      if (room === FILES) {
+        for (const [id, prev] of this.bulk) if (prev.room === FILES && !prev.asked) this.askMissing(id, prev)
+      }
       b = { room, zip, buf: new Uint8Array(total), have: [], asked: 0 }; this.bulk.set(mid, b)
     }
     b.buf.set(data, at)

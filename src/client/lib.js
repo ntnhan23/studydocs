@@ -16,7 +16,8 @@ const listeners = new Set()
 const changed = () => listeners.forEach((f) => f())
 let provider = null; let here = null; let last = 0; let shown = ''
 
-const tell = () => provider?.awareness.setLocalState({ user: { name: user.name, color: user.color }, doc: here })
+let sent = null
+const tell = () => provider?.awareness.setLocalState({ user: { name: user.name, color: user.color }, doc: here, ...(sent && { sent }) })
 function start () {
   if (provider) return
   provider = net.provider('_mon', doc)
@@ -26,6 +27,15 @@ function start () {
 subjects.observe(changed)
 
 export const lib = {
+  announce (count) {
+    const event = { count, id: randomId() }
+    sent = event
+    tell()
+    setTimeout(() => { if (sent === event) { sent = null; tell() } }, 10000)
+  },
+  announcements () {
+    return provider ? provider.awareness.getStates() : []
+  },
   docs: [],
   async load () {
     last = Date.now()
@@ -92,8 +102,8 @@ export async function askLabels (d) {
 }
 
 /// Mã trang mới, tránh trùng số phòng 16 bit với trang đã có (trùng thì hai trang mở cùng lúc sẽ lẫn chữ vào nhau)
-export function newPageId () {
-  const used = new Set(['_mon', ...lib.docs.map((d) => d.id)].map(roomHash)); let id
+export function newPageId (reserved = []) {
+  const used = new Set(['_mon', ...lib.docs.map((d) => d.id), ...reserved].map(roomHash)); let id
   do id = randomId(); while (used.has(roomHash(id)) && used.size < 30000)
   return id
 }

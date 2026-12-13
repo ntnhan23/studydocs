@@ -67,7 +67,7 @@ const fromURL = async (url) => { const b = bytesOf(url); if (!b) throw new Error
 /// Đưa ảnh kiểu cũ trong `ydoc` ra kho. Chỉ thay thuộc tính sau khi kho báo đã ghi xong, và sửa ngay trên nút Yjs có sẵn:
 /// hai máy cùng làm thì cùng ra một mã nên không mất, không thành hai ảnh. Nguồn 'tep' không vào lịch sử hoàn tác.
 /// Trả về hàm gọi mỗi khi trang đổi.
-export function adoptImages (ydoc) {
+export function adoptImages (ydoc, strict = false) {
   const bad = new Set(); let busy = false; let again = false
   const run = async () => {
     if (busy) { again = true; return }
@@ -77,14 +77,14 @@ export function adoptImages (ydoc) {
         again = false
         for (const el of [...ydoc.getXmlFragment('content').createTreeWalker((x) => x instanceof Y.XmlElement && x.nodeName === 'image')]) {
           const src = el.getAttribute('src'); if (!isInline(src) || el.getAttribute('file') || bad.has(src)) continue
-          let a; try { a = await fromURL(src) } catch (e) { console.warn('adoptImages', e.message); bad.add(src); setTimeout(() => bad.delete(src), 60000); continue }
+          let a; try { a = await fromURL(src) } catch (e) { if (strict) throw e; console.warn('adoptImages', e.message); bad.add(src); setTimeout(() => bad.delete(src), 60000); continue }
           if (ydoc.isDestroyed || !el.doc || el.getAttribute('src') !== src) continue // trong lúc chờ, ảnh đã bị xoá hoặc máy khác đổi rồi
           ydoc.transact(() => { for (const [k, v] of Object.entries(a)) if (v != null) el.setAttribute(k, v); el.removeAttribute('src') }, 'tep')
         }
       } while (again)
     } finally { busy = false }
   }
-  return () => { run().catch((e) => console.error(e)) }
+  return strict ? run : () => { run().catch((e) => console.error(e)) }
 }
 /// Như trên cho một trang chưa vào Yjs (nhập từ file .md)
 export async function adoptDoc (doc) {

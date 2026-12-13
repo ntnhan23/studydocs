@@ -118,7 +118,7 @@ struct Link {
     over: Option<&'static str>, // phải bỏ đường nối này: chủ phòng đi, hoặc đây không phải phòng mình cần
     entered: bool,    // đã từng vào được qua đường nối này
     opening: HashMap<u16, String>, // chờ chủ xác nhận đúng mã đầy đủ mới nhận chữ phát chung
-    private: HashSet<String>, // trang riêng lúc nhường phòng, không tự mở đường lên
+    private: HashSet<String>, // trang riêng trên máy, không tự mở đường lên
     pending: HashSet<String>, // đã sửa trước khi có đường lên, còn phải trả lời STEP1 của chủ
     clash: HashSet<String>, // chủ phòng không mở được các bài này vì trùng mã 16 bit
 }
@@ -531,6 +531,18 @@ impl Hub {
         self.rooms.get(id).map_or(0, |r| r.conns.values().filter(|c| !matches!(c.kind, Kind::Uplink)).count())
     }
 
+    // Đọc cả phần chưa lưu, không mở WebSocket hay đường lên cho bản gốc.
+    pub fn local_snapshot(&self, id: &str) -> Option<Vec<u8>> {
+        if !valid_id(id) || id.starts_with('_') || !self.link.connected || self.shared(id)
+            || self.at_host(id) || self.link.cached.contains(id) { return None }
+        if let Some(r) = self.rooms.get(id) {
+            return r.savable.then(|| r.doc.transact().encode_state_as_update_v1(&StateVector::default()))
+        }
+        let path = self.file(id);
+        if std::fs::metadata(&path).ok()?.len() > MAX_MSG as u64 { return None }
+        std::fs::read(path).ok()
+    }
+
     /// Danh sách cho giao diện. Khi làm khách: danh sách của chủ phòng + tài liệu chỉ có trên máy này.
     pub fn list(&mut self) -> Vec<Value> {
         let local = self.local_docs();
@@ -545,6 +557,8 @@ impl Hub {
             let id = d["id"].as_str().unwrap_or("");
             !remote.contains(id) && !self.link.cached.contains(id)
         }).map(|mut d| {
+            let id = d["id"].as_str().unwrap_or("");
+            if self.shared(id) || self.link.pending.contains(id) { d["sending"] = json!(true); }
             d["local"] = json!(true);
             d
         }));
@@ -566,6 +580,7 @@ impl Hub {
             std::fs::rename(&f, self.dir.join(format!("{id}.ydoc.deleted-{}", millis(SystemTime::now())))).map_err(|_| "Không xoá được file")?;
         }
         if let Some(ids) = &mut self.shared { ids.remove(id); }
+        self.link.private.remove(id);
         self.link.cached.remove(id);
         Ok(())
     }
@@ -946,6 +961,14 @@ impl Hub {
     }
 
     pub fn ws_open(&mut self, id: &str, tx: mpsc::UnboundedSender<Vec<u8>>) -> u64 {
+        // Mở trang riêng để xem hoặc dùng menu không được gửi luôn bản gốc.
+        // Trang mới chưa có dữ liệu và trang đã đồng bộ vẫn mở như trước.
+        if self.role == Role::Client && self.link.connected && !id.starts_with('_')
+            && !self.shared(id) && !self.at_host(id) && !self.link.pending.contains(id)
+            && !self.link.opening.values().any(|name| name == id)
+            && (self.file(id).try_exists().unwrap_or(true) || self.rooms.get(id).is_some_and(|r| r.dirty)) {
+            self.link.private.insert(id.to_string());
+        }
         self.link.cached.remove(id);
         let c = self.add_conn(id, Kind::Ws(tx));
         self.uplink_open(id);
@@ -2943,6 +2966,28 @@ mod tests {
         assert_eq!(b.list()[0]["id"], "rieng");
         assert_eq!(b.search_in("tich phan", false, None).len(), 1);
         assert_eq!(std::fs::read(b.file("rieng")).unwrap(), bytes);
+    }
+
+    #[test]
+    fn private_snapshot_only_sends_the_copy() {
+        let mut h = opened("CHU", "học");
+        let mut a = hub("A");
+        let original = ui(&mut a, "goc");
+        typed(&mut a, "goc", &original, "Bài riêng");
+        a.ws_close("goc", original.conn);
+        join(&mut a);
+        a.unlock("học");
+        air(&mut h, &mut [&mut a], |_| false);
+        let _reading = ui(&mut a, "goc");
+        let bytes = a.local_snapshot("goc").unwrap();
+        assert!(a.local_snapshot("_mon").is_none() && a.local_snapshot("../goc").is_none());
+        let copy = ui(&mut a, "ban-sao");
+        a.handle("ban-sao", copy.conn, &sync_msg(UPDATE, &bytes));
+        air(&mut h, &mut [&mut a], |_| false);
+        assert_eq!(text(&mut h, "ban-sao"), "Bài riêng");
+        assert!(!h.rooms.contains_key("goc") && !h.file("goc").exists());
+        assert!(a.local_snapshot("ban-sao").is_none());
+        assert_eq!(a.local_snapshot("goc").unwrap(), bytes);
     }
 
     #[test]

@@ -11,10 +11,9 @@ import { closePdf } from './pdfview.js'
 import { play, slideIn, pop, flash, shake, repaint, roll, num, openBook, openSheet, crossfade, slideSide, setMotion, holdButton } from './motion.js'
 import logo from '../../packaging/logo/vo.svg'
 import { mountReview, dueCards, allCards, onReview } from './review.js'
-import { prosemirrorToYXmlFragment } from '@tiptap/y-tiptap'
+import { inRoom, markdownContent, sendPage, pickRoomFiles, roomDrop, roomPicker } from './share.js'
 import { renderEditor, createPage } from './editor.js'
-import { readHead, fromMarkdown } from './markdown.js'
-import { adoptDoc } from './images.js'
+import { readHead } from './markdown.js'
 
 const view = () => $('#view')
 const mKey = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
@@ -337,8 +336,8 @@ async function importPages (files, subject) {
   let lost = 0; const bad = []
   for (const p of pages) {
     try {
-      const r = fromMarkdown(p.body, find); lost += r.lost; const doc = await adoptDoc(r.doc)
-      createPage(p.title, subject || p.subject, (ydoc) => { prosemirrorToYXmlFragment(doc, ydoc.getXmlFragment('content')); for (const x of p.tags) ydoc.getMap('meta').set('tag:' + x.replace(/^#/, ''), true) }, p.id)
+      const r = await markdownContent(p, find); lost += r.lost
+      createPage(p.title, subject || p.subject, r.fill, p.id)
     } catch (e) { console.error(e); bad.push(p.title) }
   }
   setTimeout(() => lib.load(), 800)
@@ -363,7 +362,7 @@ function renderList (subject) { // null = tất cả
     const message = note || (ids && !shown.length ? t('Không thấy') : '')
     const rows = shown.map((d) => docRow(d, live)).join('')
     const count = `<p>${t('{n} trang', { n: num(mine.length) })}</p>`
-    const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${t('Nhập file .md')}</button>${newButton()}</div>`
+    const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${inRoom() ? t('Đưa tệp vào phòng') : t('Nhập file .md')}</button>${newButton()}</div>`
     return {
       '#banner': all ? `<div class="plain"><div><h1>${esc(name)}</h1>${count}</div>${tools}</div>` : `<div class="cover ${lib.chalk(subject)}"><div class="plate"><h1>${esc(name)}</h1>${count}</div>${tools}</div>`,
       '#filter': tags.map((x) => `<button class="tag" data-tag="${esc(x)}" aria-pressed="${x === tag}">#${esc(x)}</button>`).join(''),
@@ -403,6 +402,7 @@ function renderList (subject) { // null = tất cả
     if (b.id === 'new') newDoc(subject || '')
     if (b.id === 'new-board') newDoc(subject || '', 'board')
     if (b.id === 'import') {
+      if (inRoom()) return pickRoomFiles(subject || '')
       const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = '.md,.markdown,.txt'
       i.onchange = () => i.files.length && importPages(i.files, subject || ''); i.click()
     }
@@ -412,7 +412,8 @@ function renderList (subject) { // null = tất cả
     }
     if (b.dataset.tag != null) { tag = b.dataset.tag === tag ? null : b.dataset.tag; page.paint() }
   }
-  return () => { turn++; clearTimeout(timer); offArm(); page.stop() }
+  const offDrop = roomDrop(view(), subject || '')
+  return () => { turn++; clearTimeout(timer); offDrop(); offArm(); page.stop() }
 }
 
 // =====================================================================
@@ -479,12 +480,13 @@ function renderRoom () {
       <p><button class="btn" data-a="copy-log">${t('Sao chép nhật ký')}</button> <span id="copied" role="status"></span></p>
         <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.')}</p></section>
       <section class="card pad"><h2>${t('Trong phòng')}</h2><ul id="people-list" class="folk"></ul></section>
-    </div><section class="card pad speed" id="speed" hidden></section></div>`
+    </div><section id="room-pages" class="card pad" hidden></section><section class="card pad speed" id="speed" hidden></section></div>`
   const run = async (btn, busy, fn) => {
     const old = btn.innerHTML
     btn.disabled = true; btn.textContent = busy
     try { await fn() } catch (e) { if (e.name !== 'NotFoundError') await notice(t('Chưa làm được'), t(e.message)) } finally { btn.disabled = false; btn.innerHTML = old }
   }
+  const drawPicker = roomPicker($('#room-pages'))
   const scanBox = $('#scan')
   const WAVES = `<div class="waves" aria-hidden="true"><i></i><i></i><i></i>${icon('people', 26)}</div>`
   const doScan = (btn) => run(btn, t('Đang tìm...'), async () => {
@@ -530,6 +532,7 @@ function renderRoom () {
       people.map((p) => person(p, p.name || t('Không tên'), p.doc ? t('đang mở "{title}"', { title: lib.docs.find((d) => d.id === p.doc)?.title || t('Chưa đặt tên') }) : t('đang xem danh sách'))).join('') +
       (people.length ? '' : `<li>${empty(t('Chưa có ai khác. Tạo phòng hoặc vào phòng để ghi cùng nhau.'))}</li>`)
     const box = $('#people-list'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
+    drawPicker()
     drawSpeed(s)
     $('#room-lock').hidden = !s.lock || (s.role === 'client' && !s.connected)
     const key = [s.role, net.mode, s.connected, s.pickHost, s.locked === 'need' || s.locked === 'wrong'].join()
@@ -568,7 +571,7 @@ function renderRoom () {
     if (a === 'leave') run(b, t('Đang đóng...'), () => net.leave())
   }
   view().onsubmit = (e) => { e.preventDefault(); const i = e.target.elements.password; if (i.value.trim()) net.unlock(i.value).catch((x) => notice(t('Chưa làm được'), t(x.message))); else i.focus() }
-  const offs = [net.onStatus(draw), lib.onChange(draw), onRename(draw)]; draw(); lib.load()
+  const offs = [net.onStatus(draw), lib.onChange(draw), onRename(draw), roomDrop(view())]; draw(); lib.load()
   return () => offs.forEach((f) => f())
 }
 
@@ -608,7 +611,7 @@ async function route (e) {
   cleanup?.(); cleanup = null; closePopover()
   $('#app').classList.remove('side-open'); $('#open-side').title = t('Mở thanh bên'); $('#open-side').setAttribute('aria-label', t('Mở thanh bên'))
   drawSide(); view().onclick = view().onsubmit = null; view().scrollTop = 0
-  if (doc && (net.mode === 'ws' || net.status.role === 'client' || cached)) { cleanup = renderEditor(doc[1], view()); foldSide() }
+  if (doc && (net.mode === 'ws' || net.status.role === 'client' || cached)) { cleanup = renderEditor(doc[1], view(), sendPage); foldSide() }
   else if (h.startsWith('#/m/')) { let s = ''; try { s = decodeURIComponent(h.slice(4)) } catch {} cleanup = renderList(s) }
   else if (h === '#/all') cleanup = renderList(null)
   else if (h === '#/on-tap') cleanup = renderReview()

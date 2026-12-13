@@ -56,6 +56,19 @@ const sent = []
 link.connected = true
 link.send = (room, data) => sent.push(data)
 link.sendCtrl = m => sent.push(m)
+// Chủ phát lần lượt từng thông điệp tệp. Rơi mẩu cuối của thông điệp
+// trước và mẩu đầu của thông điệp sau vẫn phải xin bù ngay, đúng đoạn.
+const chunk = (mid, at) => {
+  const c = new Uint8Array(19); const v = new DataView(c.buffer)
+  v.setUint16(0, link.sid); v.setUint16(2, 0xfffe); c[4] = at ? 4 : 5
+  v.setUint16(5, mid); v.setUint32(7, at); v.setUint32(11, 16)
+  link.onChunk(c)
+}
+chunk(30, 0); chunk(30, 8)
+assert.equal(sent.length, 0)
+chunk(31, 4); chunk(31, 8)
+assert.deepEqual(sent.splice(0), [{ t: 'miss', m: 30, r: [[4, 8], [12, 16]] }])
+link.bulk.clear()
 const who = { t: 'filewho', f: [hash] }
 const get = { t: 'fileget', f: hash, a: [0] }
 await link.files.ctrl(who)

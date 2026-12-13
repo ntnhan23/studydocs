@@ -162,6 +162,9 @@ async fn info(State(app): Ctx) -> Json<Value> {
 async fn docs(State(app): Ctx) -> Json<Value> {
     Json(json!(app.hub().list()))
 }
+async fn local_snapshot(State(app): Ctx, Path(id): Path<String>) -> Response {
+    app.hub().local_snapshot(&id).map_or_else(|| StatusCode::NOT_FOUND.into_response(), |b| b.into_response())
+}
 /// Chờ chủ phòng trả lời một việc
 async fn from_host(rx: tokio::sync::oneshot::Receiver<Value>, secs: u64) -> Result<Value, String> {
     match tokio::time::timeout(Duration::from_secs(secs), rx).await {
@@ -613,6 +616,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/diagnostics", get(diagnostics)).route("/api/info", get(info)).route("/api/docs", get(docs)).route("/api/docs/{id}", delete(del))
         .route("/api/docs/{id}/meta", post(set_meta))
+        .route("/api/docs/{id}/local", get(local_snapshot))
         .route("/api/docs/{id}/history", get(versions).post(mark_version)).route("/api/docs/{id}/history/{at}", get(version)).route("/api/search", get(search))
         .route("/api/files", post(put_file).layer(DefaultBodyLimit::max(files::MAX as usize + 1024))).route("/api/files/{hash}", get(get_file))
         .route("/api/files/{hash}/want", post(want_file).delete(stop_file)).route("/api/files/{hash}/text", post(file_text).layer(DefaultBodyLimit::max(32 << 20)))

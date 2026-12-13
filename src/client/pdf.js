@@ -63,13 +63,13 @@ export async function attachFiles (editor, files, pos = null) {
   try {
     for (const f of await files) {
       // Chỉ xếp hàng tệp gốc. Đọc xong chữ và đóng worker rồi mới mở tệp kế.
-      reading = reading.then(() => { if (!editor.isDestroyed) return attach(editor, f, attrs => put(editor, attrs, where(), moved)) })
+      reading = reading.then(() => { if (!editor.isDestroyed) return prepareFile(f, attrs => { if (!editor.isDestroyed) put(editor, attrs, where(), moved) }) })
         .catch(async (e) => { console.warn(e); await notice(t('Chưa đính kèm được'), `${f.name}: ${t(e.message)}`) })
       await reading
     }
   } finally { editor.off('transaction', follow) }
 }
-async function attach (editor, f, insert) {
+export async function prepareFile (f, insert) {
   const name = cleanName(f.name.normalize('NFC'))
   if (!f.size) throw new Error(t('Tệp trống, không có gì để đính kèm.'))
   if (f.size > MAX) throw new Error(t('Tệp nặng {size}, quá mức 64 MB.', { size: sizeText(f.size) }))
@@ -84,7 +84,6 @@ async function attach (editor, f, insert) {
     const attrs = { name, mime: pdf ? PDF : f.type !== PDF && MIME.test(f.type) ? f.type : '', pages: 0, thumb: '' }
     if (pdf) { doc = await readPdf(f); attrs.pages = doc.pages; attrs.thumb = await thumbOf(doc.pdf) }
     Object.assign(attrs, await putFile(f, { durable: true })); attrs.file = attrs.hash; delete attrs.hash
-    if (editor.isDestroyed) return
     insert(attrs)
     if (doc) {
       try { await keepText(attrs.file, await pagesText(doc.pdf)) } catch (e) { console.warn('PDF', e) }

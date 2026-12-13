@@ -65,13 +65,17 @@ const HL_COLORS = ['#fff475', '#ccff90', '#a7ffeb', '#cbf0f8', '#aecbfa', '#d7ae
 export function createPage (title, subject, fill = null, id = newPageId()) {
   const ydoc = new Y.Doc(); const m = ydoc.getMap('meta')
   ydoc.transact(() => { m.set('title', title); if (subject) m.set('subject', subject); if (user.name) m.set('by', user.name); fill?.(ydoc) })
-  const p = net.provider(id, ydoc)
-  const done = () => { if (net.busy()) return setTimeout(done, 1000); p.destroy(); ydoc.destroy(); lib.load() } // chờ gửi xong
-  p.once('sync', () => setTimeout(done, 1500))
+  publishPage(id, ydoc)
   return id
 }
 
-export function renderEditor (docId, view) {
+export function publishPage (id, ydoc) {
+  const p = net.provider(id, ydoc)
+  const done = () => { if (net.busy()) return setTimeout(done, 1000); p.destroy(); ydoc.destroy(); lib.load() } // chờ gửi xong
+  p.once('sync', () => setTimeout(done, 1500))
+}
+
+export function renderEditor (docId, view, sendPage) {
   const ydoc = new Y.Doc()
   const meta = ydoc.getMap('meta')
   // App Rust tự lưu xuống ổ cứng. Chỉ khi mở thẳng file HTML mới cần bản sao trong trình duyệt.
@@ -222,7 +226,7 @@ export function renderEditor (docId, view) {
     if (!s.alive || (s.role === 'host' && s.ble === 'error') || (s.role === 'client' && !s.connected)) ({ cls, text } = roomState(s))
     else if (s.saveError || s.fileError || s.backupError) { cls = 'bad'; text = t('Không lưu được tệp xuống ổ cứng') }
     else if (!provider.wsconnected && provider.shouldConnect && (wasConnected || provider.wsUnsuccessfulReconnects > 0)) { cls = 'bad'; text = t('Đã mất kết nối với app.') }
-    else if (provider.wsconnected && provider.synced) { cls = 'ok'; text = s.role === 'none' ? t('Đã lưu trên máy này') : t('Đã lưu, đang ghi chung') }
+    else if (provider.wsconnected && provider.synced) { cls = 'ok'; text = s.role === 'none' || privatePage() ? t('Đã lưu trên máy này') : t('Đã lưu, đang ghi chung') }
     const p = transferText(s); const face = cls + (p ? '+' : '') + text
     if (statusEl.face !== face) { // vòng xoay khi đang mở hoặc đang gửi, xong thì vẽ dấu tick, mất nối thì lắc một cái
       const lost = cls === 'bad' && statusEl.face && !statusEl.face.startsWith('bad')
@@ -232,6 +236,7 @@ export function renderEditor (docId, view) {
     $('#transfer').hidden = !p
     if (p) { $('#transfer-text').textContent = p.text; $('#transfer-bar').value = p.value }
   }
+  function privatePage () { return net.status.connected && lib.docs.some(d => d.local && !d.sending && d.id === docId) }
   provider.on('status', drawStatus); provider.on('sync', drawStatus)
   const offStatus = net.onStatus(drawStatus); drawStatus()
 
@@ -443,6 +448,7 @@ export function renderEditor (docId, view) {
     [t('Tải ảnh SVG'), async () => { const svg = await boardSVG(boardElements(ydoc, 'main')); if (svg) download(fname() + '.svg', 'image/svg+xml', svg); else notice(t('Bảng trắng'), t('Bảng còn trống, chưa có gì để tải.')) }]
   ]
   $('[data-menu=file]').onclick = (e) => menu(e.currentTarget, [
+    ...(privatePage() ? [[t('Đưa vào phòng'), () => sendPage(docId, provider.synced ? ydoc : null)]] : []),
     ...(isBoard ? boardMenu() : pageMenu()),
     [t('Môn học và thẻ'), () => askLabels(labels())],
     [meta.get('pin') ? t('Bỏ ghim') : t('Ghim'), () => setMeta(docId, { pin: !meta.get('pin') })],

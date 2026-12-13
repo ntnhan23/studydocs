@@ -45,8 +45,17 @@ try {
   await b.waitForFunction((sel) => document.querySelector(sel + '[data-state=run] progress')?.value > 0, card)
   const text = 'Chu sang khi dang tai'
   await a.keyboard.type(text)
-  await b.waitForFunction((s) => document.querySelector('.prose').textContent.includes(s), text)
-  const files = (await (await b.request.get(new URL('/api/info', B).href)).json()).status.files
+  // Đọc ngay trên máy B khi chữ hiện, dùng cùng kết nối trình duyệt với app.
+  await b.waitForFunction((s) => {
+    const copy = document.querySelector('.prose').cloneNode(true)
+    for (const label of copy.querySelectorAll('.collaboration-carets__label')) label.remove()
+    return copy.textContent.includes(s)
+  }, text)
+  const files = await b.evaluate(async () => {
+    const r = await fetch('/api/info', { cache: 'no-store' })
+    if (!r.ok) throw new Error('B không đọc được trạng thái tải PDF, HTTP ' + r.status)
+    return (await r.json()).status.files
+  })
   assert.ok(files.some((f) => f.hash === hash && f.have > 0 && f.have < f.size), 'Chữ phải tới B trước khi tải xong')
   console.log('OK Chữ từ A sang B khi PDF vẫn đang tải')
 
