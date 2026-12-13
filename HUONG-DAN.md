@@ -77,7 +77,7 @@ Gõ **@** kèm đầy đủ tên đang dùng trong phòng, ví dụ **@Trần B�
 
 Mở **Trò chuyện** ở thanh bên hoặc vào **Phòng học**. Tin nhắn tối đa 400 ký tự. Máy chủ giữ 200 tin gần nhất trong `.app/chat.json` và gửi lại cho người mới vào. Khi mở tiếp cùng mã phòng, máy chủ đọc lại lịch sử này.
 
-**Tương thích v0.2.0**. Chữ vẫn nằm trong phần nội dung Yjs cũ. Bình luận và vị trí tương đối lưu riêng, vệt vàng chỉ hiện trên giao diện mới. Bản cũ vẫn mở và sửa chữ, bỏ qua bình luận và lệnh chat. Để trò chuyện, máy chủ và các máy chuyển tiếp trên đường nối cũng cần bản mới.
+**Cùng một bản.** Cả phòng cần dùng cùng một bản StudyDocs. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
 
 ## Xếp và tra cứu bài
 

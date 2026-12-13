@@ -159,9 +159,10 @@ Các bước chi tiết hơn và kịch bản chạy thử cả nhóm nằm tron
 
 Đây là bản đầu. Nói thật những gì đã và chưa thử:
 
-- **Đã thử bằng Bluetooth thật:** hai máy, MacBook làm chủ phòng (bản 0.2.0) và máy Windows làm khách, gõ chung một trang. Khoảng 17 KB/s chiều lên, 37 KB/s chiều xuống.
+- **Đã thử bằng Bluetooth thật:** hai máy, MacBook làm chủ phòng (bản 0.2.0) và máy Windows làm khách (bản thử 0.3), gõ chung một trang. Khoảng 17 KB/s chiều lên, 37 KB/s chiều xuống.
 - **Mới thử bằng giả lập:** các tính năng của bản 0.3 (bình luận, trò chuyện, bình chọn, Pomodoro, tô màu người viết, đưa trang vào phòng, lưu cả phòng, kiểu bút) và đồng bộ nhiều máy khi sóng chậm, mất mẩu. Chưa thử các tính năng này giữa hai máy thật.
-- **Chưa thử:** app trên Linux thật. Máy chủ phòng bản cũ vẫn mở được trang, nhưng không thấy bình luận, trò chuyện, bình chọn và Pomodoro.
+- **Chưa thử:** app trên Linux thật.
+- **Cả phòng phải dùng cùng một bản StudyDocs.** Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng. Tải bản mới ở trang Releases.
 - **Chế độ chuyển tiếp** mới chạy bằng giả lập 20 máy trên một máy tính. Độ trễ chữ trung vị khoảng 30 ms qua 1 tầng, 125 ms qua 2 tầng, 200 ms qua 3 tầng, lúc mất gói có khi 1–3 giây. Chưa biết card Bluetooth thật có vừa nối lên vừa nhận máy khác cùng lúc ổn không.
 - Cả nhóm dùng chung một khoá, nên thành viên có thể giả làm chủ phòng. Người ghi lại tín hiệu có thể dò mật khẩu yếu khi không có mạng. Hãy dùng mật khẩu dài, khó đoán.
 - Phòng có mật khẩu chưa chống phát lại: máy nhận có thể chấp nhận lại gói xác thực hoặc lệnh cũ, kể cả từ phiên trước.
@@ -212,7 +213,8 @@ Typing together with live cursors and offline merging · margin comments with th
 
 ### Known limitations
 
-- Real Bluetooth has been tested between two computers: a MacBook hosting (version 0.2.0) and a Windows guest typing on the same page. The 0.3 features (comments, chat, polls, Pomodoro, author colors, sharing pages into a room, saving the whole room, pen types) and relay mode have only been tested over a simulated link. Linux remains untested on real hardware.
+- Everyone in a room must run the same StudyDocs version; mixing 0.3 and 0.2 in one room is not supported.
+- Real Bluetooth has been tested between two computers: a MacBook hosting (version 0.2.0) and a Windows guest (0.3 test build) typing on the same page. The 0.3 features (comments, chat, polls, Pomodoro, author colors, sharing pages into a room, saving the whole room, pen types) and relay mode have only been tested over a simulated link. Linux remains untested on real hardware.
 - The group shares one key, so a member can impersonate the host, and a weak password can be guessed offline from a recording. Password-protected rooms lack replay protection.
 - Anyone who knows a file's hash can request it. Images embedded directly in pages do not count toward the disk quota.
 - The macOS app has no Apple Developer ID signature.
