@@ -176,6 +176,12 @@ cargo build --release    # ra core/target/release/studydocs
 
 Chạy test: `cargo test` trong `core/`. Test giao diện bằng đường truyền giả lập: chép file chạy vào `dist/`, đặt biến `PLAYWRIGHT_CORE` trỏ tới thư mục `playwright-core`, rồi `bash test/all.sh`.
 
+## Giấy phép
+
+Copyright (C) 2026 ntnhan23
+
+StudyDocs là phần mềm tự do theo giấy phép [GNU GPL phiên bản 3](LICENSE) (GPL-3.0-only). Bạn được dùng, sửa và chia sẻ lại, nhưng phải giữ ghi công, và khi phát hành bản đã sửa thì phải công khai mã nguồn theo cùng giấy phép GPL-3.0. Các thư viện đi kèm giữ giấy phép riêng của chúng, xem [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
 ## English
 
 Google Docs style shared notes for a group sitting in the same room, connected over Bluetooth LE. No wifi, LAN, account or server.
@@ -207,3 +213,9 @@ Typing together with live cursors and offline merging · headings, lists, tables
 ### Build
 
 Node 22 and stable Rust; on Linux also `libdbus-1-dev`, `libwebkit2gtk-4.1-dev` and `pkg-config`. Run `npm ci`, then `npm run build` (the Rust core embeds this UI file), then `cargo build --release` in `core/`.
+
+### License
+
+Copyright (C) 2026 ntnhan23
+
+StudyDocs is free software under the [GNU GPL version 3](LICENSE) (GPL-3.0-only). You may use, modify and share it, but you must keep the attribution, and any modified version you distribute must be released as source code under GPL-3.0. Bundled libraries keep their own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
