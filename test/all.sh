@@ -25,6 +25,12 @@ room_test 4587 --bus ws://127.0.0.1:4586/busdebug --bus-delay 4000
 sleep 2
 node test/dang-noi.mjs || fail=1
 node test/gioi-han.mjs || fail=1
+echo "== Pomodoro riêng và chung cả phòng"
+ROOT=$(pwd -W 2>/dev/null || pwd)
+room_test 4588 --host --debug-bus
+room_test 4589 --bus ws://127.0.0.1:4588/busdebug
+sleep 2
+node test/pomodoro.mjs http://127.0.0.1:4588 http://127.0.0.1:4589 "file:///${ROOT// /%20}/dist/StudyDocs.html?bus=ws://127.0.0.1:4588/busdebug" || fail=1
 kill "${pids[@]}"; sleep 1
 run "sóng tốt" P=4350
 run "sóng chậm 30 ms mỗi mẩu" P=4360 DELAY=30

@@ -243,7 +243,7 @@ class BleLink {
     clearInterval(this.bulkTimer); this.bulkTimer = setInterval(() => this.stalled(), 1000)
     clearInterval(this.pingTimer)
     this.pingTimer = setInterval(() => {
-      if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping' })
+      if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping', pomoRev: this.pomo?.rev ?? null })
       if (!this.connected) { if (this.key) this.prove(); else this.sendPlain({ t: 'hello', mtu: CHUNK + 3 }) } // lời chào có thể đã rơi; cũng để giữ đường nối
     }, 4000)
     this.emit()
@@ -613,6 +613,17 @@ class BleLink {
     if (m.t === 'denied') { if (this.connected || !this.key || !this.salt) return; this.password = ''; this.key = null; this.locked = 'wrong'; return this.emit() }
     if (m.t === 'later') return // giữ mật khẩu, pingTimer tự thử lại
     if (!this.connected) return
+    if (m.t === 'pomo') {
+      const p = m.timer
+      if (p === null) this.pomo = null
+      else {
+        if (!p || ![p.rev, p.start, p.ms, m.now].every(Number.isSafeInteger) ||
+          p.rev < 0 || p.start < 0 || p.start > m.now || p.ms < 1 || p.ms > 10800000 ||
+          typeof p.rest !== 'boolean' || typeof p.paused !== 'boolean' || p.rev === this.pomo?.rev) return
+        this.pomo = { rev: p.rev, rest: p.rest, paused: p.paused, ms: p.ms, start: Date.now() - Math.min(p.ms, m.now - p.start) }
+      }
+      return this.emit()
+    }
     if (m.t === 'full') {
       this.full = this.pickHost = true
       this.bus.close()
@@ -761,6 +772,7 @@ export const net = {
     link.onChange(() => setStatus({
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
       joining: link.joining, joinSlow: link.joinSlow,
+      pomo: link.pomo,
       events: link.events, full: link.full, connections: Number(link.up), via: link.connected && link.via,
       fileError: link.fileError, total: link.total, depth: link.total && link.depth, pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
     }))
@@ -774,6 +786,7 @@ export const net = {
   canMeasure () { return this.mode === 'ws' },
   takeRoom: (stop = false) => post('/api/take-room', { stop }),
   measure: (stop = false) => post('/api/speed', { stop }),
+  pomo: (command) => post('/api/pomo', command),
   leave () { if (this.mode === 'ws') return post('/api/leave'); location.reload() },
   async bleConnect () {
     const bus = params.get('bus') ? new DebugBus(params.get('bus')) : new WebBluetoothBus()

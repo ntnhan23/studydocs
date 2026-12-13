@@ -2,6 +2,7 @@
 // Trang soạn thảo nằm ở editor.js.
 import { icon } from './icons.js'
 import { net, docDB } from './net.js'
+import { mountPomodoro } from './pomodoro.js'
 import { prefs, t } from './prefs.js'
 import { $, esc, hex, randomId, user, saveUser, onRename, dialog, notice, askName, menu, popover, closePopover, ago, initial, dropDialog } from './util.js'
 import { templates } from './templates.js'
@@ -508,7 +509,8 @@ function renderRoom () {
       <p><button class="btn" data-a="copy-log">${t('Sao chép nhật ký')}</button> <span id="copied" role="status"></span></p>
         <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.')}</p></section>
       <section class="card pad"><h2>${t('Trong phòng')}</h2><ul id="people-list" class="folk"></ul></section>
-    </div><section id="room-pages" class="card pad" hidden></section><section class="card pad speed" id="speed" hidden></section></div>`
+    </div><section id="room-pages" class="card pad" hidden></section><section class="card pad" id="pomodoro"></section><section class="card pad speed" id="speed" hidden></section></div>`
+  mountPomodoro($('#pomodoro'))
   const run = async (btn, busy, fn) => {
     const old = btn.innerHTML
     btn.disabled = true; btn.textContent = busy

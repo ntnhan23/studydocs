@@ -189,6 +189,15 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 #room-pages label { display: flex; gap: 10px; align-items: center; padding: 6px 10px; cursor: pointer; overflow-wrap: anywhere; }
 #room-pages label:has(:checked) { background: var(--marker); color: var(--on-marker); border-radius: var(--r); }
 #room-pages input { width: 18px; height: 18px; flex: none; cursor: pointer; }
+#pomodoro { margin-top: 20px; color: var(--ink); }
+#pomodoro .row { align-items: center; }
+#pomodoro h2 { margin: 0; }
+#pomodoro [role=timer] { background: var(--marker); color: var(--on-marker); border-radius: var(--r); padding: 0 10px; font: 400 32px/1.25 var(--hand); }
+#pomodoro label { display: inline-flex; align-items: center; gap: 6px; }
+#pomodoro input[type=number] { width: 5em; border: var(--line); border-radius: var(--r); background: var(--surface); padding: 5px; }
+#pomodoro input[type=checkbox] { accent-color: var(--ink); }
+#pomodoro .row + .row { margin-top: 14px; gap: 16px; }
+#pomodoro .row > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
 .locked { display: flex; align-items: center; gap: 8px; margin: -8px 0 16px; color: var(--text-soft); font-size: 14px; } .locked[hidden] { display: none; }
 #unlock { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; width: 100%; } #unlock label { flex: 1 1 180px; font-weight: 600; } #unlock input { display: block; width: 100%; margin-top: 6px; }

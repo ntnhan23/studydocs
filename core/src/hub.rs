@@ -132,6 +132,7 @@ struct Link {
 pub struct Hub {
     origins: take::Origins,
     origin_error: bool,
+    pomo: Value,
     dir: PathBuf,
     rooms: HashMap<String, Room>,
     pub closing: bool,
@@ -233,6 +234,10 @@ fn keep_inline(files: &mut Files, id: &str, doc: &Doc) -> bool {
     true
 }
 
+pub fn pomo_now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
 impl Hub {
     pub fn new(dir: PathBuf, host_name: String) -> std::io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
@@ -272,6 +277,7 @@ impl Hub {
             saved_limit, limit: saved_limit, full: None,
             host_name,
             role: Role::None,
+            pomo: Value::Null,
             ble: "off",
             error: None,
             peer_name: None,
@@ -1384,6 +1390,7 @@ impl Hub {
                 let limit = self.allowance(sid);
                 if limit == 0 { return self.ctrl(sid, json!({"t":"full"})) }
                 let mut pong = json!({"t": "pong", "heir": offered, "total": self.population()});
+                if m.get("pomoRev").is_some_and(|rev| *rev != self.pomo["rev"]) { self.send_pomo(sid) }
                 if !self.crew.room.is_empty() { pong["active"] = json!(self.active()); pong["limit"] = json!(limit) }
                 self.ctrl(sid, pong);
                 if m["h"].as_u64().is_some_and(|h| h != (self.crew_sent & 0xffff_ffff)) { self.send_crew(sid) } // thư lần trước đã rơi
@@ -1449,6 +1456,7 @@ impl Hub {
         let Some(s) = self.sessions.get_mut(&sid).filter(|s| s.joined == 0) else { return };
         self.joins += 1;
         s.joined = self.joins;
+        if !self.pomo.is_null() { self.send_pomo(sid) }
         if self.role == Role::Host { self.crew.term = mesh::joined_term(self.crew.term) }
     }
     fn members(&self) -> impl Iterator<Item = (&u16, &Session)> {
@@ -1511,7 +1519,9 @@ impl Hub {
         // Các trang đã đồng bộ giờ nằm ngay trên máy chủ.
         self.link.pending.retain(|id| !shared.contains(id));
         let limit = self.limit;
+        let pomo = self.pomo.take();
         self.set_role(Role::Host, "starting");
+        self.pomo = pomo;
         self.limit = limit;
         self.shared = Some(shared);
         self.link.salt = salt;
@@ -1759,6 +1769,7 @@ impl Hub {
                 let Ok(m) = serde_json::from_slice::<Value>(&msg) else { return };
                 match m["t"].as_str().unwrap_or("") {
                     "hello" => self.on_hello(&m),
+                    "pomo" if self.link.connected => self.receive_pomo(&m),
                     // có khoá tức là thư này đã giải mã được (xem unseal_link): chủ phòng thật, biết mật khẩu
                     "in" if self.link.out.key.is_some() => self.enter(),
                     "denied" if m["reason"] == "full" => {
@@ -2134,6 +2145,7 @@ impl Hub {
         }
         if self.role == Role::Client && self.link.connected && n.is_multiple_of(5) {
             let mut ping = json!({"t": "ping", "h": crew_mark(&self.crew), "count": self.branch()});
+            ping["pomoRev"] = self.pomo["rev"].clone();
             if !self.path.is_empty() { ping["views"] = json!(self.link.views) }
             self.send_up(0, ping.to_string().into_bytes());
             // bài bị trùng mã lúc trước: bài kia có thể đã đóng
@@ -2153,6 +2165,7 @@ impl Hub {
 
     /// Đổi vai: dọn mọi thứ của vai cũ
     pub fn set_role(&mut self, role: Role, ble: &'static str) {
+        self.pomo = Value::Null;
         if self.role == Role::Client {
             self.link_down();
         }
@@ -2190,6 +2203,43 @@ impl Hub {
         self.peer_name = None;
     }
 
+    // Mỗi lần đổi trạng thái gửi một lần. Ping mang số phiên để xin lại nếu rơi gói.
+    fn send_pomo(&mut self, sid: u16) {
+        self.ctrl(sid, json!({"t":"pomo", "timer":self.pomo, "now":pomo_now()}));
+    }
+    fn set_pomo(&mut self, timer: Value) {
+        self.pomo = timer;
+        for sid in self.members().map(|(&sid, _)| sid).collect::<Vec<_>>() { self.send_pomo(sid) }
+    }
+    fn receive_pomo(&mut self, m: &Value) {
+        let Some(p) = m.get("timer") else { return };
+        if p.is_null() { return self.set_pomo(Value::Null) }
+        let (Some(rev), Some(rest), Some(paused), Some(ms), Some(start), Some(now)) =
+            (p["rev"].as_u64(), p["rest"].as_bool(), p["paused"].as_bool(), p["ms"].as_u64(), p["start"].as_u64(), m["now"].as_u64()) else { return };
+        if rev > 9_007_199_254_740_991 || now > 9_007_199_254_740_991 || !(1..=10_800_000).contains(&ms) || start > now || p["rev"] == self.pomo["rev"] { return }
+        // Đổi mốc sang giờ máy này trước khi chuyển tiếp xuống nhánh con.
+        let local = pomo_now().saturating_sub((now - start).min(ms));
+        self.set_pomo(json!({"rev":rev,"rest":rest,"paused":paused,"ms":ms,"start":local}));
+    }
+    pub fn pomo_command(&mut self, b: &Value) -> Result<Value, String> {
+        if self.role != Role::Host { return Err("Chỉ chủ phòng được chỉnh đồng hồ.".into()) }
+        let now = pomo_now();
+        let p = &self.pomo;
+        let elapsed = if p["paused"] == true { 0 } else { now.saturating_sub(p["start"].as_u64().unwrap_or_default()) };
+        let left = p["ms"].as_u64().unwrap_or_default().saturating_sub(elapsed);
+        let rev = now.max(p["rev"].as_u64().unwrap_or_default() + 1);
+        let timer = match b["action"].as_str() {
+            Some("stop") => Value::Null,
+            Some("start") if b["rest"].is_boolean() && matches!(b["minutes"].as_u64(), Some(1..=180)) =>
+                json!({"rev":rev,"rest":b["rest"],"paused":false,"ms":b["minutes"].as_u64().unwrap_or_default()*60000,"start":now}),
+            Some("pause" | "resume") if left > 0 && (b["action"] == "resume") == (p["paused"] == true) =>
+                json!({"rev":rev,"rest":p["rest"],"paused":b["action"] == "pause","ms":left,"start":now}),
+            _ => return Err("Không thể chỉnh đồng hồ.".into()),
+        };
+        self.set_pomo(timer);
+        Ok(json!({"ok":true}))
+    }
+
     pub fn status(&self) -> Value {
         let p = |v: Option<(usize, usize)>| v.map(|(done, total)| json!({"done": done, "total": total}));
         let (measure, speed) = self.speed.status();
@@ -2197,6 +2247,7 @@ impl Hub {
         let joining = self.link.joining.filter(|_| self.full.is_none() && self.link.locked.is_empty() && self.error.is_none());
         json!({
             "role": match self.role { Role::None => "none", Role::Host => "host", Role::Client => "client" },
+            "pomo": self.pomo,
             "limit": self.limit, "maxPeople": MAX_PEOPLE, "minPeople": MIN_PEOPLE, "full": self.full,
             "machine": self.me.id, "via": self.path.last().or_else(|| self.link.connected.then_some(&self.crew.host.id)),
             "people": self.population(), "connections": self.sessions.len() + usize::from(self.link.up),
@@ -2506,6 +2557,32 @@ mod tests {
         let mut o = Outbox::default();
         o.push_plain(a.link.sid, m.to_string().into_bytes());
         while let Some(c) = o.next_chunk(180) { a.link_chunk(&c) }
+    }
+
+    #[test]
+    fn pomo_recovers_and_uses_sender_time() {
+        let mut h = opened("CHU", "");
+        let mut a = joins("AN", &mut h, "");
+        let start = json!({"action":"start","minutes":25,"rest":false});
+        assert!(a.pomo_command(&start).is_err());
+        assert!(h.pomo_command(&json!({"action":"start","minutes":181,"rest":false})).is_err());
+        h.pomo_command(&start).unwrap();
+        air(&mut h, &mut [&mut a], |_| true);
+        assert!(a.pomo.is_null());
+        a.tick(5);
+        air(&mut h, &mut [&mut a], |_| false);
+        assert_eq!(a.pomo["ms"], 1_500_000);
+        h.pomo_command(&json!({"action":"pause"})).unwrap();
+        air(&mut h, &mut [&mut a], |_| false);
+        assert_eq!(a.pomo["paused"], true);
+        assert_eq!(a.pomo["ms"], h.pomo["ms"]);
+        h.pomo_command(&json!({"action":"stop"})).unwrap();
+        air(&mut h, &mut [&mut a], |_| false);
+        assert!(a.pomo.is_null());
+        let before = pomo_now();
+        a.receive_pomo(&json!({"timer":{"rev":1,"start":1000,"ms":60000,"rest":true,"paused":false},"now":13000}));
+        let at = a.pomo["start"].as_u64().unwrap() + 12000;
+        assert!((before..=pomo_now()).contains(&at));
     }
 
     #[test]

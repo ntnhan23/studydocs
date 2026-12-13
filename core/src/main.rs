@@ -344,20 +344,25 @@ async fn take_room(State(app): Ctx, Json(b): Json<Value>) -> Response {
     reply(Ok(json!({"ok": true})))
 }
 
+async fn pomo(State(app): Ctx, Json(b): Json<Value>) -> Response {
+    reply(app.hub().pomo_command(&b))
+}
+
 /// Đẩy trạng thái cho giao diện mỗi khi đổi; cũng là cách biết còn cửa sổ nào mở không
 async fn events(State(app): Ctx, up: WebSocketUpgrade) -> Response {
     up.on_upgrade(move |mut ws| async move {
         app.windows.fetch_add(1, Relaxed);
         app.had_window.store(true, Relaxed);
-        let mut last = String::new();
+        let mut last = Value::Null;
         let mut t = tokio::time::interval(Duration::from_millis(250));
         loop {
             tokio::select! {
                 _ = t.tick() => {
-                    let s = app.hub().status().to_string();
-                    if s != last {
-                        if ws.send(Message::Text(s.clone().into())).await.is_err() { break }
-                        last = s;
+                    let mut status = app.hub().status();
+                    if status != last {
+                        last = status.clone();
+                        if !status["pomo"].is_null() { status["pomoNow"] = json!(hub::pomo_now()) }
+                        if ws.send(Message::Text(status.to_string().into())).await.is_err() { break }
                     }
                 }
                 m = ws.recv() => if !matches!(m, Some(Ok(_))) { break }
@@ -627,7 +632,9 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         .route("/api/files", post(put_file).layer(DefaultBodyLimit::max(files::MAX as usize + 1024))).route("/api/files/{hash}", get(get_file))
         .route("/api/files/{hash}/want", post(want_file).delete(stop_file)).route("/api/files/{hash}/text", post(file_text).layer(DefaultBodyLimit::max(32 << 20)))
         .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave)).route("/api/unlock", post(unlock))
-        .route("/api/take-room", post(take_room)).route("/api/speed", post(speed_test)).route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
+        .route("/api/take-room", post(take_room))
+        .route("/api/pomo", post(pomo))
+        .route("/api/speed", post(speed_test)).route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
     let router = if app.cfg.debug_bus { router.route("/busdebug", get(busdebug)) } else { router };
     let router = router.layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app.clone());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
