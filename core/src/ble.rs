@@ -3,7 +3,7 @@
 use crate::hub::Role;
 use crate::lock::{self, Key};
 use crate::mesh::{self, Crew};
-use crate::wire::{chunk_for, is_bulk, is_bulk_end, Got, Inbox, Outbox};
+use crate::wire::{PROTOCOL, WRONG_PROTOCOL, chunk_for, is_bulk, is_bulk_end, Got, Inbox, Outbox};
 use crate::App;
 use ble_peripheral_rust::gatt::characteristic::Characteristic as LocalChar;
 use ble_peripheral_rust::gatt::peripheral_event::{PeripheralEvent, ReadRequestResponse, RequestResponse, WriteRequestResponse};
@@ -205,7 +205,7 @@ async fn reunite(app: &Arc<App>) -> Option<Spot> {
         if !app.hub().look_gap().is_some_and(|g| last.elapsed() >= g) { continue }
         let mine = app.hub().start_probe();
         for seen in look(app, 4).await.unwrap_or_default() {
-            if seen.depth != 0 || seen.room != mine.0.room { continue }
+            if seen.wrong_protocol || seen.depth != 0 || seen.room != mine.0.room { continue }
             let (spot, name) = (seen.spot, seen.name);
             let _probe = app.probing.lock().await;
             let Ok(other) = meet(app, &spot, &mine).await else { continue };
@@ -272,7 +272,7 @@ where
                 match &key {
                     _ if asked => out.push(sid, 0, text(json!({"t": "heirq"}))),
                     Some((k, _)) => out.push_plain(sid, text(json!({"t": "auth", "p": k.proof(sid)}))),
-                    None => out.push_plain(sid, text(json!({"t": "hello", "mtu": mtu}))),
+                    None => out.push_plain(sid, text(json!({"t": "hello", "protocol": PROTOCOL, "mtu": mtu}))),
                 }
                 continue;
             }
@@ -289,6 +289,7 @@ where
         let Ok(m) = serde_json::from_slice::<Value>(&msg) else { continue };
         match m["t"].as_str().unwrap_or("") {
             "hello" if !sealed => {
+                if m["protocol"] != PROTOCOL { return Err(WRONG_PROTOCOL.into()) }
                 if m["room"].as_str() != Some(&crew.room) { return Err("phòng khác".into()) }
                 match (m["lock"].as_str(), password.is_empty()) {
                     (None, true) if m.get("lock").is_none() => asked = true,
@@ -310,6 +311,7 @@ where
                 asked = true;
                 out.push(sid, 0, text(json!({"t": "heirq"})));
             }
+            "denied" if !asked && m["reason"] == "protocol" => return Err(WRONG_PROTOCOL.into()),
             "denied" if !asked && m["reason"] == "full" => return Err("Phòng đã đầy".into()),
             "denied" if !asked && key.is_some() && !sealed => return Err("cùng mã phòng nhưng mật khẩu khác".into()),
             "heirs" if asked && (sealed || password.is_empty()) => {
@@ -555,6 +557,7 @@ struct Seen {
     depth: u8,
     free: bool,
     full: bool,
+    wrong_protocol: bool,
     rssi: i16,
 }
 impl Seen {
@@ -564,8 +567,21 @@ impl Seen {
         let depth = u8::from_str_radix(data.get(16..18)?, 16).ok()?;
         if depth >= 64 { return None }
         let state = data.get(18..19)?;
-        Some(Self { spot, room, depth, free: state == "1", full: state == "2", name: mesh::clean_name(data.get(19..)?), rssi })
+        // TREE cũ chỉ có 19 byte. Bản mới thêm dấu ':' và hai chữ số hex.
+        let version = data.get(19..22).and_then(|s| u8::from_str_radix(s.strip_prefix(':')?, 16).ok());
+        let name = mesh::clean_name(data.get(if version.is_some() { 22 } else { 19 }..)?);
+        Some(Self { spot, room, depth, free: state == "1", full: state == "2", wrong_protocol: version != Some(PROTOCOL), name, rssi })
     }
+}
+
+#[test]
+fn protocol_in_room_list() {
+    let read = |suffix: &str| Seen::read(Spot::Bus(String::new()), &format!("0123456789abcdef001{suffix}"), 0).unwrap();
+    let current = read(&format!(":{PROTOCOL:02x}Phòng A"));
+    assert!(!current.wrong_protocol && current.free);
+    assert_eq!(current.name, "Phòng A");
+    assert!(read(":04Phòng B").wrong_protocol);
+    assert!(read("Phòng cũ").wrong_protocol);
 }
 
 async fn inspect(p: Peripheral) -> Option<Seen> {
@@ -587,7 +603,9 @@ async fn inspect(p: Peripheral) -> Option<Seen> {
                 let id = p.address();
                 format!("Máy {id}")
             });
-        Seen::read(Spot::Ble(p.clone()), &(info + &name), rssi)
+        let mut seen = Seen::read(Spot::Ble(p.clone()), &info, rssi)?;
+        seen.name = mesh::clean_name(&name);
+        Some(seen)
     };
     let seen = timeout(Duration::from_secs(6), read).await.ok().flatten();
     let _ = timeout(Duration::from_secs(2), p.disconnect()).await;
@@ -610,7 +628,7 @@ async fn look(app: &App, secs: u64) -> Res<Vec<Seen>> {
         }).map(inspect).buffer_unordered(3);
         while let Some(hit) = probes.next().await { out.extend(hit) }
     }
-    out.sort_by_key(|h| (!h.free, h.depth, std::cmp::Reverse(h.rssi)));
+    out.sort_by_key(|h| (h.wrong_protocol, !h.free, h.depth, std::cmp::Reverse(h.rssi)));
     Ok(out)
 }
 
@@ -625,7 +643,7 @@ pub async fn scan(app: &App) -> Res<Vec<Value>> {
         for hit in look(app, 5).await? {
             if (!hit.free && !hit.full) || !rooms.insert(hit.room.clone()) { continue }
             let id = match &hit.spot { Spot::Ble(p) => p.id().to_string(), Spot::Bus(u) => u.clone() };
-            out.push(json!({"id":id,"name":hit.name}));
+            out.push(json!({"id":id,"name":hit.name,"wrongProtocol":hit.wrong_protocol}));
             found.insert(id, (hit.spot, hit.room, hit.name));
         }
     }
@@ -683,6 +701,12 @@ async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready
             app.hub().link_down();
             let Err(e) = r else { return Next::Stop };
             if *stop.borrow() { return Next::Stop }
+            if e == WRONG_PROTOCOL {
+                let mut h = app.hub();
+                h.ble = "off";
+                h.error = Some(e);
+                return Next::Stop;
+            }
             if app.hub().full.is_some() {
                 crate::log!("Phòng đã đầy");
                 app.hub().ble = "off";
@@ -714,7 +738,7 @@ async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready
             let seen = look(app, 4).await.unwrap_or_default();
             let h = app.hub();
             let mut hits: Vec<_> = seen.into_iter()
-                .filter(|s| s.free && (h.room_id().is_empty() || s.room == h.room_id()))
+                .filter(|s| !s.wrong_protocol && s.free && (h.room_id().is_empty() || s.room == h.room_id()))
                 .map(|s| s.spot).collect();
             if hits.is_empty() && !h.has_room_mark() { hits.extend(home.clone()) }
             hits

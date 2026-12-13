@@ -151,6 +151,7 @@ pub struct Hub {
     pub saved_limit: usize,
     pub limit: usize,
     pub full: Option<usize>,
+    protocol_refusal: Option<Instant>,
     pub host_name: String,
     pub role: Role,
     pub ble: &'static str, // off | starting | on | error
@@ -281,7 +282,7 @@ impl Hub {
             closing: false,
             index: HashMap::new(),
             next_conn: 1,
-            saved_limit, limit: saved_limit, full: None,
+            saved_limit, limit: saved_limit, full: None, protocol_refusal: None,
             host_name,
             role: Role::None,
             pomo: Value::Null,
@@ -751,7 +752,7 @@ impl Hub {
     pub fn beacon(&self) -> String {
         // 0: nhánh hết chỗ, 1: nhận khách, 2: cả phòng đầy (vẫn hiện khi quét thủ công).
         let state = if !self.on_air() { 0 } else if self.population() >= self.limit { 2 } else { u8::from(self.available()) };
-        format!("{}{:02x}{state}", self.crew.room, self.path.len())
+        format!("{}{:02x}{state}:{PROTOCOL:02x}", self.crew.room, self.path.len())
     }
     pub fn room_name(&self) -> String {
         if self.crew.host.name.is_empty() { self.host_name.clone() } else { self.crew.host.name.clone() }
@@ -771,7 +772,7 @@ impl Hub {
         if up { self.link.wake.clone() } else { self.wake.clone() }
     }
     fn say_hello(&mut self, sid: u16) {
-        let mut v = json!({"t": "hello", "name": self.host_name, "limit": self.limit, "chat": self.chat_enabled()});
+        let mut v = json!({"t": "hello", "protocol": PROTOCOL, "name": self.host_name, "limit": self.limit, "chat": self.chat_enabled()});
         if let Some((_, salt)) = &self.lock { v["lock"] = json!(lock::hex(salt)) }
         if !self.crew.room.is_empty() {
             v["room"] = json!(self.crew.room);
@@ -848,9 +849,13 @@ impl Hub {
         if zip { return None } // lời chào và lời từ chối trần không nén
         let m: Value = (room == 0).then(|| serde_json::from_slice(&msg).ok()).flatten()?;
         // đã vào phòng thì "denied" trần là đồ giả: tin nó là mất khoá rồi gửi chữ không mã hoá
-        (m["t"] == "hello" || (!self.link.connected && matches!(m["t"].as_str(), Some("denied" | "later")))).then_some(msg)
+        (matches!(m["t"].as_str(), Some("hello" | "retryHello")) || (!self.link.connected && matches!(m["t"].as_str(), Some("denied" | "later")))).then_some(msg)
     }
     fn on_hello(&mut self, m: &Value) {
+        if m["protocol"] != PROTOCOL {
+            if !self.link.connected { self.link.over = Some(WRONG_PROTOCOL) }
+            return;
+        }
         let room = m["room"].as_str().filter(|r| mesh::valid_mark(r)).unwrap_or("");
         // đang tự nối lại thì chỉ vào đúng phòng cũ: tên máy trùng nhau là chuyện thường
         if !self.crew.room.is_empty() && room != self.crew.room {
@@ -1265,6 +1270,19 @@ impl Hub {
         if room == FILES { self.files.air = Some(Instant::now()) }
         let got = match self.inbox.feed(from, data) {
             Got::Message { id, room, msg, zip } => {
+                // Cả chủ lẫn máy chuyển tiếp chỉ tạo phiên sau lời chào hợp lệ.
+                if !self.sessions.contains_key(&id) {
+                    let hello = (room == 0 && !zip && msg.len() <= 1024)
+                        .then(|| serde_json::from_slice::<Value>(&msg).ok()).flatten();
+                    if let Some(m) = hello.filter(|m| m["t"] == "hello") {
+                        self.host_ctrl(id, m);
+                    } else {
+                        // Chủ vừa quên phiên, yêu cầu bắt tay lại trước cả bước xác thực.
+                        self.out.refuse(id, br#"{"t":"retryHello"}"#.to_vec());
+                        self.wake.notify_one();
+                    }
+                    return;
+                }
                 let Some(msg) = self.unseal(id, room, msg).and_then(|m| {
                     if room != 0 { plain_of(room, m, zip) }
                     else if zip { zip::inflate(&m, 64 * 1024) }
@@ -1301,6 +1319,13 @@ impl Hub {
     }
     fn host_ctrl(&mut self, sid: u16, m: Value) {
         let t = m["t"].as_str().unwrap_or("");
+        if t == "hello" && m["protocol"] != PROTOCOL {
+            self.protocol_refusal = Some(Instant::now());
+            self.drop_session(sid);
+            self.out.refuse(sid, br#"{"t":"denied","reason":"protocol"}"#.to_vec());
+            self.wake.notify_one();
+            return;
+        }
         if t != "bye" {
             self.sessions.entry(sid).or_insert_with(Session::new);
         }
@@ -1679,6 +1704,7 @@ impl Hub {
         self.inbox.clear();
         self.link.sid = 1 + (uuid::Uuid::new_v4().as_u128() % 0xfffd) as u16;
         self.full = None;
+        self.protocol_refusal = None;
         self.link.up = true;
         self.link.last_edit = None;
         self.link.radio = Value::Null;
@@ -1698,7 +1724,7 @@ impl Hub {
     }
     fn greet(&mut self) {
         let mtu = self.link.chunk + 3;
-        self.plain_up(json!({"t": "hello", "mtu": mtu, "join": true}));
+        self.plain_up(json!({"t": "hello", "protocol": PROTOCOL, "mtu": mtu, "join": true}));
     }
     pub fn link_down(&mut self) {
         if std::mem::take(&mut self.link.entered) { self.lost = Some(Instant::now()) }
@@ -1811,9 +1837,11 @@ impl Hub {
                 let Ok(m) = serde_json::from_slice::<Value>(&msg) else { return };
                 match m["t"].as_str().unwrap_or("") {
                     "hello" => self.on_hello(&m),
+                    "retryHello" => self.greet(),
                     "pomo" if self.link.connected => self.receive_pomo(&m),
                     // có khoá tức là thư này đã giải mã được (xem unseal_link): chủ phòng thật, biết mật khẩu
                     "in" if self.link.out.key.is_some() => self.enter(),
+                    "denied" if !self.link.connected && m["reason"] == "protocol" => self.link.over = Some(WRONG_PROTOCOL),
                     "denied" if m["reason"] == "full" => {
                         if !self.link.connected {
                             if !self.crew.room.is_empty() && m["room"] != self.crew.room {
@@ -2262,6 +2290,7 @@ impl Hub {
         self.speed = Speed { last: self.speed.last, typing: self.speed.typing, ..Speed::default() };
         self.gap = self.base_gap;
         self.full = None;
+        self.protocol_refusal = None;
         self.limit = self.saved_limit;
         self.role = role;
         self.chat = Default::default();
@@ -2334,6 +2363,8 @@ impl Hub {
             "fileError": self.files.write_failed, "files": self.files.status(), "fileRate": self.files.rate(),
         });
         status["chat"] = json!(self.chat_enabled().then(|| self.chat.last()));
+        status["wrongProtocol"] = json!(self.link_over() == Some(WRONG_PROTOCOL));
+        status["protocolRefusal"] = json!(self.protocol_refusal.is_some_and(|at| at.elapsed() < Duration::from_secs(10)));
         status["chatError"] = json!(self.chat.error);
         status
     }
@@ -2431,6 +2462,36 @@ mod tests {
     }
 
     #[test]
+    fn protocol_checked_on_both_sides_and_relay() {
+        let mut h = opened("CHU", "");
+        assert_eq!(h.beacon().len(), 22);
+        let mut relay = joins("A", &mut h, "");
+        relay.advertising = true;
+        for hello in [json!({"t":"hello"}), json!({"t":"hello","protocol":PROTOCOL + 1}), json!({"t":"hello","protocol":"3"})] {
+            let mut a = hub("B");
+            join(&mut a);
+            forged(&mut a, hello.clone());
+            assert_eq!(a.link_over(), Some(WRONG_PROTOCOL));
+            assert!(!a.link.connected);
+            for parent in [&mut h, &mut relay] {
+                let mut b = hub("C");
+                join(&mut b);
+                b.link.sid = if parent.sessions.contains_key(&1) { 2 } else { 1 };
+                b.link.out.clear();
+                b.plain_up(hello.clone());
+                while let Some(c) = b.take_chunk(true) { parent.host_chunk(&c) }
+                while let Some(c) = parent.take_chunk(false) { b.link_chunk(&c) }
+                assert_eq!(b.link_over(), Some(WRONG_PROTOCOL));
+                assert!(!b.link.connected);
+                assert!(!parent.sessions.contains_key(&b.link.sid));
+                assert_eq!(parent.status()["protocolRefusal"], true);
+            }
+        }
+        let a = joins("D", &mut h, "");
+        assert!(a.link.connected && a.link_over().is_none());
+    }
+
+    #[test]
     fn joining_survives_retry_but_not_admission() {
         let mut a = hub("A");
         a.set_role(Role::Client, "starting");
@@ -2455,7 +2516,7 @@ mod tests {
         h.configure(&json!({"children": 23}));
         for sid in 1..24 {
             let mut out = Outbox::default();
-            out.push_plain(sid, br#"{"t":"hello"}"#.to_vec());
+            out.push_plain(sid, br#"{"t":"hello","protocol":3}"#.to_vec());
             out.push_plain(sid, br#"{"t":"heirq","joined":true}"#.to_vec());
             while let Some(c) = out.next_chunk(20) { h.peer_chunk(&sid.to_string(), 23, &c) }
         }
@@ -2701,7 +2762,7 @@ mod tests {
         air(&mut h, &mut [&mut a], |_| false);
         a.unlock("abc");
         forged(&mut a, json!({"t":"denied"}));
-        for m in [json!({"t":"hello"}), json!({"t":"hello","lock":"aa"}), json!({"t":"hello","lock":null})] {
+        for m in [json!({"t":"hello","protocol":PROTOCOL}), json!({"t":"hello","protocol":PROTOCOL,"lock":"aa"}), json!({"t":"hello","protocol":PROTOCOL,"lock":null})] {
             let mut m = m;
             m["room"] = json!(h.crew.room);
             forged(&mut a, m);
@@ -2709,7 +2770,7 @@ mod tests {
         }
         a.link_down();
         a.link_up(None);
-        forged(&mut a, json!({"t":"hello","room":h.crew.room}));
+        forged(&mut a, json!({"t":"hello","protocol":PROTOCOL,"room":h.crew.room}));
         assert!(!a.link.connected);
         air(&mut h, &mut [&mut a], |_| false);
         a.unlock("abc");
@@ -3617,7 +3678,7 @@ mod tests {
         let mut h = hub("CHU");
         h.set_role(Role::Host, "on");
         let mut hello = Outbox::default();
-        hello.push_plain(5, br#"{"t":"hello","mtu":247}"#.to_vec());
+        hello.push_plain(5, br#"{"t":"hello","protocol":3,"mtu":247}"#.to_vec());
         h.peer_chunk("A", 247, &hello.next_chunk(180).unwrap());
         while h.next_chunk().is_some() {}
         let msg = vec![42; 1000];
@@ -3645,7 +3706,7 @@ mod tests {
         h.peer_chunk("A", 23, &chunk);
         assert!(h.inbox.progress().is_none());
         let mut hello = Outbox::default();
-        hello.push_plain(5, br#"{"t":"hello","mtu":517}"#.to_vec());
+        hello.push_plain(5, br#"{"t":"hello","protocol":3,"mtu":517}"#.to_vec());
         h.peer_chunk("A", 23, &hello.next_chunk(180).unwrap());
         assert_eq!(h.sessions[&5].chunk, 20);
         h.peer_chunk("B", 247, &chunk);
@@ -3773,7 +3834,7 @@ mod tests {
         air(&mut h, &mut [&mut a], |_| false);
         assert!(a.can_relay());
         a.advertising = true;
-        assert!(a.beacon().ends_with('1'));
+        assert!(a.beacon().as_bytes()[18] == b'1');
         let mut b = hub("B");
         join(&mut b);
         b.unlock("secret");
@@ -3787,7 +3848,7 @@ mod tests {
         assert!(b.link.connected);
         assert_eq!(b.limit, 3);
         assert_eq!(a.status()["people"], 3);
-        assert!(a.beacon().ends_with('2'));
+        assert!(a.beacon().as_bytes()[18] == b'2');
         let mut c = hub("C");
         join(&mut c);
         while let Some(chunk) = c.take_chunk(true) { a.host_chunk(&chunk) }
@@ -3843,7 +3904,7 @@ mod tests {
         b.link_up(None);
         let id = b.me.id.clone();
         let room = b.crew.room.clone();
-        forged(&mut b, json!({"t":"hello","room":room,"path":[id]}));
+        forged(&mut b, json!({"t":"hello","protocol":PROTOCOL,"room":room,"path":[id]}));
         assert!(!b.link.connected && b.link_over().is_some());
     }
 
@@ -4061,20 +4122,20 @@ mod tests {
         let mut a = hub("A");
         join(&mut a);
         let salt = "01".repeat(16);
-        forged(&mut a, json!({"t":"hello","lock":salt}));
+        forged(&mut a, json!({"t":"hello","protocol":PROTOCOL,"lock":salt}));
         a.unlock("wrong");
         forged(&mut a, json!({"t":"denied"}));
         assert!(a.link.password.is_empty() && a.link.out.key.is_none());
         a.link_down();
         a.link_up(None);
-        for hello in [json!({"t":"hello"}), json!({"t":"hello","lock":"bad"}), json!({"t":"hello","lock":"02".repeat(16)})] {
+        for hello in [json!({"t":"hello","protocol":PROTOCOL}), json!({"t":"hello","protocol":PROTOCOL,"lock":"bad"}), json!({"t":"hello","protocol":PROTOCOL,"lock":"02".repeat(16)})] {
             forged(&mut a, hello);
             assert!(!a.link.connected && a.link.pinned);
             assert_eq!(lock::hex(&a.link.salt), salt);
         }
         a.set_role(Role::None, "off");
         join(&mut a);
-        forged(&mut a, json!({"t":"hello"}));
+        forged(&mut a, json!({"t":"hello","protocol":PROTOCOL}));
         assert!(a.link.connected);
     }
 

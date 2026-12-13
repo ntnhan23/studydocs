@@ -58,6 +58,8 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 
 ## Ghi chung
 
+Nếu thấy “Khác phiên bản” khi chọn phòng, hãy tải cùng một bản StudyDocs cho cả nhóm ở trang Releases.
+
 1. Cả nhóm bật Bluetooth, mở app và ghi tên mình.
 2. **Một** máy mở **Phòng học**, bấm **Tạo phòng**. Nên chọn máy pin khoẻ và ngồi giữa nhóm. Máy này phải mở suốt buổi.
 3. Các máy còn lại mở **Phòng học**, bấm **Vào phòng**, chờ khoảng 5 giây rồi chọn tên máy chủ phòng. Không cần ghép đôi trong cài đặt Bluetooth.

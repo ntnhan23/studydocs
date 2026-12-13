@@ -39,6 +39,7 @@ export function roomState (s) {
     return { cls: 'ok', short: count, text: s.peers ? t('{x}/{y} người, tầng 0', { x: s.people, y: s.limit }) : t('Phòng đã mở, chờ máy khác vào') + ' (' + count + ')' }
   }
   if (s.role === 'client') {
+    if (s.wrongProtocol) return { cls: 'bad', short: t('Khác phiên bản'), text: t('Phòng này dùng bản StudyDocs khác. Mọi người cần cùng một bản (tải ở trang Releases).') }
     if (Number.isInteger(s.full)) return { cls: 'bad', short: t('Phòng đã đầy'), text: t('Phòng đã đầy ({y}/{y} người). Nhờ ai đó rời phòng hoặc mở phòng khác.', { y: s.full }) }
     const n = s.total ? s.total - 1 : lib.people().length
     if (s.connected) return { cls: 'ok', short: n ? t('{n} bạn trong phòng', { n }) : t('đã vào phòng'), text: s.depth ? t('{n} người, nối qua {name}, tầng {depth}', { n: s.total, name: s.room || t('chủ phòng'), depth: s.depth }) : t('Đã vào phòng của {name}', { name: s.room || t('chủ phòng') }) }
@@ -535,7 +536,7 @@ function renderRoom () {
     scanBox.hidden = false; scanBox.innerHTML = WAVES
     const list = await net.scan().catch((e) => { scanBox.hidden = true; throw e })
     scanBox.innerHTML = list.length
-      ? `<p>${t('Chọn phòng:')}</p>` + list.map((d) => `<button class="btn" data-join="${esc(d.id)}">${esc(d.name || t('Máy không tên'))}</button>`).join('')
+      ? `<p>${t('Chọn phòng:')}</p>` + list.map((d) => `<button class="btn" data-join="${esc(d.id)}">${esc(d.name || t('Máy không tên'))}${d.wrongProtocol ? ` (${t('Khác phiên bản')})` : ''}</button>`).join('')
       : `<p>${t('Không thấy phòng nào ở gần. Nhờ chủ phòng bấm "Tạo phòng", lại gần nhau hơn rồi bấm "Vào phòng" lần nữa. Cả nhóm phải dùng cùng một bản app.')}</p>`
     scanBox.querySelectorAll('[data-join]').forEach((b, i) => { pop(b, { delay: i * 60 })
       b.onclick = () => run(b, t('Đang vào...'), async () => { await net.join(b.dataset.join, roomOptions()); scanBox.hidden = true }) })
@@ -711,6 +712,7 @@ let fileError = false
 let warnedBackup = false
 let lastMove
 let picking = false
+let protocolRefusal = false
 let banner
 net.onStatus(s => {
   if (s.backupError && !warnedBackup) notice(t('Không lưu được tệp xuống ổ cứng'), t('Chưa sao lưu được ảnh cũ. Hãy kiểm tra chỗ trống và quyền ghi rồi đồng bộ lại.'))
@@ -722,13 +724,15 @@ net.onStatus(s => {
   lastMove = m?.n || 0
   const prompt = s.pickHost && !picking
   picking = !!s.pickHost
-  if (!changed && !prompt) return
+  const refused = s.protocolRefusal && !protocolRefusal
+  protocolRefusal = !!s.protocolRefusal
+  if (!changed && !prompt && !refused) return
   banner?.remove()
   const el = document.createElement('div')
   banner = el
   el.className = 'room-change'
   el.setAttribute('role', 'status')
-  el.textContent = prompt ? roomState(s).text : m.how === 'back'
+  el.textContent = refused ? t('Phòng này dùng bản StudyDocs khác. Mọi người cần cùng một bản (tải ở trang Releases).') : prompt ? roomState(s).text : m.how === 'back'
     ? t('Máy {to} đang giữ phòng. Bạn đã nối lại.', m)
     : m.how === 'me' ? t('Bạn đang giữ phòng thay {from}. Chỉ các trang của phòng được chia sẻ.', m)
       : t('Máy {from} đã rời, máy {to} giữ phòng tiếp.', m)

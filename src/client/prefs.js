@@ -65,6 +65,8 @@ const EN = {
   'Số người không hợp lệ': 'Invalid room size',
   'Số người tối đa (kể cả bạn)': 'Maximum people (including you)',
   '{x}/{y} người': '{x}/{y} people',
+  'Khác phiên bản': 'Different version',
+  'Phòng này dùng bản StudyDocs khác. Mọi người cần cùng một bản (tải ở trang Releases).': 'This room uses a different version of StudyDocs. Everyone needs the same version (download it from the Releases page).',
   'Phòng đã đầy': 'Room full',
   'Đang giữ {n} kết nối Bluetooth': 'Holding {n} Bluetooth connections',
   'Hiện trạng thái lưu và ghi chung': 'Show save and sync status',

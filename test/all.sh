@@ -1,6 +1,10 @@
 #!/bin/bash
 # Toàn bộ test giả lập, chạy từ thư mục gốc (cần PLAYWRIGHT_CORE và Chrome)
 fail=0; run() { echo "== $1"; shift; out=$(env "$@" bash test/multi.sh 2>&1); c=$?; echo "$out" | grep -c '^OK' ; [ $c = 0 ] && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }; }
+# Có thể chạy cả unit test giao thức khi chỉ định đường dẫn Cargo.
+if [ -n "${CARGO:-}" ]; then
+  "$CARGO" test --offline --manifest-path core/Cargo.toml protocol || fail=1
+fi
 node test/i18n.mjs || fail=1
 node test/poll-unit.mjs || fail=1
 node test/nen.mjs || fail=1
@@ -10,7 +14,7 @@ node test/go-khach.mjs || fail=1
 node test/gui-len.mjs || fail=1
 echo "== ảnh, tệp và khung giữ chỗ, hai máy"
 out=$(node test/tep.mjs 4510 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
-echo "== trần phòng và card từ chối kết nối"
+echo "== phiên bản giao thức, trần phòng và card từ chối kết nối"
 EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
 pids=()
 room_test() {

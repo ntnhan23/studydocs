@@ -4,8 +4,16 @@ import { pathToFileURL } from 'node:url'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
 const browser = await chromium.launch({ channel: 'chrome' })
 const url = i => 'http://127.0.0.1:' + (4580 + i)
-const open = async i => {
+const open = async (i, protocol) => {
   const p = await browser.newPage()
+  // Giả lập bản khác ngay trước khi khách web tính CRC và chia mẩu.
+  if (protocol !== undefined) await p.addInitScript(version => {
+    const stringify = JSON.stringify
+    JSON.stringify = (value, ...args) => {
+      if (value?.t === 'hello' && value.mtu) value = { ...value, protocol: version ?? undefined }
+      return stringify(value, ...args)
+    }
+  }, protocol)
   await p.goto(i === 'web' ? pathToFileURL('dist/StudyDocs.html').href + '?bus=ws://127.0.0.1:4580/busdebug' : url(i))
   await p.fill('#name', 'May ' + i)
   await p.keyboard.press('Enter')
@@ -18,6 +26,21 @@ const room = (p, text) => p.locator('#room').filter({ hasText: text }).waitFor()
 try {
   const h = await open(0)
   await room(h, '1/3 người')
+  for (const version of [4, null]) {
+    const old = await open('web', version)
+    await room(old, 'Phòng này dùng bản StudyDocs khác. Mọi người cần cùng một bản (tải ở trang Releases).')
+    await old.click('#settings'); await old.selectOption('#lang', 'en')
+    await room(old, 'This room uses a different version of StudyDocs. Everyone needs the same version (download it from the Releases page).')
+    const { status } = await (await fetch(url(0) + '/api/info')).json()
+    assert.equal(status.connections, 0)
+    assert.equal(status.people, 1)
+    await old.close()
+  }
+  const same = await open('web')
+  await room(h, '2/3 người')
+  await same.close()
+  await room(h, '1/3 người')
+  console.log('OK khác hoặc thiếu phiên bản bị từ chối song ngữ, cùng phiên bản vào được')
   const a = await open(1); const b = await open(2)
   await room(h, '3/3 người')
   assert.equal(await h.textContent('#connections'), 'Đang giữ 2 kết nối Bluetooth')

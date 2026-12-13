@@ -10,6 +10,7 @@ import { deriveKey, unhex, UP, DOWN } from './lock.js'
 export const SERVICE_UUID = '5d0c0001-7a3b-4c1e-9f52-5ad0c5000004'
 const RX_UUID = '5d0c0002-7a3b-4c1e-9f52-5ad0c5000004'
 const TX_UUID = '5d0c0003-7a3b-4c1e-9f52-5ad0c5000004'
+const PROTOCOL = 3
 const BROADCAST = 0xffff
 export const FILES = 0xfffe // phòng dành riêng cho các mẩu tệp đính kèm, không phải tài liệu nào
 const F_FIRST = 1; const F_LAST = 2
@@ -202,6 +203,7 @@ class BleLink {
     }
     this.retryTimer = null
     this.full = null
+    this.wrongProtocol = false
     this.bus = bus
     if (!this.roomId) this.startJoining()
     this.emit()
@@ -241,12 +243,12 @@ class BleLink {
     this.joined = (this.joined || 0) + 1 // lần nối thứ mấy
     this.up = true; this.connected = false; this.key = null; this.locked = ''
     this.queue = []; this.partial = null; this.bulk.clear(); this.done = []; this.sent = []; this.since = 0
-    this.sendPlain({ t: 'hello', mtu: CHUNK + 3 })
+    this.greet()
     clearInterval(this.bulkTimer); this.bulkTimer = setInterval(() => this.stalled(), 1000)
     clearInterval(this.pingTimer)
     this.pingTimer = setInterval(() => {
       if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping', pomoRev: this.pomo?.rev ?? null, chat: this.chatEnabled ? this.chatLast : undefined })
-      if (!this.connected) { if (this.key) this.prove(); else this.sendPlain({ t: 'hello', mtu: CHUNK + 3 }) } // lời chào có thể đã rơi; cũng để giữ đường nối
+      if (!this.connected) { if (this.key) this.prove(); else this.greet() } // lời chào có thể đã rơi; cũng để giữ đường nối
     }, 4000)
     this.emit()
   }
@@ -264,7 +266,21 @@ class BleLink {
     this.key = deriveKey(this.password, unhex(this.salt)); this.locked = ''
     this.sendPlain({ t: 'auth', p: this.key.proof(this.sid) })
   }
+  greet () { this.sendPlain({ t: 'hello', protocol: PROTOCOL, mtu: CHUNK + 3 }) }
+  stopJoining () {
+    clearTimeout(this.joinTimer)
+    this.joining = false
+    this.pickHost = this.wrongRoom = false
+    this.locked = ''
+    this.up = false
+    clearTimeout(this.retryTimer)
+    clearInterval(this.pingTimer); clearInterval(this.bulkTimer)
+    this.bus.onchunk = this.bus.ondisconnect = null
+    this.bus.close()
+    this.lostRoom()
+  }
   onHello (m) {
+    if (m.protocol !== PROTOCOL) return this.onCtrl({ t: 'denied', reason: 'protocol' })
     const room = typeof m.room === 'string' && /^[0-9a-f]{16}$/i.test(m.room) ? m.room : ''
     if (this.roomId && room !== this.roomId) {
       this.wrongRoom = true
@@ -321,14 +337,14 @@ class BleLink {
     this.up = false
     clearInterval(this.pingTimer); clearInterval(this.bulkTimer)
     this.lostRoom()
-    if (this.wrongRoom || this.full) return
+    if (this.wrongRoom || this.wrongProtocol || this.full) return
     const bus = this.bus
     // tự nối lại (không cần bấm chọn thiết bị lần nữa)
     const retry = async () => {
       this.retryTimer = null
       if (this.up) return
       try { await this.open() } catch (e) {
-        if (this.bus !== bus || this.full) return
+        if (this.bus !== bus || this.wrongProtocol || this.full) return
         console.warn('Bluetooth', e)
         this.record('Bluetooth connection failed')
         bus.close()
@@ -574,7 +590,7 @@ class BleLink {
       else if (room !== 0 || zip) return
       else { // đã có khoá thì chỉ lời chào và lời từ chối được phép không mã hoá
         let o = null; try { o = JSON.parse(new TextDecoder().decode(msg)) } catch {}
-        if (o?.t !== 'hello' && (!['denied', 'later'].includes(o?.t) || this.connected)) return // đã vào phòng thì lời từ chối trần là giả
+        if (o?.t !== 'hello' && o?.t !== 'retryHello' && (!['denied', 'later'].includes(o?.t) || this.connected)) return // đã vào phòng thì lời từ chối trần là giả
       }
     }
     if (zip) msg = await inflate(msg, messageLimit(room))
@@ -591,9 +607,15 @@ class BleLink {
     if (m.t === 'gone') { if (this.bulk.get(m.m)?.room === FILES) this.bulk.delete(m.m); else if (this.bulk.delete(m.m)) { this.rx = null; this.resetSockets() } return }
     if (this.connected && typeof m.t === 'string' && m.t.startsWith('file')) return this.files?.ctrl(m).catch((e) => console.error(e))
     if (m.t === 'hello') return this.onHello(m)
+    if (m.t === 'retryHello') return this.greet()
     if (m.t === 'miss') return this.resend(m)
     // Chỉ nhận "in" đã mở bằng khoá phòng và "denied" khi đang chờ kết quả.
     if (m.t === 'in') { if (this.key) this.enter(); return }
+    if (m.t === 'denied' && m.reason === 'protocol') {
+      if (this.connected) return
+      this.wrongProtocol = true
+      return this.stopJoining()
+    }
     if (m.t === 'denied' && m.reason === 'full') {
       if (this.connected || !Number.isInteger(m.limit) || m.limit < 2 || m.limit > 24) return
       if (this.roomId && this.roomId !== m.room) {
@@ -603,16 +625,7 @@ class BleLink {
       }
       this.record('Room full')
       this.full = m.limit
-      clearTimeout(this.joinTimer)
-      this.joining = false
-      this.pickHost = this.wrongRoom = false
-      this.locked = ''
-      this.up = false
-      clearTimeout(this.retryTimer)
-      clearInterval(this.pingTimer); clearInterval(this.bulkTimer)
-      this.bus.onchunk = this.bus.ondisconnect = null
-      this.bus.close()
-      return this.lostRoom()
+      return this.stopJoining()
     }
     if (m.t === 'denied') { if (this.connected || !this.key || !this.salt) return; this.password = ''; this.key = null; this.locked = 'wrong'; return this.emit() }
     if (m.t === 'later') return // giữ mật khẩu, pingTimer tự thử lại
@@ -789,7 +802,7 @@ export const net = {
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
       joining: link.joining, joinSlow: link.joinSlow,
       pomo: link.pomo,
-      events: link.events, full: link.full, connections: Number(link.up), via: link.connected && link.via,
+      events: link.events, full: link.full, wrongProtocol: link.wrongProtocol, connections: Number(link.up), via: link.connected && link.via,
       fileError: link.fileError, total: link.total, depth: link.total && link.depth, pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
     }))
   },

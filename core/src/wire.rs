@@ -9,6 +9,8 @@ use crate::lock::{Key, EXTRA};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+pub const PROTOCOL: u8 = 3;
+pub const WRONG_PROTOCOL: &str = "Phòng này dùng bản StudyDocs khác. Mọi người cần cùng một bản (tải ở trang Releases).";
 pub const BROADCAST: u16 = 0xffff;
 pub const FILES: u16 = 0xfffe; // phòng dành riêng cho các mẩu tệp đính kèm, không phải tài liệu nào
 const FIRST: u8 = 1;

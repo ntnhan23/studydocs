@@ -52,6 +52,8 @@ Máy tạo phòng nên là máy để yên một chỗ suốt buổi, ví dụ l
 
 ### 3. Các máy khác vào phòng
 
+Nếu phòng báo khác phiên bản, cả nhóm cần tải cùng một bản StudyDocs ở trang Releases để vào chung phòng.
+
 Vào **Phòng học**, bấm **Vào phòng**. App quét các phòng ở gần và hiện danh sách. Bấm vào phòng của nhóm mình. Nếu phòng có mật khẩu thì nhập mật khẩu.
 
 ![Danh sách phòng ở gần sau khi bấm Vào phòng](docs/anh/vao-phong.png)

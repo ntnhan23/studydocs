@@ -77,7 +77,7 @@ out = []; web.bus = bus; await web.open(); await tick()
 clearInterval(web.pingTimer); clearInterval(web.bulkTimer)
 assert.ok(out.length > 1 && out.every(({ c }) => c.length <= 20))
 const hello = Buffer.concat(out.map(({ c }) => c.slice(5))).subarray(0, -4)
-assert.deepEqual(JSON.parse(hello), { t: 'hello', mtu: 23 }); ok('Web Bluetooth báo MTU an toàn cho cả hai chiều')
+assert.deepEqual(JSON.parse(hello), { t: 'hello', protocol: 3, mtu: 23 }); ok('Web Bluetooth báo MTU an toàn cho cả hai chiều')
 // Đồng hồ giả: nhận thêm dữ liệu đều đặn hơn 10 phút, rồi chỉ nhận bản lặp.
 const realNow = Date.now
 let now = realNow()
@@ -171,16 +171,16 @@ const { link: locked } = await import('../src/client/net.js?lock')
 locked.bus = bus; locked.up = true; locked.joined = 1
 const room = '1234567890abcdef'
 const salt = '1234567890abcdef'.repeat(2)
-locked.onHello({ room, lock: salt })
+locked.onHello({ protocol: 3, room, lock: salt })
 locked.unlock('abc')
 locked.onCtrl({ t: 'denied' })
 for (const lock of [null, 'ff', 'z'.repeat(32), undefined]) {
-  locked.onHello(lock === undefined ? { room } : { room, lock })
+  locked.onHello(lock === undefined ? { protocol: 3, room } : { protocol: 3, room, lock })
   assert.ok(!locked.connected && !locked.key && locked.requiresEncryption)
 }
-locked.onHello({ room, lock: salt })
+locked.onHello({ protocol: 3, room, lock: salt })
 locked.unlock('abc'); locked.enter()
-locked.onHello({ room, lock: salt })
+locked.onHello({ protocol: 3, room, lock: salt })
 assert.ok(!locked.connected && locked.key && locked.requiresEncryption)
 ok('sau khi bị từ chối vẫn cần khoá, xác thực lại được với muối cũ')
 
@@ -199,6 +199,13 @@ guest.onCtrl(refusal)
 assert.equal(client.status.full, 3)
 assert.ok(closedFull && !guest.up && !guest.retryTimer)
 ok('web từ chối đúng trần, chỉ trước khi vào, không tự nối lại')
+
+for (const hello of [{ t: 'hello' }, { t: 'hello', protocol: 4 }]) {
+  await guest.connect({ ...bus })
+  guest.onCtrl(hello)
+  assert.ok(client.status.wrongProtocol && !guest.connected && !guest.up && !guest.retryTimer)
+}
+ok('web dừng trước bước mật khẩu khi chủ phòng khác hoặc thiếu phiên bản')
 
 const realError = console.error
 let expired, logged
@@ -240,7 +247,7 @@ const { link: chat, net: chatNet } = await import('../src/client/net.js?chat')
 await chatNet.start()
 const sentChat = []
 chat.sendCtrl = m => sentChat.push(m)
-chat.onHello({ room, chat: true })
+chat.onHello({ protocol: 3, room, chat: true })
 assert.ok(sentChat.some(m => m.t === 'chatGet' && m.chat === ''))
 await chatNet.chatSend(room, 'An', 'Xin chào')
 assert.deepEqual(sentChat.at(-1), { t: 'chatSend', id: room, name: 'An', text: 'Xin chào' })
