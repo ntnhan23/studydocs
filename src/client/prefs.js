@@ -3,6 +3,21 @@
 const EN = {
   'Chưa lưu được tài liệu': 'Document could not be saved',
   'Kiểm tra kết nối và dung lượng đĩa rồi thử thoát lại.': 'Check your connection and free disk space, then try quitting again.',
+  'Đang giữ một kết nối Bluetooth': 'Holding 1 Bluetooth connection',
+  'Phòng đã đầy ({y}/{y} người). Nhờ ai đó rời phòng hoặc mở phòng khác.': 'This room is full ({y}/{y}). Ask someone to leave or open another room.',
+  'Máy chủ phòng không nhận thêm kết nối Bluetooth, có thể card đã hết chỗ. Thử lại gần hơn hoặc nhờ ai đó rời phòng.': 'The host cannot accept another Bluetooth connection. The adapter may be at capacity. Move closer and try again or ask someone to leave.',
+  'Số người không hợp lệ': 'Invalid room size',
+  'Số người tối đa (kể cả bạn)': 'Maximum people (including you)',
+  '{x}/{y} người': '{x}/{y} people',
+  'Phòng đã đầy': 'Room full',
+  'Đang giữ {n} kết nối Bluetooth': 'Holding {n} Bluetooth connections',
+  'Hiện trạng thái lưu và ghi chung': 'Show save and sync status',
+  'Hiện hình đại diện người đang ở trong trang': 'Show avatars of people on this page',
+  'Sao chép nhật ký': 'Copy log',
+  'Đã sao chép nhật ký': 'Log copied',
+  'Không sao chép được nhật ký': 'Could not copy log',
+  'Đang sao chép...': 'Copying...',
+  'Đã mất kết nối với app.': 'Disconnected from the app.',
   // chung
   'Ảnh chưa tải được': 'Image not loaded yet', 'Ảnh bị lỗi': 'Image is broken',
   'Thử tải lại': 'Retry', 'Thay ảnh': 'Replace', 'Thay tệp': 'Replace', 'Tệp bị lỗi': 'File is broken',
@@ -214,6 +229,9 @@ export const prefs = {
   showCaret (name, on) { this.carets.off = this.carets.off.filter((n) => n !== name); if (!on) this.carets.off.push(name); this.saveCarets() },
   saveCarets () { write('studydocs-carets', JSON.stringify(this.carets)); applyCarets() },
   // viên trạng thái Bluetooth trên thanh trên, bật/tắt ở trang Phòng học
+  status: read('studydocs-status') !== 'off',
+  avatars: read('studydocs-avatars') !== 'off',
+  showOnPage (key, on) { this[key] = on; write('studydocs-' + key, on ? 'on' : 'off'); apply() },
   pill: read('studydocs-pill') === 'on',
   showPill (on) { this.pill = on; write('studydocs-pill', on ? 'on' : 'off') },
   // thanh bên thu gọn khi soạn thảo
@@ -226,6 +244,8 @@ export const prefs = {
   get locale () { return this.lang === 'en' ? 'en-GB' : 'vi-VN' }
 }
 function apply () {
+  document.documentElement.dataset.status = prefs.status ? 'on' : 'off'
+  document.documentElement.dataset.avatars = prefs.avatars ? 'on' : 'off'
   document.documentElement.lang = prefs.lang
   document.documentElement.dataset.theme = prefs.theme
 }

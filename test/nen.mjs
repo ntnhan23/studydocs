@@ -178,6 +178,40 @@ locked.onHello({ room, lock: salt })
 assert.ok(!locked.connected && locked.key && locked.requiresEncryption)
 ok('sau khi bị từ chối vẫn cần khoá, xác thực lại được với muối cũ')
 
+const { link: guest, net: client } = await import('../src/client/net.js?capacity')
+await client.start()
+let closedFull = false
+await guest.connect({ ...bus, close () { closedFull = true; this.ondisconnect?.() } })
+const refusal = { t: 'denied', reason: 'full', limit: 3 }
+guest.onCtrl({ ...refusal, limit: 1000 })
+assert.ok(guest.up)
+guest.connected = true
+guest.onCtrl(refusal)
+assert.ok(guest.up && guest.connected)
+guest.connected = false
+guest.onCtrl(refusal)
+assert.equal(client.status.full, 3)
+assert.ok(closedFull && !guest.up && !guest.retryTimer)
+ok('web từ chối đúng trần, chỉ trước khi vào, không tự nối lại')
+
+const realError = console.error
+let expired, logged
+try {
+  console.error = e => { logged = e }
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 20000) { expired = fn; return }
+    return realTimeout(fn, ms, ...args)
+  }
+  const pending = guest.connect({ ...bus, open: () => new Promise(() => {}) })
+  expired()
+  await assert.rejects(pending, /Máy chủ phòng không nhận thêm kết nối Bluetooth/)
+  assert.equal(logged.name, 'TimeoutError')
+  assert.equal(client.status.full, null)
+  assert.ok(!guest.up && !guest.retryTimer)
+  assert.match(client.status.events.at(-1), /Bluetooth connection failed/)
+} finally { globalThis.setTimeout = realTimeout; console.error = realError }
+ok('web hết giờ nối báo lỗi card, không nhầm với phòng đầy')
+
 const shared = new Y.Doc()
 const image = new Y.XmlElement('image')
 const hash = 'a'.repeat(64)

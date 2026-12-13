@@ -153,6 +153,7 @@ class DebugBus {
 // ---------- BleLink: ghép/cắt mẩu, chia "phòng", lệnh điều khiển ----------
 class BleLink {
   constructor () {
+    this.events = []
     this.sid = 1 + Math.floor(Math.random() * 0xfffd)
     this.bus = null
     this.up = false // có đường sóng
@@ -177,6 +178,11 @@ class BleLink {
   emit () { this.listeners.forEach((f) => { try { f() } catch (e) { console.error(e) } }) }
   emitSoon () { if (!this.emitTimer) this.emitTimer = setTimeout(() => { this.emitTimer = null; this.emit() }, 150) }
 
+  // Chỉ ghi tên sự kiện cố định, không đưa dữ liệu của thiết bị hoặc phòng vào bản sao.
+  record (event) {
+    if (this.events.length >= 32) this.events.shift()
+    this.events.push('[' + (performance.now() / 1000).toFixed(1) + 's] ' + event)
+  }
   async connect (bus) {
     clearTimeout(this.retryTimer)
     if (this.bus) {
@@ -187,21 +193,39 @@ class BleLink {
       this.lostRoom()
     }
     this.retryTimer = null
+    this.full = null
     this.bus = bus
     bus.onchunk = (c) => this.onChunk(c)
-    bus.ondisconnect = () => this.onDisconnect()
+    bus.ondisconnect = () => { if (this.up) this.onDisconnect() }
     try { await this.open() } catch (e) {
       if (bus !== this.bus) return
+      bus.ondisconnect = null
+      bus.close()
+      clearTimeout(this.retryTimer)
       if (this.roomId) this.pickHost = true
       else this.bus = null
+      this.record('Bluetooth connection failed')
       this.emit()
-      throw e
+      console.error(e)
+      throw new Error('Máy chủ phòng không nhận thêm kết nối Bluetooth, có thể card đã hết chỗ. Thử lại gần hơn hoặc nhờ ai đó rời phòng.')
     }
   }
   async open () {
     const bus = this.bus
-    await bus.open()
-    if (bus !== this.bus) return
+    let timer
+    const opening = bus.open()
+    try {
+      await Promise.race([opening, new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new DOMException('Bluetooth connection timeout', 'TimeoutError')), 20000)
+      })])
+    } catch (e) {
+      // Một số trình duyệt vẫn hoàn tất GATT sau khi đã báo hết giờ.
+      opening.then(() => { if (this.bus !== bus || !this.up) bus.close() }, () => {})
+      throw e
+    } finally { clearTimeout(timer) }
+    if (bus !== this.bus) return bus.close()
+    this.via = null
+    this.record('Bluetooth connected')
     this.joined = (this.joined || 0) + 1 // lần nối thứ mấy
     this.up = true; this.connected = false; this.key = null; this.locked = ''
     this.queue = []; this.partial = null; this.bulk.clear(); this.done = []; this.sent = []; this.since = 0
@@ -255,7 +279,8 @@ class BleLink {
   enter () {
     if (this.connected || (this.requiresEncryption && !this.key)) return
     this.connected = true
-    if (this.roomId) this.sendCtrl({ t: 'heirq' })
+    this.record('Joined room')
+    if (this.roomId) this.sendCtrl({ t: 'heirq', joined: true })
     this.locked = ''
     this.emit()
   }
@@ -271,6 +296,7 @@ class BleLink {
   }
   onDisconnect () {
     if (!this.up && (this.retryTimer || this.wrongRoom)) return
+    this.record('Bluetooth disconnected')
     if (this.roomId && (this.connected || this.hasHeirs)) this.pickHost = true
     this.up = false
     clearInterval(this.pingTimer); clearInterval(this.bulkTimer)
@@ -281,7 +307,13 @@ class BleLink {
     const retry = async () => {
       this.retryTimer = null
       if (this.up) return
-      try { await this.open() } catch { if (this.bus === bus) this.retryTimer = setTimeout(retry, 3000) }
+      try { await this.open() } catch (e) {
+        if (this.bus !== bus || this.full) return
+        console.warn('Bluetooth', e)
+        this.record('Bluetooth connection failed')
+        bus.close()
+        this.retryTimer = setTimeout(retry, 3000)
+      }
     }
     this.retryTimer = setTimeout(retry, 1500)
   }
@@ -537,10 +569,32 @@ class BleLink {
     if (m.t === 'miss') return this.resend(m)
     // Chỉ nhận "in" đã mở bằng khoá phòng và "denied" khi đang chờ kết quả.
     if (m.t === 'in') { if (this.key) this.enter(); return }
+    if (m.t === 'denied' && m.reason === 'full') {
+      if (this.connected || !Number.isInteger(m.limit) || m.limit < 2 || m.limit > 24) return
+      if (this.roomId && this.roomId !== m.room) {
+        this.wrongRoom = this.pickHost = true
+        this.bus.close()
+        return this.onDisconnect()
+      }
+      this.record('Room full')
+      this.full = m.limit
+      this.pickHost = this.wrongRoom = false
+      this.locked = ''
+      this.up = false
+      clearTimeout(this.retryTimer)
+      clearInterval(this.pingTimer); clearInterval(this.bulkTimer)
+      this.bus.onchunk = this.bus.ondisconnect = null
+      this.bus.close()
+      return this.lostRoom()
+    }
     if (m.t === 'denied') { if (this.connected || !this.key || !this.salt) return; this.password = ''; this.key = null; this.locked = 'wrong'; return this.emit() }
     if (m.t === 'later') return // giữ mật khẩu, pingTimer tự thử lại
     if (!this.connected) return
     if (m.t === 'heirs') {
+      if (m.room === this.roomId && typeof m.id === 'string' && /^[0-9a-f]{16}$/i.test(m.id) && this.via !== m.id) {
+        this.via = m.id
+        this.emit()
+      }
       if (m.room === this.roomId) this.hasHeirs = Array.isArray(m.list) && m.list.length > 0
       return
     }
@@ -674,11 +728,12 @@ export const net = {
     }
     link.onChange(() => setStatus({
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
+      events: link.events, full: link.full, connections: Number(link.up), via: link.connected && link.via,
       fileError: link.fileError, pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
     }))
   },
   bleSupported: () => WebBluetoothBus.supported() || !!params.get('bus'),
-  host: (password = '') => post('/api/host', { password }),
+  host: (password = '', limit) => post('/api/host', { password, limit }),
   async unlock (password) { if (this.mode === 'ws') await post('/api/unlock', { password }); else link.unlock(password) },
   scan: async () => (await post('/api/scan')).devices,
   join: (id) => post('/api/join', { id }),

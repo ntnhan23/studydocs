@@ -42,6 +42,56 @@ await b.click('.prose'); await b.keyboard.press('Control+End'); await b.keyboard
 await until(a, () => document.querySelector('.prose').textContent.includes('Bình gõ ở đây'), null, 'A thấy chữ của B')
 await until(a, () => document.querySelectorAll('#people .avatar').length === 2 && document.querySelector('.collaboration-carets__label')?.textContent === 'Trần Bình', null, 'A thấy con trỏ và tên của B')
 
+// Hai lựa chọn độc lập, chỉ tác động tới phần hiển thị.
+const togglePage = async id => {
+  await a.click('#settings')
+  await a.click(`dialog[open] label:has(#${id}-switch)`)
+  await a.keyboard.press('Escape')
+}
+await a.waitForSelector('#status.ok')
+assert.ok(await a.isVisible('#people'))
+await togglePage('status')
+assert.ok(!await a.isVisible('#status') && await a.isVisible('#people'))
+await togglePage('avatars')
+assert.ok(!await a.isVisible('#people'))
+await a.addInitScript(() => {
+  window.WebSocket = class extends WebSocket {
+    constructor (...args) {
+      super(...args)
+      if (this.url.endsWith('/api/events')) {
+        this.addEventListener('message', e => { window.roomStatus = JSON.parse(e.data) })
+        window.testStatus = change => this.onmessage({ data: JSON.stringify({ ...window.roomStatus, ...change }) })
+      }
+    }
+  }
+})
+await a.reload()
+await a.waitForSelector('#status.ok', { state: 'attached' })
+await until(a, () => document.querySelectorAll('#people .avatar').length === 2, null, 'vẫn nhận danh sách khi ẩn')
+assert.ok(!await a.isVisible('#status') && !await a.isVisible('#people'))
+const warnings = await a.evaluate(() => {
+  const visible = change => {
+    window.testStatus(change)
+    const el = document.querySelector('#status.bad')
+    return el?.getClientRects().length ? el.textContent : ''
+  }
+  const messages = [visible({ saveError: true }), visible({ role: 'client', connected: false })]
+  window.testStatus({})
+  return messages
+})
+assert.match(warnings[0], /Không lưu được/)
+assert.match(warnings[1], /Mất Bluetooth/)
+await a.waitForSelector('#status', { state: 'hidden' })
+ok('tắt trạng thái vẫn báo lỗi lưu và mất kết nối')
+await b.keyboard.type('!')
+await until(a, () => document.querySelector('.prose').textContent.includes('ở đây!'), null, 'vẫn đồng bộ khi ẩn cả hai')
+await b.keyboard.press('Backspace')
+await until(a, () => !document.querySelector('.prose').textContent.includes('ở đây!'), null, 'vẫn nhận thao tác xoá')
+await togglePage('status')
+assert.ok(await a.isVisible('#status') && !await a.isVisible('#people'))
+await togglePage('avatars')
+await a.waitForSelector('#people .avatar')
+await a.waitForSelector('.collaboration-carets__label')
 // bật/tắt con trỏ: từng người, rồi tất cả
 const seen = () => a.evaluate(() => getComputedStyle(document.querySelector('.collaboration-carets__caret')).display !== 'none')
 assert.equal(await seen(), true)

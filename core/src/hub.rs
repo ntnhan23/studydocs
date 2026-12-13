@@ -18,6 +18,12 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use yrs::updates::{decoder::Decode, encoder::Encode};
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
+pub const MAX_PEOPLE: usize = 24;
+pub const MIN_PEOPLE: usize = 2;
+pub fn capacity(n: &Value) -> Option<usize> {
+    usize::try_from(n.as_u64()?).ok().filter(|v| (MIN_PEOPLE..=MAX_PEOPLE).contains(v))
+}
+
 const SESSION_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -61,6 +67,7 @@ struct Room {
     aw: HashMap<u64, (u64, Vec<u8>)>, // clientID -> (đồng hồ, trạng thái JSON); "null" = đã rời, giữ lại để bản cũ không sống dậy
     backup_pending: bool,
     dirty: bool,
+    save_failed: bool,
     savable: bool,
     idle_since: Instant,
 }
@@ -117,6 +124,9 @@ pub struct Hub {
     files_dirty: bool,
     index: HashMap<String, (SystemTime, u64, Info)>, // chữ của các tài liệu không mở, đọc lại khi file đổi
     next_conn: u64,
+    pub saved_limit: usize,
+    pub limit: usize,
+    pub full: Option<usize>,
     pub host_name: String,
     pub role: Role,
     pub ble: &'static str, // off | starting | on | error
@@ -204,6 +214,9 @@ impl Hub {
         std::fs::create_dir_all(&dir)?;
         // Cả ba hệ đều báo khi hàng đợi phát đã đầy; macOS và Linux nghỉ thêm một nhịp ngắn cho chắc, mất mẩu thì tự giãn ra (slow_down).
         let base_gap = Duration::from_millis(if cfg!(windows) { 0 } else { 2 });
+        let saved_limit = std::fs::read(dir.join(".app/phong.json")).ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| capacity(&v["limit"])).unwrap_or(MAX_PEOPLE);
         Ok(Self {
             history: History::new(&dir),
             files: Files::new(&dir),
@@ -229,6 +242,7 @@ impl Hub {
             closing: false,
             index: HashMap::new(),
             next_conn: 1,
+            saved_limit, limit: saved_limit, full: None,
             host_name,
             role: Role::None,
             ble: "off",
@@ -280,7 +294,7 @@ impl Hub {
             let delta = Arc::new(Mutex::new(Vec::new()));
             let d = delta.clone();
             doc.observe_update_v1("hub", move |_, e| d.lock().unwrap().push(e.update.clone())).expect("observe");
-            let room = Room { hash: room_hash(id), doc, delta, conns: HashMap::new(), tombs: HashMap::new(), aw: HashMap::new(), dirty: false, backup_pending, savable, idle_since: Instant::now() };
+            let room = Room { hash: room_hash(id), doc, delta, conns: HashMap::new(), tombs: HashMap::new(), aw: HashMap::new(), dirty: false, save_failed: false, backup_pending, savable, idle_since: Instant::now() };
             self.rooms.insert(id.to_string(), room);
         }
         self.rooms.get_mut(id).unwrap()
@@ -302,8 +316,8 @@ impl Hub {
             std::fs::rename(&tmp, &path)
         };
         match write() {
-            Ok(()) => r.dirty = false,
-            Err(e) => crate::log!("Không lưu được {}: {e}", path.display()), // giữ dirty để lần sau thử lại
+            Ok(()) => { r.dirty = false; r.save_failed = false }
+            Err(e) => { r.save_failed = true; crate::log!("Không lưu được {}: {e}", path.display()) } // giữ dirty để lần sau thử lại
         }
     }
     // ---------------------------------------------------------------- lịch sử
@@ -566,7 +580,7 @@ impl Hub {
         self.out.key = self.lock.as_ref().map(|(k, _)| (k.clone(), lock::DOWN));
     }
     fn say_hello(&mut self, sid: u16) {
-        let mut v = json!({"t": "hello", "name": self.host_name});
+        let mut v = json!({"t": "hello", "name": self.host_name, "limit": self.limit});
         if let Some((_, salt)) = &self.lock { v["lock"] = json!(lock::hex(salt)) }
         if !self.crew.room.is_empty() { v["room"] = json!(self.crew.room) }
         self.plain(sid, v);
@@ -660,6 +674,7 @@ impl Hub {
             if self.lost.is_some() { self.link.over = Some("Phòng này không khoá như phòng cũ") }
             return;
         }
+        self.limit = capacity(&m["limit"]).unwrap_or(MAX_PEOPLE);
         self.peer_name = m["name"].as_str().map(mesh::clean_name);
         if let Some(salt) = salt {
             // Chủ có thể đã quên phiên dù muối chưa đổi.
@@ -940,6 +955,23 @@ impl Hub {
     }
 
     // ---------------------------------------------------------------- vai chủ phòng
+    // Tính cả chủ phòng. Sau này cộng người qua máy chuyển tiếp ở đây, không cộng vào số phiên BLE.
+    fn people(&self, reserve: bool) -> usize {
+        // Chỉ giữ suất từ lúc được phép vào tới lúc khách xác nhận bằng lệnh đầu tiên.
+        1 + if reserve { self.sessions.values().filter(|s| self.admitted(s)).count() } else { self.members().count() }
+    }
+    fn admitted(&self, s: &Session) -> bool {
+        self.lock.is_none() || s.known
+    }
+    pub fn disconnected_peer(&mut self, peer: &str) {
+        let sid = self.sessions.iter().find_map(|(&id, s)| (s.peer.as_deref() == Some(peer)).then_some(id));
+        if let Some(id) = sid { self.drop_session(id) }
+    }
+    pub fn disconnect_all(&mut self) {
+        for sid in self.sessions.keys().copied().collect::<Vec<_>>() {
+            self.drop_session(sid);
+        }
+    }
     pub fn peers(&self) -> usize {
         self.sessions.len()
     }
@@ -951,9 +983,7 @@ impl Hub {
             if s.peer.as_deref() != Some(peer) { return }
         } else {
             if room != 0 || is_bulk(data) { return }
-            if let Some(old) = self.sessions.iter().find_map(|(&id, s)| (s.peer.as_deref() == Some(peer)).then_some(id)) {
-                self.drop_session(old);
-            }
+            self.disconnected_peer(peer);
         }
         self.host_chunk(data);
         if let Some(s) = self.sessions.get_mut(&sid) {
@@ -971,7 +1001,16 @@ impl Hub {
         }
         let Some((from, room)) = address(data) else { return };
         if from == 0 || from == BROADCAST { return }
-        if is_bulk(data) && !self.sessions.get(&from).is_some_and(|s| self.lock.is_none() || s.known) { return }
+        // Chặn ngay mẩu đầu, trước khi cấp bộ ghép, xét mật khẩu hoặc mở tài liệu.
+        if !self.sessions.get(&from).is_some_and(|s| self.admitted(s)) && self.people(true) >= self.limit {
+            if self.sessions.contains_key(&from) { self.drop_session(from) }
+            if room == 0 && is_first(data) && !is_bulk(data) {
+                self.out.refuse(from, json!({"t":"denied","reason":"full","limit":self.limit,"room":self.crew.room}).to_string().into_bytes());
+                self.wake.notify_one();
+            }
+            return;
+        }
+        if is_bulk(data) && !self.sessions.get(&from).is_some_and(|s| self.admitted(s)) { return }
         if room == FILES { self.files.air = Some(Instant::now()) }
         let got = match self.inbox.feed(from, data) {
             Got::Message { id, room, msg, zip } => {
@@ -1103,7 +1142,10 @@ impl Hub {
                 self.sessions.get_mut(&sid).unwrap().heir = Some(who);
             }
             // một chủ phòng khác của cùng phòng hỏi thăm, rồi báo nếu bên này phải nhường
-            "heirq" => self.send_crew(sid),
+            "heirq" => {
+                if m["joined"] == true { self.join_in(sid) }
+                self.send_crew(sid)
+            }
             "heirmeet" => {
                 let term = m["term"].as_u64().and_then(|t| u32::try_from(t).ok());
                 if let (Some(term), Some(who)) = (term, Who::read(&m["id"], &m["name"])) {
@@ -1140,13 +1182,15 @@ impl Hub {
         self.resumed = old.is_some();
         let (room, term) = old.unwrap_or_else(|| (mesh::new_mark(), mesh::FIRST_TERM));
         self.crew = Crew { room, term, host: self.me.clone(), heirs: vec![] };
+        self.note_room();
     }
     fn note_room(&mut self) {
         let now = (self.crew.room.clone(), self.crew.term);
         if now == self.noted || now.0.is_empty() { return }
         let dir = self.dir.join(".app");
-        let r = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("phong.json"), json!({"room": now.0, "term": now.1, "salt": lock::hex(&self.link.salt)}).to_string()));
-        if let Err(e) = r { crate::log!("Không ghi được mã phòng: {e}") }
+        let r = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("phong.json"), json!({"room": now.0, "term": now.1, "limit": self.limit, "salt": lock::hex(&self.link.salt)}).to_string()));
+        if let Err(e) = r { crate::log!("Không ghi được mã phòng: {e}"); return }
+        if self.role == Role::Host { self.saved_limit = self.limit }
         self.noted = now;
     }
     /// Phiên này thật sự vào phòng (không chỉ hỏi thăm)
@@ -1157,7 +1201,7 @@ impl Hub {
         self.crew.term = mesh::joined_term(self.crew.term);
     }
     fn members(&self) -> impl Iterator<Item = (&u16, &Session)> {
-        self.sessions.iter().filter(|(_, s)| s.joined > 0 && (s.known || self.lock.is_none()))
+        self.sessions.iter().filter(|(_, s)| s.joined > 0 && self.admitted(s))
     }
     /// Cập nhật danh sách máy giữ phòng tiếp: ai vào trước đứng trước
     fn count_crew(&mut self) -> u64 {
@@ -1210,7 +1254,9 @@ impl Hub {
         let shared = self.shared.take().unwrap_or_default();
         // Các trang đã đồng bộ giờ nằm ngay trên máy chủ.
         self.link.pending.retain(|id| !shared.contains(id));
+        let limit = self.limit;
         self.set_role(Role::Host, "starting");
+        self.limit = limit;
         self.shared = Some(shared);
         self.link.salt = salt;
         self.lock_room(&pw);
@@ -1314,6 +1360,7 @@ impl Hub {
         self.out.clear();
         self.inbox.clear();
         self.link.sid = 1 + (uuid::Uuid::new_v4().as_u128() % 0xfffd) as u16;
+        self.full = None;
         self.link.up = true;
         self.link.connected = false;
         self.files.cut();
@@ -1437,6 +1484,19 @@ impl Hub {
                     "hello" => self.on_hello(&m),
                     // có khoá tức là thư này đã giải mã được (xem unseal_link): chủ phòng thật, biết mật khẩu
                     "in" if self.out.key.is_some() => self.enter(),
+                    "denied" if m["reason"] == "full" => {
+                        if !self.link.connected {
+                            if !self.crew.room.is_empty() && m["room"] != self.crew.room {
+                                self.link.over = Some("Phòng này không phải phòng cũ");
+                                return;
+                            }
+                            if let Some(limit) = capacity(&m["limit"]) {
+                                self.full = Some(limit);
+                                self.link.locked = "";
+                                self.link.over = Some("full");
+                            }
+                        }
+                    }
                     "denied" if self.link.connected || self.out.key.is_none() || self.link.salt.is_empty() => {}
                     "denied" if self.lost.is_some() && !self.crew.heirs.is_empty() => self.link.over = Some("Phòng này không nhận mật khẩu cũ"), // giữ mật khẩu, tìm tiếp
                     "denied" => {
@@ -1765,9 +1825,7 @@ impl Hub {
         if self.role == Role::Client {
             self.link_down();
         }
-        for sid in self.sessions.keys().copied().collect::<Vec<_>>() {
-            self.drop_session(sid);
-        }
+        self.disconnect_all();
         self.out.clear();
         self.files.cut();
         self.inbox.clear();
@@ -1784,8 +1842,12 @@ impl Hub {
         self.noted = Default::default();
         self.lock = None;
         self.out.key = None;
+        let last = self.speed.last;
         self.speed = Speed::default();
+        self.speed.last = last;
         self.gap = self.base_gap;
+        self.full = None;
+        self.limit = self.saved_limit;
         self.role = role;
         self.ble = ble;
         self.error = None;
@@ -1798,6 +1860,9 @@ impl Hub {
         let quiet = self.speed.busy(); // đang đo thì đừng báo là đang gửi ảnh
         json!({
             "role": match self.role { Role::None => "none", Role::Host => "host", Role::Client => "client" },
+            "limit": self.limit, "maxPeople": MAX_PEOPLE, "minPeople": MIN_PEOPLE, "full": self.full,
+            "machine": self.me.id, "via": self.link.connected.then_some(&self.crew.host.id),
+            "people": self.people(false), "connections": self.sessions.len() + usize::from(self.link.up),
             "ble": self.ble, "error": self.error, "room": self.peer_name, "peers": self.members().count(),
             "connected": self.link.connected, "locked": self.link.locked, "lock": self.out.key.is_some(),
             "moved": (self.moved.n > 0).then(|| json!({"n": self.moved.n, "from": self.moved.from, "to": self.moved.to, "how": self.moved.how})),
@@ -1805,6 +1870,7 @@ impl Hub {
             "rx": p(self.inbox.progress().filter(|_| !quiet)),
             "speed": speed, "measure": measure, "chunk": if self.role == Role::Client { self.link.chunk } else { 0 },
             "limitedHost": self.role == Role::Host && self.shared.is_some(),
+            "saveError": self.rooms.values().any(|r| r.save_failed || !r.savable),
             "backupError": self.rooms.values().any(|r| r.backup_pending),
             "fileError": self.files.write_failed, "files": self.files.status(), "fileRate": self.files.rate(),
         })
@@ -1900,6 +1966,82 @@ mod tests {
     fn join(h: &mut Hub) {
         h.set_role(Role::Client, "starting");
         h.link_up(Some(247));
+    }
+
+    #[test]
+    fn capacity_at_default_limit_and_after_disconnect() {
+        let mut h = opened("CHU", "");
+        for sid in 1..24 {
+            let mut out = Outbox::default();
+            out.push_plain(sid, br#"{"t":"hello"}"#.to_vec());
+            out.push_plain(sid, br#"{"t":"heirq","joined":true}"#.to_vec());
+            while let Some(c) = out.next_chunk(20) { h.peer_chunk(&sid.to_string(), 23, &c) }
+        }
+        assert_eq!(h.status()["people"], 24);
+        assert_eq!(h.status()["connections"], 23);
+        let mut b = hub("B");
+        join(&mut b);
+        b.link.sid = 24;
+        b.out.clear();
+        b.greet();
+        air(&mut h, &mut [&mut b], |_| false);
+        assert_eq!(b.full, Some(24));
+        assert_eq!(h.peers(), 23);
+        h.disconnected_peer("2");
+        assert_eq!(h.status()["people"], 23);
+        h.disconnect_all();
+        assert_eq!(h.status()["connections"], 0);
+        assert_eq!(h.status()["people"], 1);
+    }
+
+    #[test]
+    fn waiting_for_password_is_not_a_member() {
+        let mut h = hub("CHU");
+        h.set_role(Role::Host, "on");
+        h.limit = 2;
+        h.open_room("secret");
+        let mut b = hub("B");
+        join(&mut b);
+        air(&mut h, &mut [&mut b], |_| false);
+        assert_eq!(h.status()["people"], 1);
+        assert_eq!(h.status()["connections"], 1);
+        let mut a = joins("A", &mut h, "secret");
+        b.unlock("secret");
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!(b.full, Some(2));
+        assert!(a.link.connected);
+        assert_eq!(h.status()["connections"], 1);
+        assert_eq!(h.status()["people"], 2);
+        assert_eq!(Hub::new(h.dir.clone(), "CHU".into()).unwrap().limit, 2);
+    }
+
+    #[test]
+    fn capacity_includes_host_and_refuses_before_password() {
+        assert_eq!(capacity(&json!(1)), None);
+        assert_eq!(capacity(&json!(25)), None);
+        assert_eq!(capacity(&json!(2.5)), None);
+        let mut h = hub("CHU");
+        h.set_role(Role::Host, "on");
+        assert_eq!(h.limit, 24);
+        h.limit = 2;
+        h.open_room("secret");
+        let mut a = joins("A", &mut h, "secret");
+        assert_eq!(a.limit, 2);
+        assert_eq!(h.status()["people"], 2);
+        let mut b = hub("B");
+        join(&mut b);
+        air(&mut h, &mut [&mut a, &mut b], |_| false);
+        assert_eq!(b.full, Some(2));
+        assert_eq!(b.link_over(), Some("full"));
+        assert!(b.link.salt.is_empty() && !b.link.connected && a.link.connected);
+        assert_eq!(h.peers(), 1);
+        forged(&mut a, json!({"t":"denied","reason":"full","limit":2}));
+        assert!(a.full.is_none() && a.link.connected);
+        h.drop_session(a.link.sid);
+        join(&mut b);
+        air(&mut h, &mut [&mut b], |_| false);
+        assert!(b.full.is_none());
+        assert_eq!(b.link.locked, "need");
     }
 
     #[test]
@@ -2301,6 +2443,7 @@ mod tests {
     #[test]
     fn heir_takes_over_and_the_old_host_yields() {
         let mut h = opened("CHU", "mật khẩu");
+        h.limit = 3;
         let (mut a, mut b) = (joins("A", &mut h, "mật khẩu"), joins("B", &mut h, "mật khẩu"));
         let (ua, ub) = (ui(&mut a, "r"), ui(&mut b, "r"));
         h.tick(1);
@@ -2316,6 +2459,7 @@ mod tests {
         a.lead();
         a.ble = "on";
         a.tick(1);
+        assert_eq!(a.limit, 3);
         assert_eq!((a.status()["role"].as_str(), a.status()["moved"]["how"].as_str()), (Some("host"), Some("me")));
         // B ghé nhầm phòng người khác trùng tên: không vào, không mất mật khẩu
         let mut z = opened("A", "mật khẩu");
@@ -2524,10 +2668,12 @@ mod tests {
         typed(&mut h, "r", &a, "thử lại");
         typed(&mut h, "other", &b, "đã lưu");
         assert!(!h.save_all());
+        assert_eq!(h.status()["saveError"], true);
         assert!(h.rooms["r"].dirty && !h.rooms["other"].dirty);
         assert!(h.file("other").exists());
         std::fs::remove_dir(&tmp).unwrap();
         assert!(h.save_all());
+        assert_eq!(h.status()["saveError"], false);
         let mut again = Hub::new(h.dir.clone(), "CHU".into()).unwrap();
         assert_eq!(text(&mut again, "r"), "thử lại");
     }

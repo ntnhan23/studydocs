@@ -40,6 +40,9 @@ pub fn chunk_for(mtu: usize) -> usize {
         n => n.max(20),
     }
 }
+pub fn is_first(c: &[u8]) -> bool {
+    c.get(4).is_some_and(|b| b & FIRST != 0)
+}
 /// Mẩu của làn nặng: mất thì xin bù được, tới lệch thứ tự cũng không sao
 pub fn is_bulk(c: &[u8]) -> bool {
     c.len() > HEAD && c[4] & BULK != 0
@@ -104,6 +107,7 @@ pub fn sync_msg(kind: u64, payload: &[u8]) -> Vec<u8> {
 
 // ---------- Hàng đợi gửi ----------
 struct Item {
+    small_mtu: bool,
     speed: Option<u32>,
     id: u16,
     room: u16,
@@ -193,11 +197,18 @@ impl Outbox {
                 }
             }
         }
-        self.items.push_back(Item { speed: None, id, room, msg, plain: false, bulk: None, preparing: None, pos: 0 });
+        self.items.push_back(Item { small_mtu: false, speed: None, id, room, msg, plain: false, bulk: None, preparing: None, pos: 0 });
+    }
+    // Chưa biết MTU của máy bị từ chối. Giới hạn cả hàng chờ khi nhiều máy cùng gọi.
+    pub fn refuse(&mut self, id: u16, msg: Vec<u8>) {
+        if self.items.iter().filter(|it| it.small_mtu).count() < 32 && !self.items.iter().any(|it| it.id == id) {
+            self.push_plain(id, msg);
+            if let Some(it) = self.items.back_mut() { it.small_mtu = true }
+        }
     }
     /// Lời bắt tay, gửi nguyên văn kể cả khi phòng có khoá
     pub fn push_plain(&mut self, id: u16, msg: Vec<u8>) {
-        self.items.push_back(Item { speed: None, id, room: 0, msg, plain: true, bulk: None, preparing: None, pos: 0 });
+        self.items.push_back(Item { small_mtu: false, speed: None, id, room: 0, msg, plain: true, bulk: None, preparing: None, pos: 0 });
     }
 
     /// Đang có hàng nặng riêng cho máy này trong phòng này (đừng gửi lặp lại khi nó hỏi đồng bộ lần nữa)
@@ -222,7 +233,7 @@ impl Outbox {
         *self = Self { key: self.key.take(), ..Self::default() };
     }
     pub fn push_speed(&mut self, id: u16, run: u32, msg: Vec<u8>) {
-        self.items.push_back(Item { speed: Some(run), id, room: 0, msg, plain: false, bulk: None, preparing: None, pos: 0 });
+        self.items.push_back(Item { small_mtu: false, speed: Some(run), id, room: 0, msg, plain: false, bulk: None, preparing: None, pos: 0 });
     }
     pub fn drop_speed(&mut self, id: u16, run: u32) {
         self.items.retain(|i| i.id != id || i.speed != Some(run));
@@ -273,7 +284,7 @@ impl Outbox {
             s.retry = Some(Instant::now());
             s.budget -= cost;
             let at = self.items.iter().position(|i| s.room == FILES && i.room == FILES).unwrap_or(self.items.len());
-            self.items.insert(at, Item { speed: s.speed, id, room: s.room, msg: vec![], plain: false, bulk: Some(Bulk { mid, zip: s.zip, body: s.body.clone(), todo }), preparing: None, pos: 0 });
+            self.items.insert(at, Item { small_mtu: false, speed: s.speed, id, room: s.room, msg: vec![], plain: false, bulk: Some(Bulk { mid, zip: s.zip, body: s.body.clone(), todo }), preparing: None, pos: 0 });
         }
         true
     }
@@ -304,6 +315,7 @@ impl Outbox {
         if let Some(c) = self.repeat.take().filter(|c| c.len() <= size) { return Some(c) }
         let at = self.next_index();
         let it = self.items.get_mut(at)?;
+        let size = if it.small_mtu { CHUNK_DEFAULT } else { size };
         let mut c = Vec::with_capacity(size);
         c.extend_from_slice(&it.id.to_be_bytes());
         c.extend_from_slice(&it.room.to_be_bytes());

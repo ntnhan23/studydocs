@@ -39,13 +39,15 @@ const PAGE: &str = include_str!("../../dist/StudyDocs.html");
 const PORT: u16 = 47615;
 const USAGE: &str = "studydocs [--port N] [--data THƯ_MỤC] [--no-open] [--host]
   --host     mở phòng ngay khi chạy
-  Để kiểm thử: --debug-bus (chủ phòng giả lập), --bus ws://127.0.0.1:PORT/busdebug (khách giả lập), --bus-delay MS, --bus-drop N (mất 1/N mẩu),
+  Để kiểm thử: --debug-bus (chủ phòng giả lập), --max-people N (tính cả chủ phòng), --bus-refuse (card từ chối), --bus ws://127.0.0.1:PORT/busdebug (khách giả lập), --bus-delay MS, --bus-drop N (mất 1/N mẩu),
   --bus-rate BYTE/GIÂY (băng thông của sóng), --bus-rtt MS (chờ thêm cho mỗi lần ghi có phản hồi), --bus-mtu N (MTU giả, mẩu dài hơn bị cắt cụt như Windows)
   Nhiều máy đều có thể giữ phòng: --debug-bus --peers ws://127.0.0.1:P1/busdebug,ws://... (các máy khác), --bus-mute (card không phát được)";
 
 pub struct Config {
     pub port: u16,
     pub debug_bus: bool,
+    pub bus_refuse: bool,
+    pub test_limit: Option<usize>,
     pub bus: Option<String>,
     pub bus_delay: Duration,
     pub bus_drop: usize,
@@ -65,15 +67,43 @@ impl Config {
 static LOG: OnceLock<(Mutex<std::fs::File>, Instant)> = OnceLock::new();
 // Giữ khoá đến khi tiến trình kết thúc
 static DATA_LOCK: OnceLock<std::fs::File> = OnceLock::new();
-pub fn write_log(line: std::fmt::Arguments) {
+// Nhật ký chia sẻ chỉ nhận phần cố định của mẫu, tuyệt đối không đưa đối số vào.
+static RECENT: Mutex<std::collections::VecDeque<String>> = Mutex::new(std::collections::VecDeque::new());
+fn remember(recent: &mut std::collections::VecDeque<String>, template: &'static str, elapsed: Duration) {
+    let event = template.split(['{', '\n']).next().unwrap_or("").trim_end_matches([' ', ':']);
+    if event.is_empty() { return }
+    if recent.len() >= 32 { recent.pop_front(); }
+    recent.push_back(format!("[{:.1}s] {event}", elapsed.as_secs_f32()));
+}
+pub fn write_log(template: &'static str, line: std::fmt::Arguments) {
     use std::io::Write;
+    static START: OnceLock<Instant> = OnceLock::new();
+    let elapsed = START.get_or_init(Instant::now).elapsed();
+    remember(&mut RECENT.lock().unwrap_or_else(|e| e.into_inner()), template, elapsed);
     let _ = writeln!(std::io::stdout(), "{line}");
     if let Some((f, t0)) = LOG.get() {
         let _ = writeln!(f.lock().unwrap_or_else(|e| e.into_inner()), "[{:>8.1}s] {line}", t0.elapsed().as_secs_f32());
     }
 }
+#[test]
+fn shared_log_keeps_only_recent_static_labels() {
+    let mut events = Default::default();
+    for i in 0..40 {
+        remember(&mut events, "Không lưu được {path}: {error}", Duration::from_secs(i));
+    }
+    remember(&mut events, "{password}", Duration::ZERO);
+    remember(&mut events, "Bluetooth: {}\n{document}", Duration::from_secs(40));
+    assert_eq!(events.len(), 32);
+    assert_eq!(events[0], "[9.0s] Không lưu được");
+    assert_eq!(events[31], "[40.0s] Bluetooth");
+}
 #[macro_export]
-macro_rules! log { ($($a:tt)*) => { $crate::write_log(format_args!($($a)*)) } }
+macro_rules! log { ($fmt:literal $($a:tt)*) => { $crate::write_log($fmt, format_args!($fmt $($a)*)) } }
+
+async fn diagnostics() -> Json<Value> {
+    let recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    Json(json!({"os": std::env::consts::OS, "events": *recent}))
+}
 
 type Task = (watch::Sender<bool>, JoinHandle<()>, uuid::Uuid);
 pub struct App {
@@ -260,7 +290,11 @@ async fn clean_files(app: Arc<App>, data: PathBuf) {
 }
 /// Mở phòng: {"password": "..."}; bỏ trống = ai ở gần cũng vào được
 async fn host(State(app): Ctx, Json(b): Json<Value>) -> Response {
-    ble::become_host(&app, b["password"].as_str().unwrap_or("")).await;
+    let limit = hub::capacity(&b["limit"]);
+    if b.get("limit").is_some() && limit.is_none() {
+        return reply(Err("Số người không hợp lệ".into()));
+    }
+    ble::become_host(&app, b["password"].as_str().unwrap_or(""), limit).await;
     reply(Ok(json!({"ok": true})))
 }
 async fn scan(State(app): Ctx) -> Response {
@@ -347,7 +381,7 @@ async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
     // nhiều máy cùng giữ phòng được: máy đang không phát thì coi như không có trên sóng
     let many = !app.cfg.peers.is_empty();
     let on_air = |app: &App| { let h = app.hub(); h.role == Role::Host && h.ble == "on" };
-    if many && !on_air(&app) { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
+    if app.cfg.bus_refuse || (many && !on_air(&app)) { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
     up.on_upgrade(move |mut ws| async move {
         let peer = uuid::Uuid::new_v4().to_string();
         let mut rx = app.bus.subscribe();
@@ -373,6 +407,7 @@ async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
                 }
             }
         }
+        app.hub().disconnected_peer(&peer);
     })
 }
 
@@ -441,7 +476,7 @@ struct Args {
 fn main() {
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).map(PathBuf::from).unwrap_or_default();
     let mut a = Args {
-        cfg: Config { port: 0, debug_bus: false, bus: None, bus_delay: Duration::from_millis(5), bus_drop: 0, bus_rate: 0, bus_rtt: Duration::ZERO, bus_mtu: None, peers: vec![], bus_mute: false },
+        cfg: Config { port: 0, debug_bus: false, bus_refuse: false, test_limit: None, bus: None, bus_delay: Duration::from_millis(5), bus_drop: 0, bus_rate: 0, bus_rtt: Duration::ZERO, bus_mtu: None, peers: vec![], bus_mute: false },
         data: home.join("StudyDocs"), open: true, host: false, port: None,
     };
     let mut args = std::env::args().skip(1);
@@ -452,6 +487,11 @@ fn main() {
             "--data" => a.data = val().into(),
             "--no-open" => a.open = false,
             "--host" => a.host = true,
+            "--bus-refuse" => a.cfg.bus_refuse = true,
+            "--max-people" => {
+                a.cfg.test_limit = val().parse::<usize>().ok().and_then(|n| hub::capacity(&json!(n)));
+                if a.cfg.test_limit.is_none() { eprintln!("{USAGE}"); return }
+            }
             "--debug-bus" => a.cfg.debug_bus = true,
             "--bus" => a.cfg.bus = Some(val()),
             "--peers" => a.cfg.peers = val().split(',').filter(|u| !u.is_empty()).map(String::from).collect(),
@@ -464,6 +504,7 @@ fn main() {
             _ => { println!("{USAGE}"); return }
         }
     }
+    if !a.cfg.debug_bus && (a.cfg.bus_refuse || a.cfg.test_limit.is_some()) { eprintln!("{USAGE}"); return }
     let (open, profile) = (a.open, a.data.join(".app").join("webview"));
     let rt = tokio::runtime::Runtime::new().expect("không tạo được runtime");
     // Bluetooth luôn chạy ở luồng phụ: luồng chính dành cho cửa sổ
@@ -561,7 +602,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
 
     let router = Router::new()
         .route("/", get(|| async { Html(PAGE) }))
-        .route("/api/info", get(info)).route("/api/docs", get(docs)).route("/api/docs/{id}", delete(del))
+        .route("/api/diagnostics", get(diagnostics)).route("/api/info", get(info)).route("/api/docs", get(docs)).route("/api/docs/{id}", delete(del))
         .route("/api/docs/{id}/meta", post(set_meta))
         .route("/api/docs/{id}/history", get(versions).post(mark_version)).route("/api/docs/{id}/history/{at}", get(version)).route("/api/search", get(search))
         .route("/api/files", post(put_file).layer(DefaultBodyLimit::max(files::MAX as usize + 1024))).route("/api/files/{hash}", get(get_file))
@@ -586,7 +627,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
             if alone.elapsed() > Duration::from_secs(15) { b.quit.notify_one(); return }
         }
     });
-    if host_now { let b = app.clone(); tokio::spawn(async move { ble::become_host(&b, "").await }); }
+    if host_now { let b = app.clone(); tokio::spawn(async move { ble::become_host(&b, "", b.cfg.test_limit).await }); }
     Some((app, url))
 }
 

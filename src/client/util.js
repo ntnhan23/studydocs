@@ -30,7 +30,9 @@ export function dialog ({ title, text = '', fields = [], ok = t('Xong'), cancel 
   return new Promise((resolve) => {
     const d = document.createElement('dialog')
     d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}
-      ${fields.map((f) => `<label>${esc(f.label)}<input name="${f.name}" value="${esc(f.value || '')}" autocomplete="off" spellcheck="false"${f.list ? ` list="dl-${f.name}"` : ''}></label>${f.list ? `<datalist id="dl-${f.name}">${f.list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`).join('')}
+      ${fields.map((f) => f.options
+        ? `<label>${esc(f.label)}<select name="${f.name}">${f.options.map((v) => `<option${v === f.value ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`
+        : `<label>${esc(f.label)}<input name="${f.name}" value="${esc(f.value || '')}" autocomplete="off" spellcheck="false"${f.list ? ` list="dl-${f.name}"` : ''}></label>${f.list ? `<datalist id="dl-${f.name}">${f.list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`).join('')}
       <div class="dialog-actions">${cancel ? `<button type="button" class="btn" data-cancel>${esc(cancel)}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" value="ok"${danger ? ' type="button" data-hold' : ''}>${esc(ok)}</button></div></form>`
     document.body.append(d)
     let result = null

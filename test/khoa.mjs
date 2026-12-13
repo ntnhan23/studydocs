@@ -22,4 +22,12 @@ await b.evaluate(() => { location.hash = '#/all' }); await b.waitForTimeout(1500
 for (const p of [b, c]) { await p.waitForTimeout(1100); await unlock(p, 'lớp 12 chuyên Lý'.normalize('NFD')); await text(p, 'Đã vào phòng', 'đúng mật khẩu thì vào'); assert.ok(await p.isVisible('#room-lock')) }
 for (const p of [b, c]) { await p.evaluate(() => { location.hash = '#/all' }); await p.click('.doc a:has-text("Trang riêng")'); await p.waitForFunction(() => document.querySelector('.prose')?.textContent.includes('bí mật nhóm'), null, { timeout: 30000 }) } ok('đọc được trang qua đường mã hoá')
 await c.click('.prose'); await c.keyboard.press('Control+End'); await c.keyboard.type(' và Chi'); await b.waitForFunction(() => document.querySelector('.prose').textContent.includes('và Chi'), null, { timeout: 30000 }); ok('C gõ, B thấy')
+await b.evaluate(() => { location.hash = '#/room' })
+await b.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedLog = text } } }))
+await b.click('[data-a=copy-log]')
+await b.waitForFunction(() => !!window.copiedLog)
+const report = await b.evaluate(() => window.copiedLog)
+assert.match(report, /StudyDocs \d+.*\nrole=client id=[0-9a-f]+ via=host [0-9a-f]+\nBLE=1/)
+assert.doesNotMatch(report.normalize('NFC'), /Trang riêng|bí mật nhóm|lớp 12 chuyên Lý|đoán bừa|[0-9a-f]{32,}/i)
+ok('nhật ký có đường nối, không có tài liệu, mật khẩu, muối hoặc khoá')
 assert.deepEqual(errors, []); await br.close()

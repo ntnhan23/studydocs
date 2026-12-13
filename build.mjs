@@ -3,6 +3,7 @@
 import { build } from 'esbuild'
 import fs from 'node:fs'
 import zlib from 'node:zlib'
+import { spawnSync } from 'node:child_process'
 
 const fontDir = 'node_modules/@fontsource/be-vietnam-pro/files/'
 const VI = 'U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB'
@@ -74,7 +75,10 @@ const pdf = zlib.deflateRawSync(JSON.stringify({
 }), { level: 9 }).toString('base64')
 if (lazy !== 1) throw new Error('pdf.js đổi cách viết mã, xem lại build.mjs')
 
-const r = await build({ entryPoints: ['src/client/app.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false, legalComments: 'none', charset: 'utf8', loader: { '.svg': 'text' } })
+const version = fs.readFileSync('core/Cargo.toml', 'utf8').match(/^version\s*=\s*"([^"]+)"/m)[1]
+const commit = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', windowsHide: true }).stdout?.trim()
+const release = version + (/^[0-9a-f]+$/.test(commit) ? ' (' + commit + ')' : '')
+const r = await build({ define: { STUDYDOCS_VERSION: JSON.stringify(release) }, entryPoints: ['src/client/app.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false, legalComments: 'none', charset: 'utf8', loader: { '.svg': 'text' } })
 const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
 // dùng hàm thay thế để ký tự $ trong mã không bị hiểu là mẫu
 const html = fs.readFileSync('src/client/index.html', 'utf8').replace('/*ICON*/', () => encodeURIComponent(fs.readFileSync('packaging/logo/vo-nho.svg', 'utf8').trim())).replace('/*CSS*/', () => css).replace('/*BOARD*/', () => pack).replace('/*PDF*/', () => pdf).replace('/*JS*/', () => js)

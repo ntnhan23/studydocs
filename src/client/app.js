@@ -28,10 +28,11 @@ export function roomState (s) {
   if (s.role === 'host') {
     if (s.ble === 'starting') return { cls: '', short: t('đang bật'), text: t('Đang bật Bluetooth...') }
     if (s.ble === 'error') return { cls: 'bad', short: t('không phát được'), text: t(s.error || t('Không phát được Bluetooth.')) }
-    return s.peers ? { cls: 'ok', short: t('{n} bạn trong phòng', { n: s.peers }), text: t('{n} máy đang trong phòng', { n: s.peers }) }
-      : { cls: 'ok', short: t('chờ bạn vào'), text: t('Phòng đã mở, chờ máy khác vào') }
+    const count = t('{x}/{y} người', { x: s.people, y: s.limit })
+    return { cls: 'ok', short: count, text: s.peers ? count : t('Phòng đã mở, chờ máy khác vào') + ' (' + count + ')' }
   }
   if (s.role === 'client') {
+    if (s.full) return { cls: 'bad', short: t('Phòng đã đầy'), text: t('Phòng đã đầy ({y}/{y} người). Nhờ ai đó rời phòng hoặc mở phòng khác.', { y: s.full }) }
     const n = lib.people().length
     if (s.connected) return { cls: 'ok', short: n ? t('{n} bạn trong phòng', { n }) : t('đã vào phòng'), text: t('Đã vào phòng của {name}', { name: s.room || t('chủ phòng') }) }
     if (s.pickHost) return { cls: 'bad', short: t('Chọn máy giữ phòng'), text: s.wrongRoom ? t('Máy đã chọn không giữ phòng cũ. Hãy chọn lại.') : t('Vào Phòng học và bấm “Chọn máy giữ phòng” để nối lại qua Bluetooth.') }
@@ -123,6 +124,7 @@ function openSettings () {
     <label>${t('Ngôn ngữ')}<select id="lang"><option value="vi" lang="vi">Tiếng Việt</option><option value="en" lang="en">English</option></select></label>
     <div class="switches">${row('theme', t('Chế độ tối'), prefs.theme === 'dark')}${row('motion-switch', t('Hiệu ứng chuyển động'), prefs.motion)}${row('pill-switch', t('Hiện trạng thái Bluetooth ở Tổng quan'), prefs.pill)}</div>
     <p><span id="set-room" role="status"></span></p>
+    <div class="switches">${row('status-switch', t('Hiện trạng thái lưu và ghi chung'), prefs.status)}${row('avatars-switch', t('Hiện hình đại diện người đang ở trong trang'), prefs.avatars)}</div>
     <h3>${t('Con trỏ của người khác')}</h3><div class="switches" id="my-carets"></div>
     <div class="dialog-actions"><button class="btn primary">${t('Xong')}</button></div></form>`
   document.body.append(d); drawPill()
@@ -130,6 +132,7 @@ function openSettings () {
   $d('#lang').value = prefs.lang
   $d('#my-name').oninput = (e) => saveUser(e.target.value)
   $d('#lang').onchange = (e) => { prefs.setLang(e.target.value); d.close(); d.remove(); route(); openSettings(); $('#lang').focus() }
+  for (const key of ['status', 'avatars']) $d('#' + key + '-switch').onchange = (e) => prefs.showOnPage(key, e.target.checked)
   $d('#theme').onchange = () => crossfade(() => prefs.toggleTheme())
   $d('#motion-switch').onchange = (e) => setMotion(e.target.checked)
   $d('#pill-switch').onchange = (e) => { prefs.showPill(e.target.checked); drawPill() }
@@ -327,12 +330,45 @@ function renderReview () {
 // =====================================================================
 // PHÒNG HỌC
 // =====================================================================
+// Không chép tên, lỗi thô hay toàn bộ trạng thái. Mã máy ngẫu nhiên chỉ dùng trong lần chạy này.
+async function copyLog () {
+  const s = net.status
+  const { os, events } = net.mode === 'ws' ? await (await fetch('/api/diagnostics')).json()
+    : { os: /Windows|Android|iPhone|Mac|Linux/.exec(navigator.userAgent)?.[0] || '?', events: s.events || [] }
+  const id = (x) => typeof x === 'string' && /^[0-9a-f]{16}$/i.test(x) ? x : '-'
+  const v = s.speed
+  const lines = [
+    'StudyDocs ' + STUDYDOCS_VERSION + ' / ' + os,
+    'role=' + s.role + ' id=' + id(s.machine) + ' via=' + (s.connected ? 'host ' + id(s.via) : '-'),
+    'BLE=' + (s.connections ?? 0) + (s.role === 'host' ? ' people=' + s.people + '/' + s.limit : ''),
+    'speed=' + (v ? `up ${v.up} B/s, down ${v.down} B/s, ping ${v.ping} ms` : '-'),
+    ...events
+  ]
+  if (s.ble === 'error') lines.push('Bluetooth error')
+  if (s.full) lines.push('full ' + s.full + '/' + s.full)
+  if (s.saveError || s.fileError || s.backupError) lines.push('save error')
+  if (s.measure?.state === 'error') lines.push('speed test failed')
+  if (s.locked === 'wrong') lines.push('authentication failed')
+  if (s.role === 'client' && !s.connected && !s.full) lines.push('disconnected')
+  const text = lines.join('\n')
+  try { await navigator.clipboard.writeText(text) } catch {
+    const box = document.createElement('textarea')
+    box.value = text
+    document.body.append(box)
+    try {
+      box.select()
+      if (!document.execCommand('copy')) throw new Error(t('Không sao chép được nhật ký'))
+    } finally { box.remove() }
+  }
+}
+
 function renderRoom () {
   document.title = t('Phòng học') + ' | StudyDocs'
   view().className = 'page-room'
   view().innerHTML = `<div class="wrap narrow"><h1>${t('Phòng học')}</h1>
     <div class="two">
-      <section class="card pad"><h2>${t('Kết nối')}</h2><p id="room" role="status"></p><p class="locked" id="room-lock" hidden>${icon('lock', 18)}<span>${t('Có mật khẩu, dữ liệu trên sóng được mã hoá.')}</span></p><div class="row" id="room-actions"></div><div id="scan" class="scan" hidden></div>
+      <section class="card pad"><h2>${t('Kết nối')}</h2><p id="room" role="status"></p><p id="connections" hidden></p><p class="locked" id="room-lock" hidden>${icon('lock', 18)}<span>${t('Có mật khẩu, dữ liệu trên sóng được mã hoá.')}</span></p><div class="row" id="room-actions"></div><div id="scan" class="scan" hidden></div>
+      <p><button class="btn" data-a="copy-log">${t('Sao chép nhật ký')}</button> <span id="copied" role="status"></span></p>
         <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.')}</p></section>
       <section class="card pad"><h2>${t('Trong phòng')}</h2><ul id="people-list" class="folk"></ul></section>
     </div><section class="card pad speed" id="speed" hidden></section></div>`
@@ -376,6 +412,8 @@ function renderRoom () {
   let lastKey = ''; let lastCls = ''
   const draw = () => {
     const s = net.status; const st = roomState(s); const people = lib.people()
+    $('#connections').hidden = s.role !== 'host'
+    if (s.role === 'host') $('#connections').textContent = s.connections === 1 && prefs.lang === 'en' ? t('Đang giữ một kết nối Bluetooth') : t('Đang giữ {n} kết nối Bluetooth', { n: s.connections })
     $('#room').textContent = s.limitedHost ? st.text + ' ' + t('Máy này chỉ chia sẻ các trang đã đồng bộ trong phòng. Để chia sẻ thêm, hãy đóng rồi tự tạo phòng.') : st.text; $('#room').className = 'room-state ' + st.cls
     if (s.role === 'host' && s.ble === 'starting') { scanBox.hidden = false; if (!scanBox.querySelector('.waves')) scanBox.innerHTML = WAVES } else if (s.role === 'host') scanBox.hidden = true
     if (st.cls === 'bad' && lastCls && lastCls !== 'bad') shake($('#room')); lastCls = st.cls || 'none'
@@ -402,10 +440,18 @@ function renderRoom () {
   view().onclick = async (e) => {
     const b = e.target.closest('[data-a]'); if (!b) return
     const a = b.dataset.a
+    if (a === 'copy-log') return run(b, t('Đang sao chép...'), async () => {
+      const note = $('#copied')
+      note.textContent = ''
+      await copyLog()
+      note.textContent = t('Đã sao chép nhật ký')
+    })
     if (a !== 'leave' && !user.name && !await askName()) return
     if (a === 'host') {
-      const r = await dialog({ title: t('Tạo phòng'), text: t('Đặt mật khẩu thì chỉ bạn nào biết mới vào được, và dữ liệu trên sóng được mã hoá. Nên dài từ 8 ký tự. Bỏ trống thì ai ở gần cũng vào được.'), fields: [{ name: 'password', label: t('Mật khẩu phòng (không bắt buộc)') }], ok: t('Tạo phòng') })
-      if (r) run(b, t('Đang mở...'), () => net.host(r.password))
+      const { limit, minPeople, maxPeople } = net.status
+      const options = Array.from({ length: maxPeople - minPeople + 1 }, (_, i) => i + minPeople)
+      const r = await dialog({ title: t('Tạo phòng'), text: t('Đặt mật khẩu thì chỉ bạn nào biết mới vào được, và dữ liệu trên sóng được mã hoá. Nên dài từ 8 ký tự. Bỏ trống thì ai ở gần cũng vào được.'), fields: [{ name: 'password', label: t('Mật khẩu phòng (không bắt buộc)') }, { name: 'limit', label: t('Số người tối đa (kể cả bạn)'), value: limit, options }], ok: t('Tạo phòng') })
+      if (r) run(b, t('Đang mở...'), () => net.host(r.password, Number(r.limit)))
     }
     if (a === 'scan') doScan(b)
     if (a === 'ble') run(b, t('Đang vào...'), () => net.bleConnect())

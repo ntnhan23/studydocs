@@ -195,6 +195,7 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 .crumb { margin: 0 auto 0 0; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-soft); }
 .crumb a { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--ink); font-weight: 600; text-decoration: none; } .crumb a:hover { text-decoration: underline; }
 .crumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-status=off] #status:not(.bad), [data-avatars=off] #people { display: none; }
 .status { font-size: 13.5px; color: var(--text-soft); min-width: 0; } .status.bad { color: var(--red); font-weight: 600; }
 .transfer { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; white-space: nowrap; }
 progress { appearance: none; width: 96px; height: 12px; border: 1.5px solid var(--ink); border-radius: 6px 5px 7px 4px; overflow: hidden; background: var(--surface); }

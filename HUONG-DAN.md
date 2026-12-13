@@ -2,6 +2,28 @@
 
 StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối với nhau bằng Bluetooth, không cần wifi, mạng LAN hay dây cáp.
 
+## Chạy thử tối nay
+
+1. Chép cùng một bản StudyDocs cho từng máy, đúng hệ điều hành. Bật Bluetooth, ngồi gần nhau và chỉ dùng tài liệu thử.
+2. Trên Mac, mở **Phòng học → Tạo phòng**. Chọn trần từ 2 đến 24 người, kể cả chủ phòng. Để mặc định 24 khi đo sức chứa của card. Tạo một trang thử.
+3. Cho từng máy bấm **Vào phòng**, chọn Mac và nhập mật khẩu nếu có. Chờ số người trên Mac tăng rồi mới thêm máy tiếp theo.
+4. Mở cùng trang, mỗi người gõ một dòng và kiểm tra các máy khác đều thấy. Một khách vào **Phòng học → Đo tốc độ**. Ghi tốc độ lên, xuống và độ trễ.
+5. Cho các khách rời phòng, đóng rồi mở lại phòng trên Mac. Vào lại, kiểm tra các dòng cũ rồi thêm dần từng người. Sau mỗi lượt, thử gõ và đo lại.
+6. Ghi số người tối đa vẫn gõ được, số kết nối Bluetooth Mac đang giữ và số đo tương ứng. Khi lỗi, ghi giờ, bấm **Sao chép nhật ký** trên cả hai máy và dán vào ghi chú thử nghiệm trước khi tắt app.
+
+**Xử lý nhanh.** Trên Mac, kiểm tra quyền Bluetooth của StudyDocs rồi mở lại app. Trên Windows, bật Bluetooth, tắt chế độ máy bay và thử Edge nếu cửa sổ app không mở. Trên Linux, kiểm tra BlueZ đang chạy và đã cài WebKitGTK 4.1. Nếu phòng đầy, nhờ một người rời phòng. Nếu card từ chối trước trần, đưa máy lại gần rồi thử giảm một kết nối.
+
+## Tonight's test run
+
+1. Copy the same release for each operating system. Turn on Bluetooth, sit close together and use test documents only.
+2. On the Mac, create a room. The limit includes the host. Leave it at 24 to test the adapter. Create a test page.
+3. Join one computer at a time. Select the Mac, enter the password if needed and wait for the Mac's people count to increase.
+4. Each person types one line on the same page. Check that everyone sees every line. Have one guest run the speed test in the room view. Record upload, download and latency.
+5. Have guests leave, then close and reopen the room on the Mac. Rejoin, check the earlier lines and add people one by one. Repeat typing and speed checks after each addition.
+6. Record the largest working group, the Mac's Bluetooth connection count and the speed results. On failure, note the time and use **Copy log** on both computers. Paste each report into your test notes before quitting.
+
+**Quick fixes.** On Mac, check Bluetooth permission and reopen StudyDocs. On Windows, enable Bluetooth, turn off airplane mode and try Edge if the app window fails to open. On Linux, check that BlueZ is running and WebKitGTK 4.1 is installed. If the room is full, ask someone to leave. If the adapter refuses a connection below the limit, move closer and try with one fewer connection.
+
 ## Mở app
 
 **Windows 10/11:** bấm đúp `studydocs.exe`. App có cửa sổ riêng, không cần mở Chrome. Lần đầu Windows có thể hiện "Windows protected your PC" vì app chưa mua chữ ký số: bấm **More info**, rồi **Run anyway**.
@@ -80,6 +102,7 @@ Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồ
 
 ## Giới hạn nên biết
 
+- **Trần phòng mặc định là 24 người**, kể cả chủ phòng. Card Bluetooth có thể hết chỗ sớm hơn. Số kết nối tính cả phiên đang chờ nhập mật khẩu.
 - Số máy phụ thuộc thiết bị, chưa đo trên macOS. Hãy thử trước với đúng số máy dự kiến.
 - **Chữ đi nhanh, ảnh đi chậm.** App nén mỗi ảnh xuống khoảng 120 KB. Ảnh của một bạn phải tới chủ phòng trước, rồi mới phát cho cả nhóm, nên có thể mất từ vài giây đến cả chục giây. Trong lúc đó chữ vẫn đi bình thường.
 - **Ngồi gần nhau**, tốt nhất trong vòng 10 m. Tường và thân người làm yếu sóng.

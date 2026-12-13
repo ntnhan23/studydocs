@@ -6,6 +6,21 @@ node test/nen.mjs || fail=1
 node test/tep-unit.mjs || fail=1
 echo "== ảnh, tệp và khung giữ chỗ, hai máy"
 out=$(node test/tep.mjs 4510 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
+echo "== trần phòng và card từ chối kết nối"
+EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
+pids=()
+room_test() {
+  local port=$1; shift
+  "$EXE" --port "$port" --data "$T/$port" --no-open "$@" >/dev/null &
+  pids+=($!)
+}
+room_test 4580 --host --debug-bus --max-people 3
+for i in 4581 4582 4583; do room_test "$i" --bus ws://127.0.0.1:4580/busdebug; done
+room_test 4584 --host --debug-bus --bus-refuse
+room_test 4585 --bus ws://127.0.0.1:4584/busdebug
+sleep 2
+node test/gioi-han.mjs || fail=1
+kill "${pids[@]}"; sleep 1
 run "sóng tốt" P=4350
 run "sóng chậm 30 ms mỗi mẩu" P=4360 DELAY=30
 run "mất 1/20 mẩu" P=4370 DROP=20

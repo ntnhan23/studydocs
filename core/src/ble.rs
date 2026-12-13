@@ -145,9 +145,11 @@ async fn serve(app: &Arc<App>, stop: &mut Stop) {
     loop {
         let r = if app.cfg.debug_bus { host_bus(app, stop).await } else { host_once(app, stop).await };
         let Err(e) = r else { return };
-        crate::log!("Chủ phòng: {e}");
+        crate::log!("Chủ phòng không phát được Bluetooth: {e}");
         {
             let mut h = app.hub();
+            // Khi peripheral dừng, hệ điều hành có thể không báo từng lần huỷ đăng ký.
+            h.disconnect_all();
             // máy lên thay mà không phát được: thôi, để máy sau trong danh sách
             fails = if h.ble == "on" { 0 } else { fails + 1 };
             if heir && fails >= 2 {
@@ -284,6 +286,7 @@ where
                 asked = true;
                 out.push(sid, 0, text(json!({"t": "heirq"})));
             }
+            "denied" if m["reason"] == "full" => return Err("Phòng đã đầy".into()),
             "denied" if key.is_some() && !sealed => return Err("cùng mã phòng nhưng mật khẩu khác".into()),
             "heirs" if asked && (sealed || password.is_empty()) => {
                 let other = Crew::read(&m).filter(|c| c.room == crew.room).ok_or("thư hỏng")?;
@@ -395,7 +398,9 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
                 }
                 PeripheralEvent::StateUpdate { is_powered: false } => return OFF.to_string(),
                 PeripheralEvent::CharacteristicSubscriptionUpdate { request, subscribed } => {
-                    crate::log!("Bluetooth: {} {}", request.client, if subscribed { "đã nối" } else { "đã rời" });
+                    if !subscribed { app.hub().disconnected_peer(&request.client) }
+                    if subscribed { crate::log!("Bluetooth đã nối: {}", request.client) }
+                    else { crate::log!("Bluetooth đã rời: {}", request.client) }
                 }
                 _ => {}
             }
@@ -610,7 +615,13 @@ async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready
             app.hub().link_down();
             let Err(e) = r else { return Next::Stop };
             if *stop.borrow() { return Next::Stop }
-            crate::log!("Khách: {e}");
+            if app.hub().full.is_some() {
+                crate::log!("Phòng đã đầy");
+                app.hub().ble = "off";
+                return Next::Stop;
+            }
+            crate::log!("Khách mất kết nối: {e}");
+            if e == CARD_BUSY { app.hub().error = Some(e.clone()) }
             if let Some(r) = ready.take() {
                 let _ = r.send(Err(e)); // chưa từng vào được phòng
                 return Next::Stop;
@@ -643,6 +654,12 @@ async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready
     }
 }
 
+const CARD_BUSY: &str = "Máy chủ phòng không nhận thêm kết nối Bluetooth, có thể card đã hết chỗ. Thử lại gần hơn hoặc nhờ ai đó rời phòng.";
+fn card_error(e: impl std::fmt::Display) -> String {
+    crate::log!("Bluetooth không nhận kết nối: {e}");
+    CARD_BUSY.to_owned()
+}
+
 async fn ble_once(app: &App, p: &Peripheral, stop: &mut Stop, ready: &mut Option<oneshot::Sender<Res<()>>>) -> Res<()> {
     let setup = async {
         p.connect().await?;
@@ -660,10 +677,10 @@ async fn ble_once(app: &App, p: &Peripheral, stop: &mut Stop, ready: &mut Option
     let (notes, rx): (_, Characteristic) = match r {
         Ok(Ok(v)) => v,
         e => {
-            let _ = p.disconnect().await;
+            let _ = timeout(Duration::from_secs(3), p.disconnect()).await;
             return Err(match e {
-                Ok(Err(e)) => format!("Không nối được với chủ phòng: {e}"),
-                _ => "Chủ phòng không trả lời. Lại gần hơn rồi thử lại.".into(),
+                Ok(Err(e)) => card_error(e),
+                _ => card_error("timeout (20s)"),
             });
         }
     };
@@ -732,7 +749,7 @@ async fn bus_name(url: &str) -> Res<String> {
     m.ok_or("không có tên".into())
 }
 async fn bus_once(app: &App, url: &str, stop: &mut Stop, ready: &mut Option<oneshot::Sender<Res<()>>>) -> Res<()> {
-    let (w, reader) = bus_dial(url).await?;
+    let (w, reader) = bus_dial(url).await.map_err(card_error)?;
     let w = Mutex::new(w);
     let write = |c: Vec<u8>, ack| {
         let w = &w;
@@ -810,13 +827,14 @@ pub async fn leave(app: &Arc<App>) {
     quit(app, &mut *app.task.lock().await).await;
 }
 
-pub async fn become_host(app: &Arc<App>, password: &str) {
+pub async fn become_host(app: &Arc<App>, password: &str, limit: Option<usize>) {
     let mut slot = app.task.lock().await;
     quit(app, &mut slot).await;
     {
         let mut h = app.hub();
         h.can_host = app.cfg.can_host();
         h.set_role(Role::Host, "starting");
+        if let Some(n) = limit { h.limit = n }
         h.open_room(password);
     }
     let (tx, rx) = watch::channel(false);

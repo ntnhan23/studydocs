@@ -208,11 +208,15 @@ export function renderEditor (docId, view) {
 
   // ----- Trạng thái -----
   const statusEl = $('#status')
+  let wasConnected = false
   const drawStatus = () => {
     if (ac.signal.aborted) return // đã rời trang, kết nối mới đóng xong
     const s = net.status
+    wasConnected ||= provider.wsconnected
     let cls = ''; let text = t('Đang mở...')
     if (!s.alive || (s.role === 'host' && s.ble === 'error') || (s.role === 'client' && !s.connected)) ({ cls, text } = roomState(s))
+    else if (s.saveError || s.fileError || s.backupError) { cls = 'bad'; text = t('Không lưu được tệp xuống ổ cứng') }
+    else if (!provider.wsconnected && provider.shouldConnect && (wasConnected || provider.wsUnsuccessfulReconnects > 0)) { cls = 'bad'; text = t('Đã mất kết nối với app.') }
     else if (provider.wsconnected && provider.synced) { cls = 'ok'; text = s.role === 'none' ? t('Đã lưu trên máy này') : t('Đã lưu, đang ghi chung') }
     const p = transferText(s); const face = cls + (p ? '+' : '') + text
     if (statusEl.face !== face) { // vòng xoay khi đang mở hoặc đang gửi, xong thì vẽ dấu tick, mất nối thì lắc một cái
