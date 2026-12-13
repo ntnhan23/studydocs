@@ -25,7 +25,7 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use hub::{valid_id, Hub, Role};
+use hub::{valid_id, Hub};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -115,7 +115,8 @@ pub struct App {
     pub found: Mutex<HashMap<String, (ble::Spot, String)>>,
     pub probing: tokio::sync::Mutex<()>, // loại trừ giữa quét, dò phòng và bắt đầu nối
     pub using: Mutex<Option<String>>, // máy Bluetooth đang nối tới: đừng thăm dò nó
-    pub sending: AtomicBool,          // có một mẩu đang được phát
+    pub sending: AtomicBool,
+    pub sending_up: AtomicBool,          // có một mẩu đang được phát
     pub task: tokio::sync::Mutex<Option<Task>>,
     window: Option<window::Proxy>, // cửa sổ riêng của app
     browser: AtomicBool,           // đang dùng tạm trình duyệt vì máy không có webview
@@ -294,6 +295,7 @@ async fn host(State(app): Ctx, Json(b): Json<Value>) -> Response {
     if b.get("limit").is_some() && limit.is_none() {
         return reply(Err("Số người không hợp lệ".into()));
     }
+    app.hub().configure(&b);
     ble::become_host(&app, b["password"].as_str().unwrap_or(""), limit).await;
     reply(Ok(json!({"ok": true})))
 }
@@ -302,6 +304,7 @@ async fn scan(State(app): Ctx) -> Response {
 }
 async fn join(State(app): Ctx, Json(b): Json<Value>) -> Response {
     let id = b["id"].as_str().unwrap_or("").to_string();
+    app.hub().configure(&b);
     reply(ble::become_client(&app, id).await.map(|_| json!({"ok": true})))
 }
 /// Khách nhập mật khẩu phòng; kết quả xem ở trạng thái (`locked`)
@@ -380,7 +383,7 @@ async fn doc_ws(State(app): Ctx, Path(id): Path<String>, up: WebSocketUpgrade) -
 async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
     // nhiều máy cùng giữ phòng được: máy đang không phát thì coi như không có trên sóng
     let many = !app.cfg.peers.is_empty();
-    let on_air = |app: &App| { let h = app.hub(); h.role == Role::Host && h.ble == "on" };
+    let on_air = |app: &App| app.hub().on_air();
     if app.cfg.bus_refuse || (many && !on_air(&app)) { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
     up.on_upgrade(move |mut ws| async move {
         let peer = uuid::Uuid::new_v4().to_string();
@@ -388,7 +391,7 @@ async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
         let mut n = 0usize;
         let mut watch = tokio::time::interval(Duration::from_millis(200));
         if many {
-            let name = app.hub().host_name.clone();
+            let name = { let h = app.hub(); format!("{}{}", h.beacon(), h.room_name()) };
             if ws.send(Message::Text(name.into())).await.is_err() { return }
         }
         loop {
@@ -401,7 +404,7 @@ async fn busdebug(State(app): Ctx, up: WebSocketUpgrade) -> Response {
                     if ws.send(Message::Binary(c.into())).await.is_err() { break }
                 }
                 m = ws.recv() => match m {
-                    Some(Ok(Message::Binary(b))) => if app.hub().role == Role::Host { app.hub().peer_chunk(&peer, app.cfg.bus_mtu.unwrap_or(517), &b) },
+                    Some(Ok(Message::Binary(b))) => if on_air(&app) { app.hub().peer_chunk(&peer, app.cfg.bus_mtu.unwrap_or(517), &b) },
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     _ => {}
                 }
@@ -596,7 +599,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
     if let Ok(f) = std::fs::File::create(inner.join("studydocs.log")) { let _ = LOG.set((Mutex::new(f), Instant::now())); }
     std::panic::set_hook(Box::new(|p| log!("LỖI: {p}")));
     let app = Arc::new(App {
-        hub: Mutex::new(hub), cfg, bus: broadcast::channel(8192).0, air: tokio::sync::Mutex::new(Instant::now()), adapter: Default::default(), found: Default::default(), probing: Default::default(), using: Default::default(), sending: AtomicBool::new(false), task: Default::default(),
+        hub: Mutex::new(hub), cfg, bus: broadcast::channel(8192).0, air: tokio::sync::Mutex::new(Instant::now()), adapter: Default::default(), found: Default::default(), probing: Default::default(), using: Default::default(), sending: AtomicBool::new(false), sending_up: AtomicBool::new(false), task: Default::default(),
         window: proxy, browser: AtomicBool::new(false), windows: AtomicUsize::new(0), had_window: AtomicBool::new(false), quit: Default::default(),
     });
 
@@ -622,7 +625,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         for n in 1u64.. {
             t.tick().await;
             if n % 86_400 == 600 { tokio::spawn(clean_files(b.clone(), data.clone())); } // 10 phút sau khi mở, rồi mỗi ngày
-            let busy = { let mut h = b.hub(); h.tick(n); h.role == Role::Host && h.peers() > 0 };
+            let busy = { let mut h = b.hub(); h.tick(n); h.on_air() && h.peers() > 0 };
             if b.windows.load(Relaxed) > 0 || busy || !b.browser.load(Relaxed) || !b.had_window.load(Relaxed) { alone = Instant::now() }
             if alone.elapsed() > Duration::from_secs(15) { b.quit.notify_one(); return }
         }

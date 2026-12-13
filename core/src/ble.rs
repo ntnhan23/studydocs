@@ -27,6 +27,7 @@ use uuid::Uuid;
 const SERVICE: Uuid = Uuid::from_u128(0x5d0c0001_7a3b_4c1e_9f52_5ad0c5000004);
 const RX: Uuid = Uuid::from_u128(0x5d0c0002_7a3b_4c1e_9f52_5ad0c5000004); // khách ghi vào đây
 const TX: Uuid = Uuid::from_u128(0x5d0c0003_7a3b_4c1e_9f52_5ad0c5000004); // chủ phòng phát ở đây; đọc = tên máy
+const TREE: Uuid = Uuid::from_u128(0x5d0c0004_7a3b_4c1e_9f52_5ad0c5000004);
 const OFF: &str = "Bluetooth đang tắt. Bật Bluetooth trong cài đặt máy, app sẽ tự thử lại.";
 
 type Res<T> = Result<T, String>;
@@ -45,12 +46,12 @@ enum Next {
 }
 
 /// Chờ tới khi có mẩu cần phát
-async fn next_chunk(app: &App, limit: impl Fn() -> usize) -> Vec<u8> {
-    let wake = app.hub().wake.clone();
+async fn next_chunk(app: &App, up: bool, limit: impl Fn() -> usize) -> Vec<u8> {
+    let wake = app.hub().wake_for(up);
     loop {
         let c = {
             let mut h = app.hub();
-            h.next_chunk_limited(limit()).inspect(|_| app.sending.store(true, Relaxed))
+            h.take_chunk_limited(up, limit()).inspect(|_| sending(app, up).store(true, Relaxed))
         };
         match c {
             Some(c) => return c,
@@ -58,21 +59,24 @@ async fn next_chunk(app: &App, limit: impl Fn() -> usize) -> Vec<u8> {
         }
     }
 }
+fn sending(app: &App, up: bool) -> &std::sync::atomic::AtomicBool {
+    if up { &app.sending_up } else { &app.sending }
+}
 /// Phát liên tục. Mẩu làn nặng được gối đầu: tới WINDOW lần gửi cùng lúc, khỏi chờ từng cái xong; lệch thứ tự hay
 /// mất mẩu thì bên nhận tự xếp lại và xin bù. Mẩu làn thường, mẩu cuối của thông điệp nặng, và cứ MARK mẩu nặng thì một mẩu,
 /// là mốc: gửi chắc chắn (`send(mẩu, true)`) và phải xong mới gửi tiếp, nên không bao giờ có quá MARK mẩu lửng lơ.
 /// Dừng đường nối ngay khi gửi lỗi để bắt tay lại, tránh mất mẩu chữ mà vẫn báo thành công.
 const WINDOW: usize = 4;
 const MARK: usize = 16;
-async fn pump<F: Future<Output = Res<()>>>(app: &App, send: impl Fn(Vec<u8>, bool) -> F) -> String {
-    app.sending.store(false, Relaxed);
+async fn pump<F: Future<Output = Res<()>>>(app: &App, up: bool, send: impl Fn(Vec<u8>, bool) -> F) -> String {
+    sending(app, up).store(false, Relaxed);
     let mut flying = FuturesUnordered::new();
     let (mut since, mut hold) = (0, false);
     let mut next_send = Instant::now();
     loop {
         tokio::select! {
             Some((firm, r)) = flying.next() => {
-                if flying.is_empty() { app.sending.store(false, Relaxed) }
+                if flying.is_empty() { sending(app, up).store(false, Relaxed) }
                 if firm { hold = false }
                 if let Err(e) = r {
                     crate::log!("Lỗi gửi: {e}");
@@ -83,7 +87,7 @@ async fn pump<F: Future<Output = Res<()>>>(app: &App, send: impl Fn(Vec<u8>, boo
             // đang bay, kể cả khi lượt cuối là mốc phải chờ phản hồi.
             c = async {
                 if next_send > Instant::now() { tokio::time::sleep_until(next_send.into()).await }
-                next_chunk(app, || usize::MAX).await
+                next_chunk(app, up, || usize::MAX).await
             }, if !hold && flying.len() < WINDOW => {
                 since += 1;
                 hold = !is_bulk(&c) || is_bulk_end(&c) || since >= MARK;
@@ -91,7 +95,7 @@ async fn pump<F: Future<Output = Res<()>>>(app: &App, send: impl Fn(Vec<u8>, boo
                 let (firm, sent) = (hold, send(c, hold));
                 flying.push(async move { (firm, timeout(Duration::from_secs(10), sent).await.unwrap_or_else(|_| Err("Chủ phòng không nhận dữ liệu".into()))) });
                 let hub = app.hub();
-                if hub.role == Role::Host { next_send = Instant::now() + hub.gap }
+                if !up { next_send = Instant::now() + hub.gap }
             }
         }
     }
@@ -101,7 +105,7 @@ async fn stopped(stop: &mut Stop) {
 }
 /// Chờ hàng đang đợi được phát hết (vòng phát vẫn chạy song song), tối đa `most`
 async fn drain(app: &App, most: Duration) {
-    let _ = timeout(most, async { while !app.hub().idle() || app.sending.load(Relaxed) { sleep(Duration::from_millis(10)).await } }).await;
+    let _ = timeout(most, async { while !app.hub().idle() || app.sending.load(Relaxed) || app.sending_up.load(Relaxed) { sleep(Duration::from_millis(10)).await } }).await;
 }
 
 /// Bus giả lập: giữ mẩu đúng bằng thời gian nó chiếm sóng. `ack` = ghi có phản hồi, phải chờ thêm một vòng đi về.
@@ -162,10 +166,10 @@ async fn serve(app: &Arc<App>, stop: &mut Stop) {
         tokio::select! { _ = sleep(Duration::from_secs(3)) => {}, _ = stopped(stop) => return }
     }
 }
-async fn host_bus(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
+async fn host_bus(app: &App, stop: &mut Stop) -> Res<()> {
     if app.cfg.bus_mute { return Err("Card giả lập này không phát được".into()) }
-    app.hub().ble = "on";
-    let air = pump(app, |c, _| async { let _ = app.bus.send(fly(app, c, false).await); Ok(()) });
+    mark_on_air(app);
+    let air = pump(app, false, |c, _| async { let _ = app.bus.send(fly(app, c, false).await); Ok(()) });
     tokio::select! { e = air => Err(e), _ = last_words(app, stop) => Ok(()) }
 }
 /// Chủ phòng được bảo dừng: để lời báo "tôi đi đây" và các cập nhật đang chờ đi nốt
@@ -182,7 +186,9 @@ async fn reunite(app: &Arc<App>) -> Option<Spot> {
         sleep(Duration::from_millis(700 + u64::from(app.cfg.port % 7) * 90)).await;
         if !app.hub().look_gap().is_some_and(|g| last.elapsed() >= g) { continue }
         let mine = app.hub().start_probe();
-        for (spot, name) in look(app, 4).await.unwrap_or_default() {
+        for seen in look(app, 4).await.unwrap_or_default() {
+            if seen.depth != 0 || seen.room != mine.0.room { continue }
+            let (spot, name) = (seen.spot, seen.name);
             let _probe = app.probing.lock().await;
             let Ok(other) = meet(app, &spot, &mine).await else { continue };
             crate::log!("Gặp phòng trùng mã của {name:?}, nhiệm kỳ {} so với {}", other.term, mine.0.term);
@@ -323,7 +329,7 @@ fn check_mac(state: MacState) -> Res<bool> {
 }
 
 /// Phát phòng cho tới khi được bảo dừng (Ok) hoặc gặp lỗi (Err)
-async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
+async fn host_once(app: &App, stop: &mut Stop) -> Res<()> {
     let err = |e: ble_peripheral_rust::error::Error| {
         #[cfg(target_os = "macos")]
         if e.permission_denied() { return DENIED.to_string() }
@@ -358,13 +364,16 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
     }
     let chars = vec![
         LocalChar { uuid: RX, properties: vec![Prop::Write, Prop::WriteWithoutResponse], permissions: vec![Perm::Writeable], ..Default::default() },
+        LocalChar { uuid: TREE, properties: vec![Prop::Read], permissions: vec![Perm::Readable], ..Default::default() },
         LocalChar { uuid: TX, properties: vec![Prop::Read, Prop::Notify], permissions: vec![Perm::Readable], ..Default::default() },
     ];
     p.add_service(&Service { uuid: SERVICE, primary: true, characteristics: chars }).await.map_err(err)?;
     #[cfg(target_os = "macos")]
-    let name = app.hub().host_name.clone();
+    let name = app.hub().room_name();
     #[cfg(not(target_os = "macos"))]
-    let name: String = app.hub().host_name.chars().take(20).collect();
+    let name: String = app.hub().room_name().chars().take(20).collect();
+    #[cfg(target_os = "macos")]
+    p.beacon.send_replace(Some((TREE, app.hub().beacon().into_bytes())));
     p.start_advertising(&name, &[SERVICE]).await.map_err(err)?;
     let mut on = false;
     for _ in 0..25 {
@@ -378,11 +387,7 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
         let _ = p.stop_advertising().await;
         return Err("Card Bluetooth của máy này không chịu phát phòng. Thử tắt rồi bật lại Bluetooth, hoặc để máy khác làm chủ phòng.".into());
     }
-    {
-        let mut h = app.hub();
-        h.ble = "on";
-        h.error = None;
-    }
+    mark_on_air(app);
     crate::log!("Bluetooth: đang phát phòng \"{name}\"");
 
     let reader = async {
@@ -390,10 +395,13 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
             match ev {
                 PeripheralEvent::WriteRequest { request, value, responder, mtu, .. } => {
                     let _ = responder.send(WriteRequestResponse { response: RequestResponse::Success });
-                    app.hub().peer_chunk(&request.client, mtu, &value);
+                    let mut h = app.hub();
+                    if h.on_air() { h.peer_chunk(&request.client, mtu, &value) }
                 }
-                PeripheralEvent::ReadRequest { responder, .. } => {
-                    let value = app.hub().host_name.clone().into_bytes();
+                PeripheralEvent::ReadRequest { request, responder, offset } => {
+                    let h = app.hub();
+                    let data = if request.characteristic == TREE { h.beacon() } else { h.room_name() };
+                    let value = data.as_bytes().get(offset as usize..).unwrap_or_default().to_vec();
                     let _ = responder.send(ReadRequestResponse { value, response: RequestResponse::Success });
                 }
                 PeripheralEvent::StateUpdate { is_powered: false } => return OFF.to_string(),
@@ -411,10 +419,18 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
     // của pump, vẫn cho phép rời phòng hoặc đổi trạng thái trong lúc chờ.
     #[cfg(target_os = "macos")]
     {
+        // CoreBluetooth đọc trực tiếp bản sao TREE trên hàng đợi riêng.
+        let beacon = p.beacon.clone();
+        let publish = async {
+            loop {
+                beacon.send_replace(Some((TREE, app.hub().beacon().into_bytes())));
+                sleep(Duration::from_millis(200)).await;
+            }
+        };
         let air = async {
             app.sending.store(false, Relaxed);
             loop {
-                let c = next_chunk(app, || *p.limit.borrow()).await;
+                let c = next_chunk(app, false, || *p.limit.borrow()).await;
                 p.update_characteristic(TX, c).await.map_err(err)?;
                 app.sending.store(false, Relaxed);
                 let gap = app.hub().gap;
@@ -427,7 +443,7 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
                 if !check_mac(*state.borrow_and_update())? { return Err("Bluetooth đang khởi động lại.".into()) }
             }
         };
-        tokio::select! { e = reader => Err(e), e = air => e, e = changes => e, _ = last_words(app, stop) => Ok(()) }
+        tokio::select! { e = reader => Err(e), e = air => e, e = changes => e, _ = publish => unreachable!(), _ = last_words(app, stop) => Ok(()) }
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -444,7 +460,7 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
             }
         };
         let air = async {
-            pump(app, notify).await;
+            pump(app, false, notify).await;
             "Bluetooth phát lỗi, đang mở lại phòng.".to_string()
         };
         let r = tokio::select! { e = reader => Err(e), e = air => Err(e), _ = last_words(app, stop) => Ok(()) };
@@ -513,56 +529,89 @@ async fn find_rooms(app: &App, secs: u64) -> Res<Vec<Peripheral>> {
     Ok(out)
 }
 
-/// Windows không đưa tên máy vào gói quảng bá, nên phải nối thử và đọc tên.
-async fn name_of(p: &Peripheral) -> Option<String> {
-    if let Some(n) = p.properties().await.ok().flatten().and_then(|i| i.local_name).filter(|n| !n.is_empty() && n != "SD-Mac") {
-        return Some(n);
+// TREE vừa một lần đọc ở MTU 23. Chỉ là gợi ý, kiểm lại mã phòng và tổ tiên khi bắt tay.
+struct Seen {
+    spot: Spot,
+    room: String,
+    name: String,
+    depth: u8,
+    free: bool,
+    full: bool,
+    rssi: i16,
+}
+impl Seen {
+    fn read(spot: Spot, data: &str, rssi: i16) -> Option<Self> {
+        let room = data.get(..16)?.to_owned();
+        if !mesh::valid_mark(&room) { return None }
+        let depth = u8::from_str_radix(data.get(16..18)?, 16).ok()?;
+        if depth >= 64 { return None }
+        let state = data.get(18..19)?;
+        Some(Self { spot, room, depth, free: state == "1", full: state == "2", name: mesh::clean_name(data.get(19..)?), rssi })
     }
+}
+
+async fn inspect(p: Peripheral) -> Option<Seen> {
     if p.is_connected().await.ok()? { return None }
+    let props = p.properties().await.ok().flatten();
+    let rssi = props.as_ref().and_then(|i| i.rssi).unwrap_or(i16::MIN);
     let read = async {
         p.connect().await.ok()?;
         p.discover_services().await.ok()?;
-        let c = p.characteristics().into_iter().find(|c| c.uuid == TX)?;
-        String::from_utf8(p.read(&c).await.ok()?).ok()
+        let find = |id| p.characteristics().into_iter().find(|c| c.uuid == id);
+        let info = String::from_utf8(p.read(&find(TREE)?).await.ok()?).ok()?;
+        let name = p.read(&find(TX)?).await.ok().and_then(|b| String::from_utf8(b).ok())
+            .filter(|n| !n.is_empty())
+            .or_else(|| props.and_then(|i| i.local_name).filter(|n| !n.is_empty() && n != "SD-Mac"))
+            .unwrap_or_else(|| {
+                #[cfg(target_os = "macos")]
+                let id = p.id().to_string().chars().take(8).collect::<String>();
+                #[cfg(not(target_os = "macos"))]
+                let id = p.address();
+                format!("Máy {id}")
+            });
+        Seen::read(Spot::Ble(p.clone()), &(info + &name), rssi)
     };
-    let n = timeout(Duration::from_secs(8), read).await.ok().flatten();
-    let _ = p.disconnect().await;
-    n
+    let seen = timeout(Duration::from_secs(6), read).await.ok().flatten();
+    let _ = timeout(Duration::from_secs(2), p.disconnect()).await;
+    seen
 }
 
-/// Quét và đọc tên. Máy đang nối với mình thì không thăm dò: name_of nối rồi ngắt sẽ cắt luôn đường đang dùng.
-async fn look(app: &App, secs: u64) -> Res<Vec<(Spot, String)>> {
-    if app.cfg.bus.is_some() || app.cfg.debug_bus {
-        let mut out = vec![];
-        for url in &app.cfg.peers {
-            if let Ok(Ok(n)) = timeout(Duration::from_secs(2), bus_name(url)).await { out.push((Spot::Bus(url.clone()), n)) }
-        }
-        return Ok(out);
-    }
-    let _probe = app.probing.lock().await;
-    let busy = app.using.lock().unwrap().clone();
+async fn look(app: &App, secs: u64) -> Res<Vec<Seen>> {
     let mut out = vec![];
-    for p in find_rooms(app, secs).await?.into_iter().take(6) {
-        let name = if busy.as_ref() == Some(&p.id().to_string()) { app.hub().peer_name.clone() } else { name_of(&p).await };
-        let name = name.map(|n| mesh::clean_name(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| {
-            #[cfg(target_os = "macos")]
-            let id = p.id().to_string().chars().take(8).collect::<String>();
-            #[cfg(not(target_os = "macos"))]
-            let id = p.address();
-            format!("Máy {id}")
-        });
-        out.push((Spot::Ble(p), name));
+    if app.cfg.bus.is_some() || app.cfg.debug_bus {
+        let mut probes = futures_util::stream::iter(app.cfg.peers.clone()).map(|url| async move {
+            let info = timeout(Duration::from_secs(2), bus_name(&url)).await.ok()?.ok()?;
+            Seen::read(Spot::Bus(url), &info, 0)
+        }).buffered(16);
+        while let Some(hit) = probes.next().await { out.extend(hit) }
+    } else {
+        let _probe = app.probing.lock().await;
+        let busy = app.using.lock().unwrap().clone();
+        let mut probes = futures_util::stream::iter(find_rooms(app, secs).await?).filter(|p| {
+            std::future::ready(busy.as_ref() != Some(&p.id().to_string()))
+        }).map(inspect).buffer_unordered(3);
+        while let Some(hit) = probes.next().await { out.extend(hit) }
     }
+    out.sort_by_key(|h| (!h.free, h.depth, std::cmp::Reverse(h.rssi)));
     Ok(out)
 }
 
 pub async fn scan(app: &App) -> Res<Vec<Value>> {
-    let found = match &app.cfg.bus {
-        Some(url) => vec![("bus".to_string(), Spot::Bus(url.clone()), "bus giả lập".to_string())],
-        None => look(app, 5).await?.into_iter().map(|(s, n)| (match &s { Spot::Ble(p) => p.id().to_string(), Spot::Bus(u) => u.clone() }, s, n)).collect(),
-    };
-    let out = found.iter().map(|(id, _, name)| json!({"id": id, "name": name})).collect();
-    *app.found.lock().unwrap() = found.into_iter().map(|(id, s, n)| (id, (s, n))).collect();
+    let mut found = std::collections::HashMap::new();
+    let mut out = vec![];
+    if let Some(url) = &app.cfg.bus {
+        found.insert("bus".into(), (Spot::Bus(url.clone()), String::new()));
+        out.push(json!({"id":"bus","name":"bus giả lập"}));
+    } else {
+        let mut rooms = std::collections::HashSet::new();
+        for hit in look(app, 5).await? {
+            if (!hit.free && !hit.full) || !rooms.insert(hit.room.clone()) { continue }
+            let id = match &hit.spot { Spot::Ble(p) => p.id().to_string(), Spot::Bus(u) => u.clone() };
+            out.push(json!({"id":id,"name":hit.name}));
+            found.insert(id, (hit.spot, hit.room));
+        }
+    }
+    *app.found.lock().unwrap() = found;
     Ok(out)
 }
 
@@ -592,6 +641,7 @@ async fn stay(app: Arc<App>, mut next: Next, mut stop: Stop, mut ready: Option<o
 
 /// Vòng đời của khách: nối, đồng bộ, mất sóng thì tìm lại đúng phòng đó ở chủ cũ hoặc ở máy lên thay; tới lượt mình thì lên thay.
 async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready: &mut Option<oneshot::Sender<Res<()>>>) -> Next {
+    let mut retry_scan = ready.is_some() && app.hub().has_room_mark();
     let mut home = first.clone(); // chỗ vào được gần nhất
     let mut queue: VecDeque<Spot> = first.into_iter().collect();
     loop {
@@ -622,6 +672,12 @@ async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready
             }
             crate::log!("Khách mất kết nối: {e}");
             if e == CARD_BUSY { app.hub().error = Some(e.clone()) }
+            if ready.is_some() && retry_scan {
+                // Danh sách có thể đã cũ khi người dùng bấm vào phòng.
+                retry_scan = false;
+                continue;
+            }
+            if ready.is_some() && !queue.is_empty() { continue }
             if let Some(r) = ready.take() {
                 let _ = r.send(Err(e)); // chưa từng vào được phòng
                 return Next::Stop;
@@ -637,20 +693,21 @@ async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready
         let find = async {
             sleep(Duration::from_secs(2)).await;
             if let Some(url) = &app.cfg.bus { return vec![Spot::Bus(url.clone())] }
-            // địa chỉ Bluetooth có thể đã đổi, và phòng có thể đã sang máy khác: tìm theo tên, vào rồi mới biết đúng phòng không
             let seen = look(app, 4).await.unwrap_or_default();
-            let want = app.hub().wanted();
-            let rank = |n: &str| want.iter().position(|w| mesh::same_name(n, w));
-            // Tên có thể bị cắt, đổi hoặc đọc lỗi. Khi đã có mã phòng, thử cả những máy còn lại sau cùng.
-            let marked = app.hub().has_room_mark();
-            let mut hits: Vec<_> = seen.into_iter().filter_map(|(s, n)| Some((rank(&n).or(marked.then_some(usize::MAX))?, s))).collect();
-            hits.sort_by_key(|h| h.0);
-            let mut hits: Vec<_> = hits.into_iter().map(|h| h.1).collect();
-            // chưa ai nhận giữ phòng thay thì cứ gọi thẳng chỗ cũ, có khi chỉ là quét hụt
-            if hits.is_empty() && !app.hub().has_heirs() { hits.extend(home.clone()) }
+            let h = app.hub();
+            let mut hits: Vec<_> = seen.into_iter()
+                .filter(|s| s.free && (h.room_id().is_empty() || s.room == h.room_id()))
+                .map(|s| s.spot).collect();
+            if hits.is_empty() && !h.has_room_mark() { hits.extend(home.clone()) }
             hits
         };
         tokio::select! { q = find => queue = q.into(), _ = stopped(stop) => return Next::Stop }
+        if queue.is_empty() {
+            if let Some(r) = ready.take() {
+                let _ = r.send(Err("Không còn thấy phòng này. Bấm \"Vào phòng\" để tìm lại.".into()));
+                return Next::Stop;
+            }
+        }
     }
 }
 
@@ -761,6 +818,29 @@ async fn bus_once(app: &App, url: &str, stop: &mut Stop, ready: &mut Option<ones
     run_link(app, Some(app.cfg.bus_mtu.unwrap_or(247)), reader, write, stop, ready).await
 }
 
+fn mark_on_air(app: &App) {
+    let mut h = app.hub();
+    if h.role == Role::Host { h.ble = "on"; h.error = None } else { h.advertising = true }
+}
+
+// Chỉ phát sau khi đã chứng minh mật khẩu và biết chủ thật. Lỗi phát không cắt đường lên.
+async fn relay(app: &App, stop: &mut Stop) {
+    loop {
+        if *stop.borrow() { return }
+        if !app.hub().can_relay() {
+            sleep(Duration::from_millis(150)).await;
+            continue;
+        }
+        let result = if app.cfg.debug_bus { host_bus(app, stop).await } else { host_once(app, stop).await };
+        app.hub().stop_relay();
+        if let Err(e) = result {
+            crate::log!("Không phát được nhánh: {e}");
+            app.hub().error = Some(e);
+            return;
+        }
+    }
+}
+
 /// Phần chung sau khi đã nối: vừa đọc vừa ghi cho tới khi dừng hoặc mất kết nối
 async fn run_link<S, W, F>(app: &App, mtu: Option<u16>, mut notes: S, write: W, stop: &mut Stop, ready: &mut Option<oneshot::Sender<Res<()>>>) -> Res<()>
 where
@@ -787,7 +867,7 @@ where
         }
         "Chủ phòng đã ngắt kết nối".to_string()
     };
-    let writer = pump(app, &write);
+    let writer = pump(app, true, &write);
     let watchdog = async {
         loop {
             sleep(Duration::from_secs(1)).await;
@@ -796,7 +876,11 @@ where
             }
         }
     };
-    tokio::select! {
+    let (halt, mut inner) = watch::channel(false);
+    let downstream = relay(app, &mut inner);
+    tokio::pin!(downstream);
+    let result = tokio::select! {
+        _ = async { (&mut downstream).await; std::future::pending::<()>().await } => unreachable!(),
         e = reader => Err(e),
         e = writer => Err(e),
         e = watchdog => Err(e),
@@ -807,7 +891,14 @@ where
             app.hub().say_bye();
             drain(app, Duration::from_secs(1)).await;
         } => Ok(()),
+    };
+    let _ = halt.send(true);
+    if app.hub().advertising {
+        let _ = timeout(Duration::from_secs(2), &mut downstream).await;
     }
+    app.sending.store(false, Relaxed);
+    app.sending_up.store(false, Relaxed);
+    result
 }
 
 // ==================================================================== đổi vai
@@ -832,7 +923,7 @@ pub async fn become_host(app: &Arc<App>, password: &str, limit: Option<usize>) {
     quit(app, &mut slot).await;
     {
         let mut h = app.hub();
-        h.can_host = app.cfg.can_host();
+        h.can_host = app.cfg.can_host() && h.relay;
         h.set_role(Role::Host, "starting");
         if let Some(n) = limit { h.limit = n }
         h.open_room(password);
@@ -842,11 +933,11 @@ pub async fn become_host(app: &Arc<App>, password: &str, limit: Option<usize>) {
 }
 
 pub async fn become_client(app: &Arc<App>, id: String) -> Res<()> {
-    let spot = match app.found.lock().unwrap().get(&id).cloned() {
-        Some((s, _)) => Some(s),
-        None => app.cfg.bus.clone().map(Spot::Bus),
+    let choice = match app.found.lock().unwrap().get(&id).cloned() {
+        Some(pair) => Some(pair),
+        None => app.cfg.bus.clone().map(|url| (Spot::Bus(url), String::new())),
     };
-    let Some(spot) = spot else { return Err("Không còn thấy phòng này. Bấm \"Vào phòng\" để tìm lại.".into()) };
+    let Some((spot, room)) = choice else { return Err("Không còn thấy phòng này. Bấm \"Vào phòng\" để tìm lại.".into()) };
     let turn = Uuid::new_v4();
     let (ok_tx, ok_rx) = oneshot::channel();
     {
@@ -854,8 +945,9 @@ pub async fn become_client(app: &Arc<App>, id: String) -> Res<()> {
         quit(app, &mut slot).await;
         {
             let mut h = app.hub();
-            h.can_host = app.cfg.can_host();
+            h.can_host = app.cfg.can_host() && h.relay;
             h.set_role(Role::Client, "starting");
+            h.expect_room(room);
         }
         let (tx, rx) = watch::channel(false);
         *slot = Some((tx, tokio::spawn(stay(app.clone(), Next::Follow(Some(spot)), rx, Some(ok_tx))), turn));

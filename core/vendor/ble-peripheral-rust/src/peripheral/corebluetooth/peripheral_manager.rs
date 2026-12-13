@@ -55,6 +55,7 @@ pub fn run_peripheral_thread(
     mut listener: Receiver<ManagerEvent>,
     state: watch::Sender<MacState>,
     limit: watch::Sender<usize>,
+    beacon: watch::Receiver<Option<(Uuid, Vec<u8>)>>,
     mut shutdown: oneshot::Receiver<()>,
 ) -> std::io::Result<thread::JoinHandle<()>> {
     thread::Builder::new().name("CoreBluetooth".into()).spawn(move || {
@@ -63,7 +64,7 @@ pub fn run_peripheral_thread(
             return;
         };
         objc2::rc::autoreleasepool(|_| runtime.block_on(async move {
-            let mut manager = PeripheralManager::new(sender, state, limit);
+            let mut manager = PeripheralManager::new(sender, state, limit, beacon);
             tokio::select! {
                 _ = &mut shutdown => {}
                 _ = async {
@@ -92,9 +93,10 @@ impl PeripheralManager {
         sender_tx: mpsc::Sender<PeripheralEvent>,
         state: watch::Sender<MacState>,
         limit: watch::Sender<usize>,
+        beacon: watch::Receiver<Option<(Uuid, Vec<u8>)>>,
     ) -> Self {
         let delegate: Retained<PeripheralDelegate> =
-            PeripheralDelegate::new(sender_tx, state, limit);
+            PeripheralDelegate::new(sender_tx, state, limit, beacon);
         let label: CString = CString::new("CBqueue").unwrap();
         let queue: *mut std::ffi::c_void = unsafe {
             mac_utils::dispatch_queue_create(label.as_ptr(), mac_utils::DISPATCH_QUEUE_SERIAL)

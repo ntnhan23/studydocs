@@ -26,6 +26,7 @@ pub struct IVars {
     pub name: Mutex<Vec<u8>>,
     subscribers: Mutex<super::queue::Subscribers>,
     limit: watch::Sender<usize>,
+    beacon: watch::Receiver<Option<(Uuid, Vec<u8>)>>,
     pub services_resolver: Arc<Mutex<HashMap<Uuid, oneshot::Sender<Option<String>>>>>,
     pub advertisement_resolver: Arc<Mutex<Option<oneshot::Sender<Option<String>>>>>,
 }
@@ -124,15 +125,21 @@ declare_class!(
             manager: &CBPeripheralManager,
             request: &CBATTRequest,
         ){
-            // StudyDocs: TX là giá trị đọc duy nhất. Không chờ task ứng dụng trên dispatch queue.
+            // StudyDocs: Đọc TREE hoặc tên phòng từ bản sao tại chỗ. Không chờ task ứng dụng trên dispatch queue.
             unsafe {
+                let id = request.characteristic().get_uuid();
+                let snapshot = self.ivars().beacon.borrow();
                 let result = match self.ivars().name.lock() {
-                    Ok(name) => match name.get(request.offset()..) {
-                        Some(bytes) => {
-                            request.setValue(Some(&NSData::from_vec(bytes.to_vec())));
-                            CBATTError::Success
+                    Ok(name) => {
+                        let data = snapshot.as_ref().filter(|(uuid, _)| *uuid == id)
+                            .map_or(name.as_slice(), |(_, value)| value.as_slice());
+                        match data.get(request.offset()..) {
+                            Some(bytes) => {
+                                request.setValue(Some(&NSData::from_vec(bytes.to_vec())));
+                                CBATTError::Success
+                            }
+                            None => CBATTError::InvalidOffset,
                         }
-                        None => CBATTError::InvalidOffset,
                     },
                     Err(_) => CBATTError::UnlikelyError,
                 };
@@ -158,11 +165,13 @@ impl PeripheralDelegate {
         sender: Sender<PeripheralEvent>,
         state: watch::Sender<MacState>,
         limit: watch::Sender<usize>,
+        beacon: watch::Receiver<Option<(Uuid, Vec<u8>)>>,
     ) -> Retained<PeripheralDelegate> {
         let this = PeripheralDelegate::alloc().set_ivars(IVars {
             sender,
             state,
             limit,
+            beacon,
             ready: watch::channel(()).0,
             writable: Mutex::default(),
             name: Mutex::default(),

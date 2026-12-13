@@ -458,6 +458,9 @@ impl Files {
     /// Các lệnh cần gửi lúc này: (máy nhận, lệnh). `guests` = các khách trong phòng khi làm chủ phòng; None = đang làm khách.
     /// Tệp đang chảy thì giữ đủ mẩu xin trước; tệp chưa ai trả lời chỉ được thăm dò vài cái một lúc để không chặn tệp khác.
     pub fn asks(&mut self, guests: Option<&[u16]>) -> Vec<(u16, Value)> {
+        self.ask_neighbors(guests, false)
+    }
+    pub fn ask_neighbors(&mut self, guests: Option<&[u16]>, uplink: bool) -> Vec<(u16, Value)> {
         let (now, mut out, mut who) = (Instant::now(), vec![], vec![]);
         let recent = |t: Option<Instant>| t.is_some_and(|t| now - t < COLD);
         let patience = if recent(self.air) { BUSY_WAIT } else { AGAIN }; // sóng đang bận chở tệp: mẩu còn xếp hàng chứ chưa rơi
@@ -495,7 +498,7 @@ impl Files {
         }
         if !who.is_empty() { out.extend(guests.into_iter().flatten().map(|g| (*g, json!({"t": "filewho", "f": who})))) }
         let mut ask = |w: &mut Want, h: &str, meter: &mut Meter| {
-            let Some(to) = (if guests.is_some() { w.src.first().copied() } else { Some(0) }) else { return false };
+            let Some(to) = (if guests.is_some() { w.src.first().copied().or_else(|| (uplink && (!w.auto || w.relayed())).then_some(0)) } else { Some(0) }) else { return false };
             let free = WINDOW.saturating_sub(w.asked.len());
             let at: Vec<u64> = (0..free).map_while(|i| w.missing(i)).collect();
             if !at.is_empty() {
@@ -533,6 +536,7 @@ impl Files {
     pub fn source(&mut self, sid: u16, m: &Value) {
         for h in m["f"].as_array().into_iter().flatten().take(32).filter_map(|h| h.as_str()) {
             if let Some(w) = self.wants.get_mut(h).filter(|w| !w.src.contains(&sid)) {
+                if w.src.is_empty() { w.asked.clear() }
                 w.src.push(sid);
                 if w.asked.is_empty() { w.tried = None }
             }
@@ -591,10 +595,11 @@ impl Files {
         self.serve.retain(|s| now - s.3 < BUSY_WAIT);
         for i in 0..self.serve.len() {
             let (sid, hash, at, _) = self.serve[i].clone();
+            if host != (sid != 0) { continue }
             let Some((size, data)) = self.read_piece(&hash, at) else { continue };
             let crowd = self.crowd.get(&hash).map_or(0, |c| c.values().filter(|t| now - **t < AGAIN * 2).count());
             let all = host && crowd > 1;
-            self.serve.retain(|s| !(s.1 == hash && s.2 == at && (all || s.0 == sid)));
+            self.serve.retain(|s| !(s.1 == hash && s.2 == at && ((all && s.0 != 0) || s.0 == sid)));
             if !self.up.start(now) { self.up.add(now, data.len() as u64) } // lượt lấy mẩu sau = mẩu trước đã phát xong
             let mut m = crate::lock::unhex(&hash)?;
             m.extend_from_slice(&(size as u32).to_be_bytes());

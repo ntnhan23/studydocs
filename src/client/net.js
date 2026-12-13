@@ -260,6 +260,9 @@ class BleLink {
       return this.onDisconnect()
     }
     this.roomId = room
+    this.depth = Array.isArray(m.path) && m.path.length < 64 ? m.path.length : 0
+    this.total = undefined
+    this.full = false
     this.wrongRoom = this.pickHost = false
     this.hostName = typeof m.name === 'string' ? m.name.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f]/gu, '').slice(0, 32) : ''
     this.requiresEncryption ||= Object.hasOwn(m, 'lock')
@@ -301,7 +304,7 @@ class BleLink {
     this.up = false
     clearInterval(this.pingTimer); clearInterval(this.bulkTimer)
     this.lostRoom()
-    if (this.wrongRoom) return
+    if (this.wrongRoom || this.full) return
     const bus = this.bus
     // tự nối lại (không cần bấm chọn thiết bị lần nữa)
     const retry = async () => {
@@ -590,6 +593,15 @@ class BleLink {
     if (m.t === 'denied') { if (this.connected || !this.key || !this.salt) return; this.password = ''; this.key = null; this.locked = 'wrong'; return this.emit() }
     if (m.t === 'later') return // giữ mật khẩu, pingTimer tự thử lại
     if (!this.connected) return
+    if (m.t === 'full') {
+      this.full = this.pickHost = true
+      this.bus.close()
+      return this.onDisconnect()
+    }
+    if ((m.t === 'heirs' || m.t === 'pong') && Number.isInteger(m.total) && m.total > 0 && m.total <= 64 && m.total !== this.total) {
+      this.total = m.total
+      this.emit()
+    }
     if (m.t === 'heirs') {
       if (m.room === this.roomId && typeof m.id === 'string' && /^[0-9a-f]{16}$/i.test(m.id) && this.via !== m.id) {
         this.via = m.id
@@ -729,15 +741,15 @@ export const net = {
     link.onChange(() => setStatus({
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
       events: link.events, full: link.full, connections: Number(link.up), via: link.connected && link.via,
-      fileError: link.fileError, pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
+      fileError: link.fileError, total: link.total, depth: link.total && link.depth, pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
     }))
   },
   bleSupported: () => WebBluetoothBus.supported() || !!params.get('bus'),
-  host: (password = '', limit) => post('/api/host', { password, limit }),
+  host: (password = '', options) => post('/api/host', { password, ...options }),
   async unlock (password) { if (this.mode === 'ws') await post('/api/unlock', { password }); else link.unlock(password) },
   scan: async () => (await post('/api/scan')).devices,
-  join: (id) => post('/api/join', { id }),
-  // Đo tốc độ tới chủ phòng; tiến độ và kết quả nằm ở status.measure, status.speed. Mở bằng file HTML thì chưa có.
+  join: (id, options) => post('/api/join', { id, ...options }),
+  // Đo tốc độ tới máy cha; tiến độ và kết quả nằm ở status.measure, status.speed. Mở bằng file HTML thì chưa có.
   canMeasure () { return this.mode === 'ws' },
   measure: (stop = false) => post('/api/speed', { stop }),
   leave () { if (this.mode === 'ws') return post('/api/leave'); location.reload() },

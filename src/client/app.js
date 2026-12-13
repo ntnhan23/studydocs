@@ -29,12 +29,13 @@ export function roomState (s) {
     if (s.ble === 'starting') return { cls: '', short: t('đang bật'), text: t('Đang bật Bluetooth...') }
     if (s.ble === 'error') return { cls: 'bad', short: t('không phát được'), text: t(s.error || t('Không phát được Bluetooth.')) }
     const count = t('{x}/{y} người', { x: s.people, y: s.limit })
-    return { cls: 'ok', short: count, text: s.peers ? count : t('Phòng đã mở, chờ máy khác vào') + ' (' + count + ')' }
+    return { cls: 'ok', short: count, text: s.peers ? t('{x}/{y} người, tầng 0', { x: s.people, y: s.limit }) : t('Phòng đã mở, chờ máy khác vào') + ' (' + count + ')' }
   }
   if (s.role === 'client') {
-    if (s.full) return { cls: 'bad', short: t('Phòng đã đầy'), text: t('Phòng đã đầy ({y}/{y} người). Nhờ ai đó rời phòng hoặc mở phòng khác.', { y: s.full }) }
-    const n = lib.people().length
-    if (s.connected) return { cls: 'ok', short: n ? t('{n} bạn trong phòng', { n }) : t('đã vào phòng'), text: t('Đã vào phòng của {name}', { name: s.room || t('chủ phòng') }) }
+    if (Number.isInteger(s.full)) return { cls: 'bad', short: t('Phòng đã đầy'), text: t('Phòng đã đầy ({y}/{y} người). Nhờ ai đó rời phòng hoặc mở phòng khác.', { y: s.full }) }
+    const n = s.total ? s.total - 1 : lib.people().length
+    if (s.connected) return { cls: 'ok', short: n ? t('{n} bạn trong phòng', { n }) : t('đã vào phòng'), text: s.depth ? t('{n} người, nối qua {name}, tầng {depth}', { n: s.total, name: s.room || t('chủ phòng'), depth: s.depth }) : t('Đã vào phòng của {name}', { name: s.room || t('chủ phòng') }) }
+    if (s.full) return { cls: 'bad', short: t('Phòng đầy'), text: t('Phòng đầy') }
     if (s.pickHost) return { cls: 'bad', short: t('Chọn máy giữ phòng'), text: s.wrongRoom ? t('Máy đã chọn không giữ phòng cũ. Hãy chọn lại.') : t('Vào Phòng học và bấm “Chọn máy giữ phòng” để nối lại qua Bluetooth.') }
     if (s.locked === 'need') return { cls: '', short: t('cần mật khẩu'), text: t('Phòng của {name} có khoá. Nhập mật khẩu để vào.', { name: s.room || t('chủ phòng') }) }
     if (s.locked === 'wrong') return { cls: 'bad', short: t('sai mật khẩu'), text: t('Sai mật khẩu. Hỏi lại chủ phòng rồi nhập lần nữa.') }
@@ -115,6 +116,7 @@ function drawPill () {
 async function addSubject () { const s = await askSubject(); if (s) location.hash = subjectLink(s) }
 
 // ---------- Cài đặt ----------
+const roomOptions = () => ({ relay: prefs.relay, children: prefs.children })
 function openSettings () {
   if ($('dialog[open]')) return
   const d = document.createElement('dialog'); d.className = 'settings'
@@ -123,12 +125,20 @@ function openSettings () {
     <label>${t('Tên của bạn')}<input id="my-name" value="${esc(user.name)}" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${t('Ghi tên bạn vào đây')}"></label>
     <label>${t('Ngôn ngữ')}<select id="lang"><option value="vi" lang="vi">Tiếng Việt</option><option value="en" lang="en">English</option></select></label>
     <div class="switches">${row('theme', t('Chế độ tối'), prefs.theme === 'dark')}${row('motion-switch', t('Hiệu ứng chuyển động'), prefs.motion)}${row('pill-switch', t('Hiện trạng thái Bluetooth ở Tổng quan'), prefs.pill)}</div>
+    ${net.mode === 'ws' ? `<div class="switches">${row('relay-switch', t('Cho máy khác nối qua máy này'), prefs.relay)}</div>
+    <label>${t('Số máy nối trực tiếp tối đa')}<input type="number" min="1" max="23" id="relay-count" value="${prefs.children}" required></label>
+    <p class="hint">${t('Áp dụng khi tạo hoặc vào phòng lần sau.')}</p>` : ''}
     <p><span id="set-room" role="status"></span></p>
     <div class="switches">${row('status-switch', t('Hiện trạng thái lưu và ghi chung'), prefs.status)}${row('avatars-switch', t('Hiện hình đại diện người đang ở trong trang'), prefs.avatars)}</div>
     <h3>${t('Con trỏ của người khác')}</h3><div class="switches" id="my-carets"></div>
     <div class="dialog-actions"><button class="btn primary">${t('Xong')}</button></div></form>`
   document.body.append(d); drawPill()
   const $d = (s) => $(s, d) // lúc đổi ngôn ngữ, hộp cũ có thể còn trong trang
+  if ($d('#relay-switch')) {
+    const count = $d('#relay-count')
+    $d('#relay-switch').onchange = () => prefs.setRelay($d('#relay-switch').checked, prefs.children)
+    count.onchange = () => { if (count.checkValidity()) prefs.setRelay(prefs.relay, count.valueAsNumber) }
+  }
   $d('#lang').value = prefs.lang
   $d('#my-name').oninput = (e) => saveUser(e.target.value)
   $d('#lang').onchange = (e) => { prefs.setLang(e.target.value); d.close(); d.remove(); route(); openSettings(); $('#lang').focus() }
@@ -383,10 +393,10 @@ function renderRoom () {
     scanBox.hidden = false; scanBox.innerHTML = WAVES
     const list = await net.scan().catch((e) => { scanBox.hidden = true; throw e })
     scanBox.innerHTML = list.length
-      ? `<p>${t('Chọn máy của chủ phòng:')}</p>` + list.map((d) => `<button class="btn" data-join="${esc(d.id)}">${esc(d.name || t('Máy không tên'))}</button>`).join('')
+      ? `<p>${t('Chọn phòng:')}</p>` + list.map((d) => `<button class="btn" data-join="${esc(d.id)}">${esc(d.name || t('Máy không tên'))}</button>`).join('')
       : `<p>${t('Không thấy phòng nào ở gần. Nhờ chủ phòng bấm "Tạo phòng", lại gần nhau hơn rồi bấm "Vào phòng" lần nữa. Cả nhóm phải dùng cùng một bản app.')}</p>`
     scanBox.querySelectorAll('[data-join]').forEach((b, i) => { pop(b, { delay: i * 60 })
-      b.onclick = () => run(b, t('Đang vào...'), async () => { await net.join(b.dataset.join); scanBox.hidden = true }) })
+      b.onclick = () => run(b, t('Đang vào...'), async () => { await net.join(b.dataset.join, roomOptions()); scanBox.hidden = true }) })
   })
   // Đo tốc độ: khách bấm đo, chủ phòng chỉ xem số đo gần nhất. Vẽ lại khi đổi trạng thái, còn tiến độ thì chỉ đổi con số.
   const speedBox = $('#speed'); let speedKey = ''
@@ -404,7 +414,7 @@ function renderRoom () {
           (v ? `<dl>${row(t('Gửi đi'), kb(v.up))}${row(t('Nhận về'), kb(v.down))}${row(t('Độ trễ'), t('{n} ms', { n: n(v.ping) }))}${guest ? row(t('Cỡ mẩu'), t('{n} byte', { n: s.chunk })) : ''}</dl>
             <p>${t('Với tốc độ này, một ảnh 150 KB mất khoảng {a} giây để gửi đi và {b} giây để nhận về.', { a: secs(v.up), b: secs(v.down) })}</p>` : '') +
           (guest ? `<div class="row"><button class="btn" data-a="measure">${v ? t('Đo lại') : t('Đo tốc độ')}</button></div>` : '')) +
-        `<p class="hint">${guest ? t('App gửi thử 200 KB tới chủ phòng rồi nhận ngược lại, mất từ vài giây đến nửa phút. Trong lúc đo vẫn ghi bình thường.') : t('Do một máy trong phòng đo gần đây nhất.')}</p>`
+        `<p class="hint">${guest ? t('App gửi thử 200 KB tới máy nối trực tiếp rồi nhận ngược lại, mất từ vài giây đến nửa phút. Trong lúc đo vẫn ghi bình thường.') : t('Do một máy trong phòng đo gần đây nhất.')}</p>`
       speedKey = key
     }
     if (m?.state === 'run') { $('progress', speedBox).value = m.pct; $('#speed-pct').textContent = m.pct + '%' }
@@ -451,7 +461,7 @@ function renderRoom () {
       const { limit, minPeople, maxPeople } = net.status
       const options = Array.from({ length: maxPeople - minPeople + 1 }, (_, i) => i + minPeople)
       const r = await dialog({ title: t('Tạo phòng'), text: t('Đặt mật khẩu thì chỉ bạn nào biết mới vào được, và dữ liệu trên sóng được mã hoá. Nên dài từ 8 ký tự. Bỏ trống thì ai ở gần cũng vào được.'), fields: [{ name: 'password', label: t('Mật khẩu phòng (không bắt buộc)') }, { name: 'limit', label: t('Số người tối đa (kể cả bạn)'), value: limit, options }], ok: t('Tạo phòng') })
-      if (r) run(b, t('Đang mở...'), () => net.host(r.password, Number(r.limit)))
+      if (r) run(b, t('Đang mở...'), () => net.host(r.password, { ...roomOptions(), limit: Number(r.limit) }))
     }
     if (a === 'scan') doScan(b)
     if (a === 'ble') run(b, t('Đang vào...'), () => net.bleConnect())

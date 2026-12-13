@@ -25,6 +25,14 @@ const EN = {
   'Tên của bạn': 'Your name', 'Mọi người thấy tên này cạnh con trỏ của bạn.': 'Others see this name next to your cursor.',
   'Họ và tên': 'Full name', 'Lưu tên': 'Save name',
   'Chế độ tối': 'Dark mode', 'Chế độ sáng': 'Light mode',
+  'Cho máy khác nối qua máy này': 'Let other computers connect through this one',
+  'Số máy nối trực tiếp tối đa': 'Maximum direct connections',
+  'Áp dụng khi tạo hoặc vào phòng lần sau.': 'Applies the next time you create or join a room.',
+  '{x}/{y} người, tầng 0': '{x}/{y} people, level 0',
+  '{n} người, nối qua {name}, tầng {depth}': '{n} people, connected via {name}, level {depth}',
+  'Đường nối tạo vòng': 'Connection would create a loop',
+  'Phòng đầy': 'Room full',
+  'Chọn phòng:': 'Choose a room:',
   // phòng
   'Card giả lập này không phát được': 'This simulated adapter cannot advertise',
   'thiếu đặc tính': 'missing characteristic', 'không trả lời': 'no response',
@@ -55,7 +63,7 @@ const EN = {
   'Tốc độ Bluetooth': 'Bluetooth speed', 'Đo tốc độ': 'Measure speed', 'Đo lại': 'Measure again', 'Đang đo...': 'Measuring...',
   'Gửi đi': 'Sending', 'Nhận về': 'Receiving', 'Độ trễ': 'Delay', 'Cỡ mẩu': 'Chunk size', '{n} KB/giây': '{n} KB/s', '{n} ms': '{n} ms', '{n} byte': '{n} bytes',
   'Với tốc độ này, một ảnh 150 KB mất khoảng {a} giây để gửi đi và {b} giây để nhận về.': 'At this speed, a 150 KB image takes about {a} seconds to send and {b} seconds to receive.',
-  'App gửi thử 200 KB tới chủ phòng rồi nhận ngược lại, mất từ vài giây đến nửa phút. Trong lúc đo vẫn ghi bình thường.': 'The app sends 200 KB to the host and receives the same back, which takes from a few seconds to half a minute. You can keep writing meanwhile.',
+  'App gửi thử 200 KB tới máy nối trực tiếp rồi nhận ngược lại, mất từ vài giây đến nửa phút. Trong lúc đo vẫn ghi bình thường.': 'The app sends 200 KB to the directly connected computer and receives the same back, which takes from a few seconds to half a minute. You can keep writing meanwhile.',
   'Do một máy trong phòng đo gần đây nhất.': 'Latest measurement by a computer in the room.',
   'Vào phòng của bạn khác rồi mới đo được.': "Join someone else's room to measure.",
   'Máy khác đang đo. Chờ một lát rồi thử lại.': 'Another computer is measuring. Wait a moment and try again.',
@@ -232,6 +240,14 @@ export const prefs = {
   status: read('studydocs-status') !== 'off',
   avatars: read('studydocs-avatars') !== 'off',
   showOnPage (key, on) { this[key] = on; write('studydocs-' + key, on ? 'on' : 'off'); apply() },
+  relay: read('studydocs-relay') !== 'off',
+  children: Math.max(1, Math.min(23, parseInt(read('studydocs-children'), 10) || 3)),
+  setRelay (on, n) {
+    this.relay = on
+    this.children = n
+    write('studydocs-relay', on ? 'on' : 'off')
+    write('studydocs-children', String(n))
+  },
   pill: read('studydocs-pill') === 'on',
   showPill (on) { this.pill = on; write('studydocs-pill', on ? 'on' : 'off') },
   // thanh bên thu gọn khi soạn thảo

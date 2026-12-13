@@ -53,6 +53,7 @@ pub fn joined_term(term: u32) -> u32 {
     if term % 2 == 1 { term.saturating_add(3) } else { term }
 }
 /// Tên đọc được lúc quét có thể bị gói quảng bá cắt ngắn
+#[cfg(test)]
 pub fn same_name(seen: &str, want: &str) -> bool {
     !seen.is_empty() && !want.is_empty() && (want.starts_with(seen) || seen.starts_with(want))
 }

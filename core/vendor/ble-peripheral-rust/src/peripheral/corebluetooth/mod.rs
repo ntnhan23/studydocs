@@ -22,6 +22,7 @@ pub struct Peripheral {
     manager_tx: Sender<ManagerEvent>,
     pub state: watch::Receiver<MacState>,
     pub limit: watch::Receiver<usize>,
+    pub beacon: watch::Sender<Option<(Uuid, Vec<u8>)>>,
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -56,12 +57,14 @@ impl PeripheralImpl for Peripheral {
         let (states, state) = watch::channel(MacState::Pending);
         let (limits, limit) = watch::channel(20);
         let (shutdown, done) = oneshot::channel();
-        let thread = run_peripheral_thread(sender_tx, manager_rx, states, limits, done)
+        let (beacon, snapshot) = watch::channel(None);
+        let thread = run_peripheral_thread(sender_tx, manager_rx, states, limits, snapshot, done)
             .map_err(|e| Error::from_string(e.to_string(), ErrorType::CoreBluetooth))?;
         Ok(Peripheral {
             manager_tx,
             state,
             limit,
+            beacon,
             shutdown: Some(shutdown),
             thread: Some(thread),
         })
