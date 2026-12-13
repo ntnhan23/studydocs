@@ -17,7 +17,7 @@ const changed = () => listeners.forEach((f) => f())
 let provider = null; let here = null; let last = 0; let shown = ''
 
 let sent = null
-const tell = () => provider?.awareness.setLocalState({ user: { name: user.name, color: user.color }, doc: here, ...(sent && { sent }) })
+const tell = () => provider?.awareness.setLocalState({ user: { name: user.name, color: user.color }, node: net.status.node, doc: here, ...(sent && { sent }) })
 function start () {
   if (provider) return
   provider = net.provider('_mon', doc)
@@ -54,6 +54,15 @@ export const lib = {
   onChange (fn) { listeners.add(fn); return () => listeners.delete(fn) },
   /// Mình đang mở tài liệu nào (null = không mở)
   here (id) { here = id; tell() },
+  // Nhiều cửa sổ có thể cùng một máy, nhiều máy có thể trùng tên.
+  roomUsers () {
+    const users = new Map()
+    for (const s of provider?.awareness.getStates().values() || []) {
+      if (typeof s.node === 'string' && typeof s.user?.name === 'string') users.set(s.node, s.user)
+    }
+    users.set(net.status.node, user)
+    return users
+  },
   /// Những người khác đang nối: [{ name, color, doc }], mỗi tên một dòng
   people () {
     if (!provider) return []

@@ -156,6 +156,8 @@ class BleLink {
   chat = []
   get chatLast () { return this.chat.at(-1)?.id || '' }
   constructor () {
+    this.node = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('')
+    this.updates = 0
     this.events = []
     this.sid = 1 + Math.floor(Math.random() * 0xfffd)
     this.bus = null
@@ -239,6 +241,8 @@ class BleLink {
     } finally { clearTimeout(timer) }
     if (bus !== this.bus) return bus.close()
     this.via = null
+    this.roomMap = []
+    this.mapMark = 0
     this.record('Bluetooth connected')
     this.joined = (this.joined || 0) + 1 // lần nối thứ mấy
     this.up = true; this.connected = false; this.key = null; this.locked = ''
@@ -247,7 +251,7 @@ class BleLink {
     clearInterval(this.bulkTimer); this.bulkTimer = setInterval(() => this.stalled(), 1000)
     clearInterval(this.pingTimer)
     this.pingTimer = setInterval(() => {
-      if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping', pomoRev: this.pomo?.rev ?? null, chat: this.chatEnabled ? this.chatLast : undefined })
+      if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping', map: this.mapMark, pomoRev: this.pomo?.rev ?? null, chat: this.chatEnabled ? this.chatLast : undefined })
       if (!this.connected) { if (this.key) this.prove(); else this.greet() } // lời chào có thể đã rơi; cũng để giữ đường nối
     }, 4000)
     this.emit()
@@ -291,6 +295,7 @@ class BleLink {
     this.roomId = room
     this.chatEnabled = m.chat === true
     this.depth = Array.isArray(m.path) && m.path.length < 64 ? m.path.length : 0
+    this.mapPath = this.depth ? m.path : []
     this.total = undefined
     this.full = false
     this.wrongRoom = this.pickHost = false
@@ -316,11 +321,23 @@ class BleLink {
     this.joining = this.joinSlow = false
     this.record('Joined room')
     if (this.roomId) this.sendCtrl({ t: 'heirq', joined: true })
+    if (this.depth) this.reportMap()
     if (this.chatEnabled) this.sendCtrl({ t: 'chatGet', chat: this.chatLast })
     this.locked = ''
     this.emit()
   }
+  reportMap () {
+    const os = /Windows|Android|iPhone|iPad|Mac|Linux/.exec(globalThis.navigator?.userAgent)?.[0] || ''
+    const rows = [[this.node, '', 0, null, os]]
+    this.branchMark = crc32(new TextEncoder().encode(JSON.stringify(rows)))
+    this.sendCtrl({ t: 'roomMap', rows })
+  }
+  noteUpdate (msg) {
+    if (msg[0] === 0 && msg[1] === 2) { this.updates++; this.emit() }
+  }
   lostRoom () {
+    this.roomMap = []
+    this.mapMark = 0
     this.closing.clear()
     this.sending = false
     this.connected = false; this.joined++; this.sent = []; this.unzip = Promise.resolve()
@@ -659,6 +676,32 @@ class BleLink {
       this.total = m.total
       this.emit()
     }
+    if (m.t === 'pong' && this.depth && Number.isInteger(m.map) && m.map !== this.branchMark) this.reportMap()
+    if (m.t === 'roomMap') {
+      const ids = new Set()
+      if (!Array.isArray(m.rows) || m.rows.length > 24 || !Number.isInteger(m.mark) || m.mark < 0 || m.mark > 0xffffffff) return
+      for (const [i, row] of m.rows.entries()) {
+        if (!Array.isArray(row) || row.length !== 5) return
+        const [id, name, parent, ping, os] = row
+        if (typeof os !== 'string' || !/^[a-z0-9]{0,12}$/i.test(os)) return
+        if (typeof id !== 'string' || !/^[0-9a-f]{16}$/i.test(id) || ids.has(id) || typeof name !== 'string' || name.length > 64 ||
+          !Number.isInteger(parent) || parent < 0 || parent >= Math.max(i, 1) ||
+          (ping !== null && (!Number.isInteger(ping) || ping < 0 || ping > 600000))) return
+        ids.add(id)
+      }
+      let index = m.rows.findIndex(row => row[0] === this.node)
+      if (!this.depth || index < 1) return
+      for (let i = this.depth - 1; i >= 0; i--) {
+        if (!index) return
+        index = m.rows[index][2]
+        if (m.rows[index][0] !== this.mapPath[i]) return
+      }
+      if (index !== 0 || m.mark !== crc32(new TextEncoder().encode(JSON.stringify(m.rows)))) return
+      this.roomMap = m.rows
+      this.mapMark = m.mark
+      this.emit()
+      return
+    }
     if (m.t === 'heirs') {
       if (m.room === this.roomId && typeof m.id === 'string' && /^[0-9a-f]{16}$/i.test(m.id) && this.via !== m.id) {
         this.via = m.id
@@ -734,6 +777,7 @@ class BleSocket {
     // Hỏi đồng bộ định kỳ trong lúc ảnh đang đi sẽ làm ảnh bị gửi lại từ đầu: bỏ qua lần này
     if (msg[0] === 0 && msg[1] === 0) { if (this.asked && (link.tx || link.rx)) return; this.asked = true }
     link.send(this.hash, msg)
+    link.noteUpdate(msg)
   }
   close () {
     if (link.sockets.get(this.hash) === this && link.connected) {
@@ -744,7 +788,10 @@ class BleSocket {
   }
   _message (msg) {
     // Chờ chủ phòng xác nhận đúng tài liệu, tránh nhận nhầm bài trùng mã.
-    if (this.readyState === 1 && this.generation.every((b, i) => msg[i] === b)) this.onmessage?.({ data: msg.slice(8).buffer })
+    if (this.readyState === 1 && this.generation.every((b, i) => msg[i] === b)) {
+      link.noteUpdate(msg.subarray(8))
+      this.onmessage?.({ data: msg.slice(8).buffer })
+    }
   }
   _closed () {
     clearInterval(this.openTimer)
@@ -802,6 +849,7 @@ export const net = {
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
       joining: link.joining, joinSlow: link.joinSlow,
       pomo: link.pomo,
+      node: link.node, roomMap: link.roomMap, activity: { [link.node]: link.updates },
       events: link.events, full: link.full, wrongProtocol: link.wrongProtocol, connections: Number(link.up), via: link.connected && link.via,
       fileError: link.fileError, total: link.total, depth: link.total && link.depth, pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
     }))

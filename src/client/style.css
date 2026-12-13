@@ -186,6 +186,28 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 .tag { display: inline-flex; border: 1.5px solid var(--ink); background: var(--surface); border-radius: var(--r); padding: 2px 11px; font-size: 14px; font-weight: 500; color: var(--text); }
 .tag:hover, .tag[aria-pressed=true] { background: var(--marker); color: var(--on-marker); }
 .page-room h1 { margin-bottom: 20px; } .page-room h2 { margin-bottom: 10px; }
+.page-room .wrap.narrow:has(.map-node) { max-width: var(--map-width, 960px); }
+.page-room .wrap.narrow:has(.map-node) > :not(#room-map) { max-width: 896px; margin-inline: auto; }
+#room-map { margin: 20px auto 0; }
+#room-map:has(.map-node) { margin: 0 auto 20px; }
+.map-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; }
+.page-room .map-heading h2 { margin: 0 auto 0 0; }
+.map-heading span { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-soft); }
+.map-heading i { width: 20px; height: 14px; border: var(--line); border-radius: 4px 3px; background: var(--marker); }
+.map-heading svg { fill: var(--marker); stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
+#room-map:not(:has(.map-node)) .map-heading span { display: none; }
+.map-scroll { overflow-x: auto; color: var(--text-soft); }
+.map-scroll > svg { margin: auto; width: 100%; height: auto; color: var(--ink); fill: currentColor; font: 500 14px var(--font); }
+.map-edge { stroke: var(--ink); stroke-width: 2.5; fill: none; }
+.map-ms { stroke: var(--surface); stroke-width: 6; paint-order: stroke; stroke-linejoin: round; }
+.map-card { fill: var(--paper); stroke: var(--ink); stroke-width: 2; }
+.map-self { color: var(--on-marker); fill: currentColor; }
+.map-self .map-card, .map-star { fill: var(--marker); }
+.map-star { stroke: var(--on-marker); stroke-width: 2; stroke-linejoin: round; }
+.map-initial { font: 21px var(--hand); }
+.map-name { font-weight: 700; font-size: 15px; }
+.map-level, .map-count { font-size: 13px; }
+.map-list { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #room-pages { margin-top: 20px; color: var(--ink); }
 #room-pages fieldset { margin: 12px 0; min-width: 0; border: var(--line); border-radius: var(--r); }
 #room-pages legend { max-width: 100%; font-weight: 700; }

@@ -78,6 +78,8 @@ Trang **Phòng học** cho biết số người trong phòng và mỗi người 
 
 Một card Bluetooth chỉ giữ được một số kết nối. Vì vậy với nhóm 15–20 người, máy đã vào phòng sẽ nhận thêm tối đa 3 máy khác (chế độ **chuyển tiếp**). Máy mới tự chọn chỗ nối gần nhất còn trống. Chữ đi qua từng tầng tới mọi máy.
 
+Trong **Phòng học → Sơ đồ phòng**, ngôi sao đánh dấu chủ phòng, thẻ vàng là máy của bạn. Mỗi thẻ ghi tầng và số máy con nối trực tiếp. Khi một máy vào, rời hoặc đổi chỗ nối, sơ đồ tự cập nhật. Nếu đã đo tốc độ, đường nối tương ứng hiện độ trễ khứ hồi (ms).
+
 ```mermaid
 graph TD
   H["Máy chủ phòng · tầng 0"] --> A["Máy A · tầng 1"]
@@ -206,6 +208,8 @@ Google Docs style shared notes for a group sitting in the same room, connected o
 4. **Check the connection.** The Study room page shows the people count, which computer you connect through and your level (level 1 connects straight to the host).
 5. **Large groups relay automatically.** Each computer in the room accepts up to 3 more, forming a tree, so 15–20 people do not all hang off the host. Turn it off under **Settings → Let other computers connect through this one**. If relaying is unstable, turn it off everywhere and split into 2–3 smaller rooms.
 6. **No app?** Open `StudyDocs.html` in Chrome or Edge and press **Join room**. It can join but not create a room.
+
+Under **Study room → Room map**, a star marks the host and a yellow card marks your device. Each card shows the level and direct child count. The tree updates as devices join, leave or reconnect through a different parent. A link shows its round-trip time in milliseconds when a speed test has measured it.
 
 If something fails, press **Copy log** in the Study room and send it to whoever maintains the app. See [HUONG-DAN.md](HUONG-DAN.md) for the full guide.
 

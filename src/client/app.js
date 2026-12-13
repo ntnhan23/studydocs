@@ -20,6 +20,7 @@ import { readHead, fromMarkdown } from './markdown.js'
 import { roomChat } from './chat.js'
 import { drawMentions } from './comments.js'
 import { adoptDoc } from './images.js'
+import { roomMap } from './room-map.js'
 import { printSubject } from './print-subject.js'
 
 const view = () => $('#view')
@@ -522,7 +523,15 @@ function renderRoom () {
       <p><button class="btn" data-a="copy-log">${t('Sao chép nhật ký')}</button> <span id="copied" role="status"></span></p>
         <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.')}</p></section>
       <section class="card pad"><h2>${t('Trong phòng')}</h2><ul id="people-list" class="folk"></ul></section>
-    </div><section id="room-pages" class="card pad" hidden></section><section class="card pad" id="pomodoro"></section><section class="card pad" id="chat"></section><section class="card pad speed" id="speed" hidden></section></div>`
+    </div><section class="card pad" id="room-map" aria-labelledby="map-title">
+      <div class="map-heading"><h2 id="map-title">${t('Sơ đồ phòng')}</h2>
+        <span aria-hidden="true"><svg width="20" height="20" viewBox="-18 -18 36 36"><path d="M0 -15 L5 -5 16 -4 8 4 10 15 0 9 -10 14 -8 3 -15 -5 -5 -6 Z"/></svg>${t('Chủ phòng')}</span>
+        <span aria-hidden="true"><i></i>${t('Bạn')}</span>
+      </div>
+      <div class="map-scroll" role="region" aria-labelledby="map-title" tabindex="0"></div>
+    </section><section id="room-pages" class="card pad" hidden></section><section class="card pad" id="pomodoro"></section><section class="card pad" id="chat"></section><section class="card pad speed" id="speed" hidden></section></div>`
+  const drawMap = roomMap($('.map-scroll'))
+  const mapPanel = $('#room-map'); const columns = $('.page-room .two')
   mountPomodoro($('#pomodoro'))
   const run = async (btn, busy, fn) => {
     const old = btn.innerHTML
@@ -609,6 +618,11 @@ function renderRoom () {
       (people.length ? '' : `<li>${empty(t('Chưa có ai khác. Tạo phòng hoặc vào phòng để ghi cùng nhau.'))}</li>`)
     const box = $('#people-list'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
     drawPicker()
+    drawMap(s, lib.roomUsers())
+    // Khi phòng đông, danh sách người có thể dài hơn cả màn hình chiếu.
+    if (mapPanel.querySelector('.map-node')) {
+      if (columns.nextElementSibling === mapPanel) columns.before(mapPanel)
+    } else if (columns.previousElementSibling === mapPanel) columns.after(mapPanel)
     drawSpeed(s)
     drawTake(s)
     $('#room-lock').hidden = !s.lock || (s.role === 'client' && !s.connected)

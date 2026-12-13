@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -156,6 +157,38 @@ async function lose (i) {
   console.log('Tắt máy', i, 'các con', children, 'nối lại và hội tụ sau', Math.round(performance.now() - begin), 'ms')
 }
 
+async function checkMap (page, viewer) {
+  const expected = [...live.keys()].map(i => states.get(i))
+  const me = states.get(viewer).node
+  const host = expected.find(s => s.role === 'host').node
+  await page.waitForFunction(({ expected, me, host }) => {
+    const nodes = [...document.querySelectorAll('#room-map .map-node')]
+    const edges = [...document.querySelectorAll('#room-map .map-edge')]
+    if (nodes.length !== expected.length || edges.length !== expected.length - 1) return false
+    if (nodes.find(n => n.classList.contains('map-self'))?.dataset.node !== me ||
+        nodes.find(n => n.querySelector('.map-star'))?.dataset.node !== host) return false
+    return expected.every(([id, parent, depth, direct]) => nodes.some(n => n.dataset.node === id &&
+      n.querySelector('.map-level').textContent === 'Tầng ' + depth &&
+      n.querySelector('.map-count').textContent === 'Số con: ' + direct) &&
+      (!parent || edges.some(e => e.dataset.child === id && e.dataset.parent === parent)))
+  }, { expected: expected.map(s => [s.node, s.parent, s.depth, s.direct]), me, host }, { timeout: 60000 })
+  assert.equal(await page.locator('.map-star').count(), 1)
+  assert.equal(await page.locator('.map-self').count(), 1)
+  assert.equal(await page.locator('.map-self .map-card').evaluate(el => getComputedStyle(el).fill), 'rgb(255, 216, 77)')
+  assert.equal(await page.locator('.map-list li').count(), expected.length)
+  // Không máy nào khởi chạy phép đo tốc độ trong kịch bản này.
+  assert.equal(await page.locator('.map-ms').count(), 0)
+  await page.evaluate(() => document.fonts.ready.then(() => {}))
+  assert.ok(await page.locator('.map-node').evaluateAll(nodes => nodes.every(node => {
+    const card = node.querySelector('.map-card').getBoundingClientRect()
+    return [...node.querySelectorAll('text')].every(label => {
+      const rect = label.getBoundingClientRect()
+      return rect.left >= card.left && rect.right <= card.right
+    })
+  })), 'Chữ tràn ra ngoài thẻ máy')
+}
+
+let browser
 try {
   for (const i of all) await start(i)
   const password = 'phòng học'
@@ -217,10 +250,33 @@ try {
     console.log(d, 'chặng', times.length, 'mẫu, trung vị', pct(0.5), 'p90', pct(0.9), 'lớn nhất', pct(1), 'ms')
   }
   await until('Danh sách trang', async () => (await api(19, 'docs')).some(d => d.id === 'chuyen-tiep' && !d.local))
-  await lose(all.find(i => states.get(i).depth === 1 && states.get(i).direct > 0))
+  const relay = all.find(i => states.get(i).depth === 1 && states.get(i).direct > 0)
+  const viewer = all.find(i => states.get(i).parent === states.get(relay).node)
+  assert.equal(states.get(viewer).depth, 2)
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
+  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const page = await browser.newPage({ viewport: { width: 2048, height: 1200 }, colorScheme: 'light' })
+  await page.addInitScript(() => localStorage.setItem('studydocs-user', JSON.stringify({ name: 'Nguyễn Minh Anh', color: '#1f7a3d' })))
+  page.on('pageerror', e => { failure = e })
+  await page.goto('http://' + url(viewer) + '/#/room')
+  await checkMap(page, viewer)
+  assert.equal(await page.locator('.map-self circle').getAttribute('fill'), '#1f7a3d')
+  assert.equal(await page.locator('.map-self .map-initial').textContent(), 'N')
+  if (process.env.SHOTS) {
+    await mkdir(process.env.SHOTS, { recursive: true })
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+      await page.locator('#room-map').screenshot({ path: join(process.env.SHOTS, 'so-do-phong-' + theme + '.png'), animations: 'disabled' })
+    }
+  }
+  await lose(relay)
+  await checkMap(page, viewer)
+  await browser.close()
+  browser = null
   await lose(0)
   if (failure) throw failure
 } finally {
+  await browser?.close()
   await Promise.all([...live.keys()].map(stop))
   process.setMaxListeners(limit)
   await rm(root, { recursive: true, force: true, maxRetries: 5 })

@@ -189,6 +189,12 @@ const EN = {
   'Tô màu theo người viết': 'Color by author',
   'Môn học và thẻ': 'Subject and tags', 'Môn học': 'Subjects', 'Thẻ, cách nhau bằng dấu phẩy': 'Tags, separated by commas', 'Môn, thẻ': 'Subject, tags', 'Lưu': 'Save', 'Chưa lưu được': 'Not saved',
   // phòng học
+  'Sơ đồ phòng': 'Room map', 'Tầng {n}': 'Level {n}', 'Chủ phòng': 'Host',
+  '{name} nối qua {parent}, tầng {depth}': '{name} connects via {parent}, level {depth}',
+  'Mời một bạn vào phòng để xem đường nối giữa các máy.': 'Invite someone to see the connection between your devices.',
+  'Tạo phòng hoặc vào phòng để xem sơ đồ kết nối.': 'Create or join a room to see the connection map.',
+  'Đang chờ thông tin đường nối từ các máy trong phòng.': 'Waiting for connection details from the devices in the room.',
+  'Số con: {n}': 'Children: {n}',
   'Kết nối': 'Connection', 'Trong phòng': 'In the room', 'Hiển thị': 'Display', 'Hiện trạng thái Bluetooth trên thanh trên': 'Show Bluetooth status in the top bar',
   'Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.': 'One computer creates the room and those nearby join it. Everyone in the room can read and edit all of the host\'s documents. Without a password, anyone nearby with the app can join.',
   'cần mật khẩu': 'password needed', 'Phòng của {name} có khoá. Nhập mật khẩu để vào.': '{name}\'s room is locked. Enter the password to join.', 'sai mật khẩu': 'wrong password', 'Sai mật khẩu. Hỏi lại chủ phòng rồi nhập lần nữa.': 'Wrong password. Check with the host and try again.', 'phòng mất khoá': 'room no longer locked', 'Phòng này vừa nãy có mật khẩu, giờ thì không. Hỏi chủ phòng xem có đúng là họ mở lại không, rồi rời phòng và vào lại.': 'This room had a password and now it does not. Ask the host whether they reopened it, then leave and join again.',

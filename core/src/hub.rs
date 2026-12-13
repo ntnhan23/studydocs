@@ -76,7 +76,57 @@ struct Room {
     idle_since: Instant,
 }
 
+// Chỉ để vẽ, không dùng để định tuyến hay bầu chủ. Cha đứng trước con,
+// gốc có chỉ số cha bằng 0. Độ trễ tính theo 1/10 ms, chỉ có khi đã đo.
+type RoomMap = Vec<(String, String, usize, Option<u32>, String)>;
+
+// Giữ cả sơ đồ 24 máy trong làn thường, kể cả khi tên cần thoát ký tự JSON.
+fn map_name(name: &str) -> String {
+    let mut bytes = 0;
+    name.chars().take_while(|&c| {
+        bytes += c.len_utf8() + usize::from(matches!(c, '"' | '\\'));
+        bytes <= 28
+    }).collect::<String>().trim_end().to_owned()
+}
+
+fn read_map(value: &Value) -> Option<RoomMap> {
+    let rows = value.as_array().filter(|a| (1..=MAX_PEOPLE).contains(&a.len()))?;
+    let mut seen = HashSet::new();
+    let mut map = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if row.as_array()?.len() != 5 || row[1].as_str()?.len() > 128 { return None }
+        let who = Who::read(&row[0], &row[1])?;
+        let parent = row[2].as_u64().filter(|&p| p < i.max(1) as u64)?;
+        let ping = if row[3].is_null() { None } else { Some(row[3].as_u64().filter(|&v| v <= 600_000)? as u32) };
+        if !seen.insert(who.id.clone()) { return None }
+        let os = row[4].as_str().filter(|s| s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric()))?;
+        map.push((who.id, map_name(&who.name), parent as usize, ping, os.to_string()));
+    }
+    Some(map)
+}
+
+// Bản tin cũ có thể tới muộn sau khi đổi cha. Đối chiếu cả đường
+// về gốc với lời chào đã nhận, kể cả khi hai nhánh cùng một chủ phòng.
+fn map_matches_path(rows: &RoomMap, me: &str, path: &[String]) -> bool {
+    let Some(mut i) = rows.iter().position(|r| r.0 == me) else { return false };
+    for id in path.iter().rev() {
+        if i == 0 { return false }
+        i = rows[i].2;
+        if rows[i].0 != *id { return false }
+    }
+    i == 0
+}
+
+#[derive(Default)]
+struct MapState {
+    received: RoomMap,
+    sent: Option<u64>,
+    updates: u32,
+    ping: Option<u32>,
+}
+
 struct Session {
+    map: MapState,
     chat: bool,
     seen: Instant,
     chunk: usize,
@@ -94,12 +144,13 @@ struct Session {
 
 impl Session {
     fn new() -> Self {
-        Self { chat: false, seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), closing: HashSet::new(), peer: None, known: false, measured: None, views: None, branch: 1, joined: 0, heir: None, refused: HashSet::new() }
+        Self { map: MapState::default(), chat: false, seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), closing: HashSet::new(), peer: None, known: false, measured: None, views: None, branch: 1, joined: 0, heir: None, refused: HashSet::new() }
     }
 }
 
 #[derive(Default)]
 struct Link {
+    map: MapState,
     radio: Value,
     typing_ready: Arc<Notify>,
     chat_enabled: bool,
@@ -721,6 +772,52 @@ impl Hub {
         for id in old { if !self.link.mirror.contains(&id) { self.close_if_unused(&id) } }
     }
     fn branch(&self) -> usize { 1 + self.members().map(|(_, s)| s.branch).sum::<usize>() }
+    fn branch_map(&self) -> RoomMap {
+        let mut rows = vec![(self.me.id.clone(), map_name(&self.me.name), 0, self.link.map.ping, std::env::consts::OS.to_string())];
+        let mut children: Vec<_> = self.members().map(|(_, s)| s).collect();
+        children.sort_by_key(|s| s.joined);
+        let mut seen = HashSet::from([self.me.id.clone()]);
+        for s in children {
+            let offset = rows.len();
+            if s.map.received.is_empty() {
+                if let Some(w) = &s.heir {
+                    if rows.len() < MAX_PEOPLE && seen.insert(w.id.clone()) { rows.push((w.id.clone(), map_name(&w.name), 0, s.map.ping, String::new())) }
+                }
+            }
+            for (i, (id, name, parent, ping, os)) in s.map.received.iter().enumerate() {
+                if rows.len() >= MAX_PEOPLE || !seen.insert(id.clone()) { break }
+                let latency = if i == 0 { ping.or(s.map.ping) } else { *ping };
+                rows.push((id.clone(), name.clone(), if i == 0 { 0 } else { offset + *parent }, latency, os.clone()));
+            }
+        }
+        rows
+    }
+    fn room_map(&self) -> RoomMap {
+        if self.role == Role::Host { self.branch_map() }
+        else if self.link.connected { self.link.map.received.clone() }
+        else { vec![] }
+    }
+    // Mỗi nhánh báo lên, chủ tổng hợp rồi truyền xuống. Chỉ gửi khi đổi
+    // hoặc khi dấu trong ping/pong cho thấy bản trước bị mất.
+    fn sync_map(&mut self) {
+        if self.link.connected && !self.path.is_empty() {
+            let rows = json!(self.branch_map());
+            let mark = list_hash(&rows);
+            if self.link.map.sent.replace(mark) != Some(mark) {
+                self.send_up(0, json!({"t":"roomMap","rows":rows}).to_string().into_bytes());
+            }
+        }
+        if !self.members().any(|(_, s)| !s.map.received.is_empty()) { return }
+        let map = self.room_map();
+        if map.len() < 2 { return }
+        let rows = json!(map);
+        let mark = list_hash(&rows);
+        let targets: Vec<_> = self.members().filter(|(_, s)| !s.map.received.is_empty() && s.map.sent != Some(mark)).map(|(&sid, _)| sid).collect();
+        for sid in targets {
+            self.sessions.get_mut(&sid).unwrap().map.sent = Some(mark);
+            self.ctrl(sid, json!({"t":"roomMap","rows":rows,"mark":mark}));
+        }
+    }
     fn population(&self) -> usize {
         if self.role == Role::Host { self.branch() } else { self.total.max(self.branch() + self.path.len()) }
     }
@@ -963,6 +1060,17 @@ impl Hub {
             }
         }
         let hash = r.hash;
+        if msg.starts_with(&[MSG_SYNC as u8, UPDATE as u8]) {
+            // Chỉ đánh dấu những đường thực sự có mặt trong lần chuyển này.
+            for conn in r.conns.values() {
+                let state = match conn.kind {
+                    Kind::Uplink => &mut self.link.map,
+                    Kind::Ble(sid) => match self.sessions.get_mut(&sid) { Some(s) => &mut s.map, None => continue },
+                    Kind::Ws(_) => continue,
+                };
+                state.updates = state.updates.wrapping_add(1);
+            }
+        }
         if from_child {
             for sid in ble { self.queue(sid, hash, msg.clone()) }
         } else if !ble.is_empty() {
@@ -1429,6 +1537,13 @@ impl Hub {
                 let docs = self.search_in(m["q"].as_str().unwrap_or(""), true, m["findSubject"].as_str());
                 self.ctrl(sid, json!({"t": "find", "n": m["n"], "docs": docs}));
             }
+            "roomMap" if self.sessions[&sid].joined > 0 => {
+                let Some(rows) = read_map(&m["rows"]) else { return };
+                if rows.iter().any(|r| r.0 == self.me.id || self.path.contains(&r.0)) { return }
+                let s = self.sessions.get_mut(&sid).unwrap();
+                if s.heir.as_ref().is_some_and(|w| w.id != rows[0].0) { return }
+                s.map.received = rows;
+            }
             "branch" | "ping" => {
                 if let Some(n) = m["count"].as_u64().filter(|&n| n > 0 && n <= 64) {
                     self.sessions.get_mut(&sid).unwrap().branch = n as usize;
@@ -1439,6 +1554,11 @@ impl Hub {
                 let limit = self.allowance(sid);
                 if limit == 0 { return self.ctrl(sid, json!({"t":"full"})) }
                 let mut pong = json!({"t": "pong", "heir": offered, "total": self.population()});
+                if let Some(mark) = m["map"].as_u64() {
+                    let state = &mut self.sessions.get_mut(&sid).unwrap().map;
+                    if state.sent != Some(mark) { state.sent = None }
+                    pong["map"] = json!(list_hash(&json!(state.received)));
+                }
                 if m.get("pomoRev").is_some_and(|rev| *rev != self.pomo["rev"]) { self.send_pomo(sid) }
                 if !self.crew.room.is_empty() { pong["active"] = json!(self.active()); pong["limit"] = json!(limit) }
                 self.ctrl(sid, pong);
@@ -1706,6 +1826,7 @@ impl Hub {
         self.full = None;
         self.protocol_refusal = None;
         self.link.up = true;
+        self.link.map = MapState::default();
         self.link.last_edit = None;
         self.link.radio = Value::Null;
         self.radio(mtu, None, None, None, None, None);
@@ -1733,6 +1854,7 @@ impl Hub {
         self.lost_room();
     }
     fn lost_room(&mut self) {
+        self.link.map = MapState::default();
         self.speed.fail("Mất kết nối trong lúc đo. Thử lại sau.");
         self.stop_batch();
         self.link.listed = false;
@@ -1890,7 +2012,13 @@ impl Hub {
                             self.link.clash.insert(name.into());
                         }
                     }
+                    "roomMap" if self.link.connected => {
+                        let Some(rows) = read_map(&m["rows"]) else { return };
+                        if !map_matches_path(&rows, &self.me.id, &self.path) || m["mark"].as_u64() != Some(list_hash(&json!(rows))) { return }
+                        self.link.map.received = rows;
+                    }
                     "pong" if m["heir"].is_boolean() => {
+                        if m["map"].is_u64() && m["map"].as_u64() != self.link.map.sent { self.link.map.sent = None }
                         self.link.last_rx = Some(Instant::now());
                         if let Some(n) = m["total"].as_u64() { self.total = n.clamp(1, 64) as usize }
                         self.branch_limit = m["limit"].as_u64().unwrap_or(64).clamp(1, 64) as usize;
@@ -2031,6 +2159,8 @@ impl Hub {
                     let down = m["down"].as_u64().unwrap_or(0).min(100_000_000) as u32;
                     if up > 0 && down > 0 {
                         self.speed.typing = None;
+                        let ping = m["ping"].as_f64().filter(|p| (0.0..=60_000.0).contains(p));
+                        if let Some(s) = self.sessions.get_mut(&sid) { s.map.ping = ping.map(|p| (p * 10.0).round() as u32) }
                         self.speed.last = Some((down, up, m["ping"].as_f64().unwrap_or(0.0).clamp(0.0, 60_000.0)))
                     }
                 }
@@ -2121,6 +2251,7 @@ impl Hub {
             self.link.out.drop_speed(self.link.sid, run);
             self.speed.run = None;
             self.speed.last = Some((up, down, ping));
+            self.link.map.ping = Some((ping.min(60_000.0) * 10.0).round() as u32);
             self.send_up(0, json!({"t": "speedend", "run":run, "down": down, "ping": ping}).to_string().into_bytes());
         }
     }
@@ -2165,6 +2296,7 @@ impl Hub {
         }
         for (id, c, msg) in pending { self.broadcast(&id, msg, c) }
         self.link.delegated.retain(|_, (_, _, at)| at.elapsed() < Duration::from_secs(16));
+        self.sync_map();
         if self.role == Role::Client && self.link.connected {
             let count = self.branch();
             let views = self.views();
@@ -2242,7 +2374,10 @@ impl Hub {
             let mut ping = json!({"t": "ping", "h": crew_mark(&self.crew), "count": self.branch()});
             ping["pomoRev"] = self.pomo["rev"].clone();
             if self.chat_enabled() { ping["chat"] = json!(self.chat.last()) }
-            if !self.path.is_empty() { ping["views"] = json!(self.link.views) }
+            if !self.path.is_empty() {
+                ping["map"] = json!(list_hash(&json!(self.link.map.received)));
+                ping["views"] = json!(self.link.views);
+            }
             self.send_up(0, ping.to_string().into_bytes());
             // bài bị trùng mã lúc trước: bài kia có thể đã đóng
             if n.is_multiple_of(30) { self.link.clash.clear() }
@@ -2341,6 +2476,13 @@ impl Hub {
         let (measure, speed) = self.speed.status();
         let quiet = self.speed.busy(); // đang đo thì đừng báo là đang gửi ảnh
         let joining = self.link.joining.filter(|_| self.full.is_none() && self.link.locked.is_empty() && self.error.is_none());
+        let mut activity = std::collections::BTreeMap::new();
+        if self.link.connected { activity.insert(&self.me.id, self.link.map.updates); }
+        for (_, s) in self.members() {
+            if let Some(id) = s.map.received.first().map(|r| &r.0).or_else(|| s.heir.as_ref().map(|w| &w.id)) {
+                activity.insert(id, s.map.updates);
+            }
+        }
         let mut status = json!({
             "role": match self.role { Role::None => "none", Role::Host => "host", Role::Client => "client" },
             "pomo": self.pomo,
@@ -2362,6 +2504,8 @@ impl Hub {
             "backupError": self.rooms.values().any(|r| r.backup_pending),
             "fileError": self.files.write_failed, "files": self.files.status(), "fileRate": self.files.rate(),
         });
+        status["roomMap"] = json!(self.room_map());
+        status["activity"] = json!(activity);
         status["chat"] = json!(self.chat_enabled().then(|| self.chat.last()));
         status["wrongProtocol"] = json!(self.link_over() == Some(WRONG_PROTOCOL));
         status["protocolRefusal"] = json!(self.protocol_refusal.is_some_and(|at| at.elapsed() < Duration::from_secs(10)));
@@ -3657,6 +3801,8 @@ mod tests {
             assert!(typing["p90"].as_f64().unwrap() >= typing["median"].as_f64().unwrap());
             assert!(s["measure"].is_null() && s["speed"]["up"].as_u64() > Some(0) && s["speed"]["down"].as_u64() > Some(0), "{s}");
             assert_eq!((&h.status()["speed"]["up"], &h.status()["speed"]["down"]), (&s["speed"]["down"], &s["speed"]["up"]));
+            assert_eq!(a.link.map.ping, h.sessions[&a.link.sid].map.ping);
+            assert!(a.link.map.ping.is_some() && b.link.map.ping.is_none());
             assert!(h.speed.serve.is_none() && !a.heavy() && !h.heavy());
             // đo lại ngay thì phải chờ; huỷ thì cả hai phía sạch
             a.speed_start().unwrap();
@@ -3858,6 +4004,34 @@ mod tests {
     }
 
     #[test]
+    fn room_map_fits_normal_lane() {
+        for name in ["\\".repeat(32), "ệ".repeat(32)] {
+            let rows: RoomMap = (0..MAX_PEOPLE).map(|i| (
+                mesh::new_mark(), map_name(&name), i.saturating_sub(1), Some(600_000), "x".repeat(12)
+            )).collect();
+            let msg = json!({"t":"roomMap", "rows":rows, "mark":u32::MAX});
+            assert!(msg.to_string().len() + lock::EXTRA < BULK_MIN);
+            assert_eq!(read_map(&msg["rows"]), Some(rows));
+        }
+    }
+
+    #[test]
+    fn room_map_rejects_invalid_or_stale_paths() {
+        let (host, relay, leaf) = (mesh::new_mark(), mesh::new_mark(), mesh::new_mark());
+        let mut rows = json!([[host, "H", 0, null, "linux"], [relay, "A", 0, 152, "windows"], [leaf, "B", 1, null, ""]]);
+        let map = read_map(&rows).unwrap();
+        assert_eq!(map[1].3, Some(152));
+        assert_eq!(map[2].3, None);
+        assert!(map_matches_path(&map, &leaf, &[host.clone(), relay]));
+        assert!(!map_matches_path(&map, &leaf, std::slice::from_ref(&host)));
+        rows[2][2] = json!(2);
+        assert!(read_map(&rows).is_none());
+        rows[2][2] = json!(1);
+        rows[2][0] = json!(host);
+        assert!(read_map(&rows).is_none());
+    }
+
+    #[test]
     fn relay_without_editor() {
         fn settle(root: &mut Hub, relay: &mut Hub, leaf: &mut Hub) {
             for _ in 0..5000 {
@@ -3884,12 +4058,18 @@ mod tests {
             settle(&mut h, &mut a, &mut b);
         }
         assert_eq!(text(&mut b, "r"), "chữ từ chủ");
+        let map = b.room_map();
+        assert_eq!(map, h.room_map());
+        assert_eq!(map.len(), 3);
+        assert_eq!(map[2], (b.me.id.clone(), b.me.name.clone(), 1, None, std::env::consts::OS.to_string()));
+        let updates = a.link.map.updates;
         let v = ui(&mut b, "r");
         typed(&mut b, "r", &v, "từ lá");
         b.handle("r", v.conn, &awareness_msg(&[(8, 1, b"{}".to_vec())]));
         settle(&mut h, &mut a, &mut b);
         assert_eq!(text(&mut h, "r"), text(&mut b, "r"));
         assert_eq!(h.rooms["r"].aw[&8].0, 1);
+        assert!(a.link.map.updates > updates);
         let bytes = noise(43000);
         let size = bytes.len() as u64;
         let hash = files::store(&h.files.root(), &bytes).unwrap();
@@ -3899,10 +4079,19 @@ mod tests {
         b.pump_files();
         settle(&mut h, &mut a, &mut b);
         assert_eq!(std::fs::read(b.files.path(&hash).unwrap()).unwrap(), bytes);
+        // Khi lá rời, chỉ còn chủ và máy chuyển tiếp trên cả hai sơ đồ.
+        a.drop_session(b.link.sid);
+        a.sync_map();
+        air(&mut h, &mut [&mut a], |_| false);
+        h.sync_map();
+        air(&mut h, &mut [&mut a], |_| false);
+        assert_eq!(h.room_map(), map[..2]);
+        assert_eq!(a.room_map(), h.room_map());
         // Lời chào chứa chính mình trong dãy tổ tiên phải bị từ chối.
         b.link_down();
         b.link_up(None);
         let id = b.me.id.clone();
+        assert!(b.room_map().is_empty());
         let room = b.crew.room.clone();
         forged(&mut b, json!({"t":"hello","protocol":PROTOCOL,"room":room,"path":[id]}));
         assert!(!b.link.connected && b.link_over().is_some());
