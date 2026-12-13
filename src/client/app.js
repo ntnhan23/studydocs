@@ -463,6 +463,11 @@ $('#open-side').onclick = toggleSide
 $('#shade').onclick = () => $('#app').classList.remove('side-open')
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#app').classList.remove('side-open') })
 // Thông báo không lấy tiêu điểm khi đang gõ.
+let fileError = false
+net.onStatus(s => {
+  if (s.fileError && !fileError) notice(t('Chưa lưu được'), t('Không lưu được tệp xuống ổ cứng'))
+  fileError = !!s.fileError
+})
 let lastMove
 let picking = false
 let banner
@@ -480,7 +485,8 @@ net.onStatus(s => {
   el.setAttribute('role', 'status')
   el.textContent = prompt ? roomState(s).text : m.how === 'back'
     ? t('Máy {to} đang giữ phòng. Bạn đã nối lại.', m)
-    : t('Máy {from} đã rời, máy {to} giữ phòng tiếp.', m)
+    : m.how === 'me' ? t('Bạn đang giữ phòng thay {from}. Chỉ các trang của phòng được chia sẻ.', m)
+      : t('Máy {from} đã rời, máy {to} giữ phòng tiếp.', m)
   document.body.append(el)
   setTimeout(() => el.remove(), 6000)
 })

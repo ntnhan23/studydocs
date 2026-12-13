@@ -140,6 +140,8 @@ struct Sent {
 
 #[derive(Default)]
 pub struct Outbox {
+    // 8 byte đầu nội dung tài liệu (trước nén) là mã lượt mở, dùng chung khi phát cho nhiều máy.
+    pub generations: HashMap<u16, [u8; 8]>,
     items: VecDeque<Item>,
     repeat: Option<Vec<u8>>,
     sent: VecDeque<Sent>,
@@ -148,6 +150,9 @@ pub struct Outbox {
     pub progress: Option<(usize, usize)>,
 }
 
+fn tagged(gen_id: Option<&[u8; 8]>, msg: Vec<u8>) -> Vec<u8> {
+    match gen_id { Some(g) => [g.as_slice(), &msg].concat(), None => msg }
+}
 fn pack(key: &Option<(std::sync::Arc<Key>, u8)>, room: u16, plain: bool, msg: &[u8]) -> Vec<u8> {
     let mut b = match key {
         Some((k, dir)) if !plain => k.seal(*dir, room, msg),
@@ -196,6 +201,9 @@ impl Outbox {
     }
 
     /// Đang có hàng nặng riêng cho máy này trong phòng này (đừng gửi lặp lại khi nó hỏi đồng bộ lần nữa)
+    pub fn queued(&self, id: u16, room: u16) -> bool {
+        self.items.iter().any(|i| i.id == id && i.room == room)
+    }
     pub fn has_bulk(&self, id: u16, room: u16) -> bool {
         self.waiting(id, room) > 0
     }
@@ -219,6 +227,16 @@ impl Outbox {
     pub fn drop_speed(&mut self, id: u16, run: u32) {
         self.items.retain(|i| i.id != id || i.speed != Some(run));
         self.sent.retain(|s| s.id != id || s.speed != Some(run));
+        self.clear_idle_progress();
+    }
+    pub fn drop_files(&mut self) {
+        self.items.retain(|i| i.room != FILES);
+        self.sent.retain(|s| s.room != FILES);
+    }
+    pub fn drop_doc(&mut self, id: u16, room: u16) {
+        self.items.retain(|i| i.id != id || i.room != room);
+        self.sent.retain(|s| s.id != id || s.room != room);
+        if self.repeat.as_ref().and_then(|b| address(b)) == Some((id, room)) { self.repeat = None }
         self.clear_idle_progress();
     }
     pub fn drop_for(&mut self, id: u16) {
@@ -274,6 +292,7 @@ impl Outbox {
         let (tx, rx) = tokio::sync::oneshot::channel();
         it.preparing = Some(rx);
         let (msg, key, room, plain) = (std::mem::take(&mut it.msg), self.key.clone(), it.room, it.plain);
+        let msg = tagged(self.generations.get(&room), msg);
         runtime.spawn_blocking(move || {
             let _ = tx.send(prepare_body(&key, room, plain, &msg));
             wake.notify_one();
@@ -295,6 +314,7 @@ impl Outbox {
             // vừa một mẩu sau khi gộp, Yjs áp dụng hai bản giống nhau như một.
             let repeat = it.pos == 0 && it.id == BROADCAST && it.room != 0 && update_of(&it.msg).is_some();
             if it.pos == 0 {
+                it.msg = tagged(self.generations.get(&it.room), std::mem::take(&mut it.msg));
                 it.msg = pack(&self.key, it.room, it.plain, &it.msg);
             }
             let end = (it.pos + size - HEAD).min(it.msg.len());
@@ -311,7 +331,7 @@ impl Outbox {
         if it.bulk.is_none() {
             let (zip, body) = match &mut it.preparing {
                 Some(rx) => rx.try_recv().ok()?,
-                None => prepare_body(&self.key, it.room, it.plain, &it.msg),
+                None => prepare_body(&self.key, it.room, it.plain, &tagged(self.generations.get(&it.room), std::mem::take(&mut it.msg))),
             };
             let body = std::sync::Arc::new(body);
             it.msg = vec![];
@@ -443,7 +463,7 @@ impl Inbox {
         }
         let Some(p) = self.parts.get_mut(&key) else { return Got::None };
         // mẩu của phòng khác chen vào = mất mẩu đầu/cuối ở giữa
-        if p.room != room || p.buf.len().saturating_add(data.len()) > BULK_MIN + 4 + EXTRA {
+        if p.room != room || p.buf.len().saturating_add(data.len()) > BULK_MIN + 8 + 4 + EXTRA {
             self.parts.remove(&key);
             return Got::Broken { id, room };
         }
@@ -517,6 +537,10 @@ impl Inbox {
     pub fn has_bulk(&self) -> bool { !self.bulk.is_empty() }
     pub fn progress(&self) -> Option<(usize, usize)> {
         self.bulk.values().find(|b| b.room != FILES).map(|b| (b.have.iter().map(|(a, b)| b - a).sum(), b.buf.len()))
+    }
+    pub fn drop_doc(&mut self, from: u16, room: u16) {
+        self.parts.retain(|(f, _), p| *f != from || p.room != room);
+        self.bulk.retain(|(f, _), p| *f != from || p.room != room);
     }
     pub fn drop_for(&mut self, from: u16) {
         self.parts.retain(|k, _| k.0 != from);

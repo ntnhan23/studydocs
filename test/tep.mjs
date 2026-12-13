@@ -86,6 +86,7 @@ try {
   // ----- Đứt giữa chừng -----
   const big = Buffer.alloc(200_000); for (let i = 0, r = 9; i < big.length; i++) { r = (r * 1103515245 + 12345) & 0x7fffffff; big[i] = r >> 11 }
   const up1 = await (await fetch(A + 'api/files', { method: 'POST', body: big })).json(); assert.deepEqual(up1, { ok: true, hash: sha(big), size: big.length })
+  await a.evaluate(({ hash, size }) => editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'file', attrs: { file: hash, size, name: 'test.bin' } }), up1)
   const want = () => post(`${B}api/files/${up1.hash}/want`, { size: big.length, now: true }); const have = async () => (await (await fetch(B + 'api/info')).json()).status.files.find((f) => f.hash === up1.hash)
   await want(); let h0; for (let i = 0; i < 400 && !((h0 = await have())?.have > 60_000); i++) await nap(100)
   assert.equal(h0.state, 'run'); assert.ok(h0.rate > 0 && h0.have < big.length)

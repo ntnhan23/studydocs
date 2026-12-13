@@ -5,7 +5,7 @@ import { ResizableNodeView } from '@tiptap/core'
 import * as Y from 'yjs'
 import { putFile, getFile, watchFile, readyURL, validFile, hashOf } from './files.js'
 import { t } from './prefs.js'
-import { dialog } from './util.js'
+import { dialog, notice } from './util.js'
 import { imageProgress } from './motion.js'
 
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
@@ -55,7 +55,7 @@ async function shrink (file, img) {
 export async function storeImage (file, small = true) {
   let img = await open(file); const blob = small ? await shrink(file, img) : file
   if (blob !== file) img = await open(blob)
-  const { hash, size } = await putFile(blob, { durable: !small }); const [w, h] = sizeOf(img)
+  const { hash, size } = await putFile(blob); const [w, h] = sizeOf(img)
   return { src: null, file: hash, size, thumb: thumbOf(img), w, h }
 }
 
@@ -77,7 +77,7 @@ export function adoptImages (ydoc) {
         again = false
         for (const el of [...ydoc.getXmlFragment('content').createTreeWalker((x) => x instanceof Y.XmlElement && x.nodeName === 'image')]) {
           const src = el.getAttribute('src'); if (!isInline(src) || el.getAttribute('file') || bad.has(src)) continue
-          let a; try { a = await fromURL(src) } catch (e) { console.warn('adoptImages', e.message); bad.add(src); setTimeout(() => bad.delete(src), 60000); continue }
+          let a; try { a = await fromURL(src) } catch (e) { if (!bad.size) notice(t('Chưa chèn được ảnh'), t(e.message)); bad.add(src); setTimeout(() => bad.delete(src), 60000); continue }
           if (ydoc.isDestroyed || !el.doc || el.getAttribute('src') !== src) continue // trong lúc chờ, ảnh đã bị xoá hoặc máy khác đổi rồi
           ydoc.transact(() => { for (const [k, v] of Object.entries(a)) if (v != null) el.setAttribute(k, v); el.removeAttribute('src') }, 'tep')
         }

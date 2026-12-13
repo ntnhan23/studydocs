@@ -178,9 +178,8 @@ async fn reunite(app: &Arc<App>) -> Option<Spot> {
     loop {
         // lệch nhau một chút để hai máy không cùng quét, cùng nối một lúc
         sleep(Duration::from_millis(700 + u64::from(app.cfg.port % 7) * 90)).await;
-        if app.hub().yield_to.is_some() { return None }
         if !app.hub().look_gap().is_some_and(|g| last.elapsed() >= g) { continue }
-        let mine = app.hub().claim();
+        let mine = app.hub().start_probe();
         for (spot, name) in look(app, 4).await.unwrap_or_default() {
             let _probe = app.probing.lock().await;
             let Ok(other) = meet(app, &spot, &mine).await else { continue };
@@ -265,8 +264,8 @@ where
             "hello" if !sealed => {
                 if m["room"].as_str() != Some(&crew.room) { return Err("phòng khác".into()) }
                 match (m["lock"].as_str(), password.is_empty()) {
-                    (None, true) => asked = true,
-                    (Some(salt), false) => {
+                    (None, true) if m.get("lock").is_none() => asked = true,
+                    (Some(salt), false) if mesh::valid_salt(salt) => {
                         if key.as_ref().is_some_and(|k| k.1 == salt) { continue }
                         let k = Arc::new(Key::derive(password, &lock::unhex(salt).ok_or("muối hỏng")?));
                         out.push_plain(sid, text(json!({"t": "auth", "p": k.proof(sid)})));
@@ -283,7 +282,7 @@ where
                 out.push(sid, 0, text(json!({"t": "heirq"})));
             }
             "denied" if key.is_some() && !sealed => return Err("cùng mã phòng nhưng mật khẩu khác".into()),
-            "heirs" if sealed || password.is_empty() => {
+            "heirs" if asked && (sealed || password.is_empty()) => {
                 let other = Crew::read(&m).filter(|c| c.room == crew.room).ok_or("thư hỏng")?;
                 if mesh::wins((crew.term, &crew.host.id), (other.term, &other.host.id)) {
                     out.push(sid, 0, text(json!({"t": "heirmeet", "term": crew.term, "id": crew.host.id, "name": crew.host.name})));
@@ -520,6 +519,7 @@ async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready
                 let _ = r.send(Err(e)); // chưa từng vào được phòng
                 return Next::Stop;
             }
+            if app.hub().my_turn() { return Next::Lead }
             if was_in {
                 home = Some(spot);
                 queue.clear();
@@ -663,6 +663,7 @@ where
     let reader = async {
         while let Some(c) = notes.next().await {
             let mut h = app.hub();
+            if h.link_silent() { return "Không còn tín hiệu từ chủ phòng".into() }
             h.link_chunk(&c);
             if let Some(e) = h.link_over() { return e.to_string() }
         }

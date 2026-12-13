@@ -43,21 +43,47 @@ const app = {
 
 // ---------------------------------------------------------------- mở thẳng file HTML
 // Kho trong IndexedDB: 'tep' = tệp đủ (mã -> Blob), 'do' = mẩu của tệp đang dở ('mã/vị trí' -> bytes). Trình duyệt không cho thì giữ trong bộ nhớ.
-const memory = { tep: new Map(), do: new Map() }
+const memory = new Map() // chỉ dành cho bản tải về xem tạm
 const base = () => (base.open ||= new Promise((resolve) => {
   try {
     const r = indexedDB.open('studydocs-tep', 1)
     r.onupgradeneeded = () => { r.result.createObjectStore('tep'); r.result.createObjectStore('do') }
-    r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(null)
+    r.onsuccess = () => {
+      const db = r.result
+      cleanParts(db)
+      resolve(db)
+    }
+    r.onerror = () => resolve(null)
   } catch { resolve(null) }
 }))
 async function store (name, mode, f) {
   const d = await base(); if (!d) return undefined
   return new Promise((resolve, reject) => { const x = d.transaction(name, mode); const r = f(x.objectStore(name)); x.oncomplete = () => resolve(r?.result); x.onabort = x.onerror = () => reject(x.error) })
 }
-async function save (name, key, value) { // kho đầy hay bị chặn thì vẫn giữ được tới khi đóng trang
-  try { if (await base()) { await store(name, 'readwrite', (s) => s.put(value, key)); memory[name].delete(key); return } } catch (e) { console.warn('IndexedDB', e) }
-  memory[name].set(key, value)
+// Bản web chỉ nối một chủ phòng. Đếm trong cùng giao dịch để cả các thẻ khác cũng dùng chung trần.
+function cleanParts (db) {
+  const s = db.transaction('do', 'readwrite').objectStore('do')
+  const keys = s.getAllKeys()
+  keys.onsuccess = () => {
+    for (const hash of new Set(keys.result.map((k) => k.split('/')[0]).filter(validFile))) {
+      const at = s.get('@' + hash)
+      at.onsuccess = () => {
+        if (!at.result || Date.now() - at.result > 86400000) {
+          s.delete(pieces(hash)); s.delete('@' + hash)
+        }
+      }
+    }
+  }
+}
+function savePart (hash, at, data) {
+  store('do', 'readwrite', (s) => {
+    const count = s.count()
+    count.onsuccess = () => {
+      if ((count.result + 2) * PIECE > (128 << 20)) return
+      s.put(Date.now(), '@' + hash)
+      s.put(data, hash + '/' + at)
+    }
+  }).catch((e) => console.warn('IndexedDB', e))
 }
 const pieces = (hash) => IDBKeyRange.bound(hash + '/', hash + '0') // '0' đứng ngay sau '/'
 const wants = new Map() // mã -> { size, now, stopped, parts: Map(vị trí -> bytes), got, asked: Map(vị trí -> lúc xin), tried, rx }
@@ -66,10 +92,15 @@ const tell = () => { if (!tell.timer) tell.timer = setTimeout(() => { tell.timer
 const web = {
   async put (blob) {
     const bytes = new Uint8Array(await blob.arrayBuffer()); const hash = hashOf(bytes)
-    await save('tep', hash, new Blob([bytes])); wants.delete(hash); tell()
+    try {
+      if (!await base()) throw new Error()
+      await store('tep', 'readwrite', (s) => s.put(new Blob([bytes]), hash))
+    } catch { throw new Error(t('Không lưu được tệp xuống ổ cứng')) }
+    link.fileError = false
+    memory.delete(hash); wants.delete(hash); tell()
     return { hash, size: bytes.length }
   },
-  get: async (hash) => memory.tep.get(hash) || await store('tep', 'readonly', (s) => s.get(hash)) || null,
+  get: async (hash) => memory.get(hash) || await store('tep', 'readonly', (s) => s.get(hash)) || null,
   has: async (hash) => !!await web.get(hash),
   async want (hash, size, now) {
     if (await web.has(hash)) return
@@ -111,15 +142,27 @@ async function onPiece (msg) {
   if (w.size !== size) { if (w.got) return; w.size = size; w.asked.clear() } // cỡ ghi trong tài liệu sai
   w.asked.delete(at); w.rx = air = Date.now()
   if (w.parts.has(at)) return pump()
-  down.add(data.length); w.parts.set(at, data); w.got += data.length; save('do', hash + '/' + at, data); tell()
+  down.add(data.length); w.parts.set(at, data); w.got += data.length; savePart(hash, at, data); tell()
   if (w.got < size) return pump()
   const all = new Uint8Array(size); w.parts.forEach((d, at) => all.set(d, at))
-  store('do', 'readwrite', (s) => s.delete(pieces(hash))).catch(() => {}); for (const k of memory.do.keys()) if (k.startsWith(hash)) memory.do.delete(k)
-  if (hashOf(all) === hash) { await save('tep', hash, new Blob([all])); wants.delete(hash) } else { console.warn('sha256', hash); w.parts.clear(); w.got = 0; w.bad = (w.bad || 0) + 1; if (w.bad >= 3) { w.stopped = true; w.bad = 0 } }
+  if (hashOf(all) === hash) {
+    try { await web.put(new Blob([all])) } catch {
+      memory.set(hash, new Blob([all]))
+      wants.delete(hash)
+      link.fileError = true; link.emit()
+    }
+  } else {
+    console.warn('sha256', hash); w.parts.clear(); w.got = 0; w.bad = (w.bad || 0) + 1
+    if (w.bad >= 3) { w.stopped = true; w.bad = 0 }
+  }
+  if (!memory.has(hash)) {
+    await store('do', 'readwrite', (s) => { s.delete(pieces(hash)); s.delete('@' + hash) }).catch((e) => console.warn('IndexedDB', e))
+  }
   pump(); tell()
 }
 async function serve (m) {
-  if (!validFile(m.f)) return
+  if (!validFile(m.f) || !link.sharedFile(m.f)) return
+  const turn = link.joined
   const blob = await web.get(m.f)
   if (!blob) return link.sendCtrl({ t: 'fileno', f: m.f })
   for (const at of Array.isArray(m.a) ? m.a.slice(0, 8) : []) {
@@ -128,6 +171,7 @@ async function serve (m) {
     sent.set(key, Date.now()); if (sent.size > 500) sent.delete(sent.keys().next().value)
     const data = new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer()); const msg = new Uint8Array(HEAD + data.length)
     msg.set(unhex(m.f)); new DataView(msg.buffer).setUint32(32, blob.size); new DataView(msg.buffer).setUint32(36, at); msg.set(data, HEAD)
+    if (turn !== link.joined || !link.sharedFile(m.f)) return
     link.send(FILES, msg)
   }
 }
@@ -137,7 +181,12 @@ link.files = {
   piece: (msg) => { onPiece(msg).catch((e) => console.error(e)) },
   async ctrl (m) {
     if (m.t === 'fileget') return serve(m)
-    if (m.t === 'filewho' && Array.isArray(m.f)) { const f = []; for (const h of m.f.slice(0, 32)) if (validFile(h) && await web.has(h)) f.push(h); if (f.length) link.sendCtrl({ t: 'filehave', f }) }
+    if (m.t === 'filewho' && Array.isArray(m.f)) {
+      const turn = link.joined; const have = []
+      for (const h of m.f.slice(0, 32)) if (validFile(h) && link.sharedFile(h) && await web.has(h)) have.push(h)
+      const f = have.filter((h) => link.sharedFile(h))
+      if (f.length && turn === link.joined) link.sendCtrl({ t: 'filehave', f })
+    }
     if (m.t === 'fileno') { const w = wants.get(m.f); if (w && Date.now() - w.rx > COLD) { w.asked.clear(); pump() } }
   }
 }
@@ -156,10 +205,9 @@ function remember (hash, blob) {
 /// Địa chỉ blob: của một tệp nhỏ đang có sẵn trong bộ nhớ, không thì null
 export const readyURL = (hash) => recentFiles.get(hash)?.url || null
 
-export async function putFile (blob, { durable = false } = {}) {
+export async function putFile (blob) {
   if (!blob.size || blob.size > MAX_FILE) throw new Error(t('Tệp rỗng hoặc lớn quá 64 MB'))
   const r = await kho().put(blob)
-  if (durable && memory.tep.has(r.hash)) throw new Error(t('Không lưu được tệp xuống ổ cứng'))
   remember(r.hash, await typed(blob)); look(r.hash)
   return r
 }

@@ -100,7 +100,15 @@ net.mode = 'ble'
 const doc = new Y.Doc()
 const provider = net.provider('dong', doc)
 await tick()
-link.onCtrl({ t: 'opened', room: 'dong' })
+link.onCtrl({ t: 'opened', room: 'dong', g: '1234567890abcdef' })
+const socket = provider.ws
+const original = socket.onmessage
+const delivered = []
+socket.onmessage = ({ data }) => delivered.push([...new Uint8Array(data)])
+socket._message(unhex('ffffffffffffffff0102'))
+socket._message(unhex('1234567890abcdef0304'))
+assert.deepEqual(delivered, [[3, 4]])
+socket.onmessage = original
 await tick()
 out = []
 const lastWrite = Promise.withResolvers()
@@ -145,4 +153,38 @@ try {
   clearTimeout(web.retryTimer)
 } finally { globalThis.setTimeout = realTimeout; console.warn = warn }
 ok('ghi treo chỉ ngắt và hẹn nối lại đúng lượt kết nối')
+const { link: locked } = await import('../src/client/net.js?lock')
+locked.bus = bus; locked.up = true; locked.joined = 1
+const room = '1234567890abcdef'
+const salt = '1234567890abcdef'.repeat(2)
+locked.onHello({ room, lock: salt })
+locked.unlock('abc')
+locked.onCtrl({ t: 'denied' })
+for (const lock of [null, 'ff', 'z'.repeat(32), undefined]) {
+  locked.onHello(lock === undefined ? { room } : { room, lock })
+  assert.ok(!locked.connected && !locked.key && locked.requiresEncryption)
+}
+locked.onHello({ room, lock: salt })
+locked.unlock('abc'); locked.enter()
+locked.onHello({ room, lock: salt })
+assert.ok(!locked.connected && locked.key && locked.requiresEncryption)
+ok('sau khi bị từ chối vẫn cần khoá, xác thực lại được với muối cũ')
+
+const shared = new Y.Doc()
+const image = new Y.XmlElement('image')
+const hash = 'a'.repeat(64)
+image.setAttribute('file', hash)
+shared.getXmlFragment('content').insert(0, [image])
+assert.ok(!link.sharedFile(hash))
+link.trackFiles('x', shared)
+assert.ok(link.sharedFile(hash))
+image.removeAttribute('file')
+link.trackFiles('x', shared)
+assert.ok(!link.sharedFile(hash))
+shared.destroy()
+globalThis.document = { documentElement: { dataset: {} }, head: { appendChild: (x) => x }, createElement: () => ({}) }
+globalThis.matchMedia = () => ({ matches: false })
+const { putFile } = await import('../src/client/files.js')
+await assert.rejects(putFile(new Blob(['anh'])), /Không lưu được|Could not save/)
+ok('quyền tệp theo trang và không báo đã lưu khi IndexedDB bị chặn')
 process.exit(0)

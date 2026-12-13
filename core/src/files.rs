@@ -23,6 +23,9 @@ const AGAIN: Duration = Duration::from_secs(8); // coi như mẩu đã rơi, xin
 const BUSY_WAIT: Duration = AGAIN.saturating_mul(3); // giữ yêu cầu ít nhất bằng thời gian bên nhận chờ khi sóng bận
 const RELAY: Duration = Duration::from_secs(60); // khách thôi xin chừng này thì chủ phòng thôi đi tìm hộ
 const MONTH: Duration = Duration::from_secs(30 * 24 * 3600);
+const DISK_ALL: u64 = 512 << 20;
+const DISK_PEER: u64 = 128 << 20;
+const ABANDONED: Duration = Duration::from_secs(24 * 3600);
 const MOST: usize = 2000; // số tệp chờ tải tối đa
 
 pub fn valid(hash: &str) -> bool {
@@ -81,6 +84,7 @@ struct Want {
     size: u64,
     now: bool,      // người dùng đang nhìn: đi trước
     stopped: bool,  // người dùng bấm dừng
+    local: bool, // người dùng máy này yêu cầu, không phải tải tự động để giữ hộ
     mine: bool,     // máy này cần (khác với đi tìm hộ một khách)
     part: Part,
     asked: Vec<(u64, Instant)>, // vị trí các mẩu đã xin mà chưa tới
@@ -111,18 +115,21 @@ type Pages = Arc<Vec<Page>>;
 
 pub struct Files {
     root: PathBuf,
+    reserved: HashMap<String, (String, u64)>, // tệp dở và tệp nhận hộ, theo máy gửi
     wants: HashMap<String, Want>,
     serve: VecDeque<(u16, String, u64, Instant)>, // ai đang chờ mẩu nào
     crowd: HashMap<String, HashMap<u16, Instant>>, // ai vừa xin tệp nào: từ hai máy trở lên thì phát chung một lần
     pages: HashMap<String, Option<Pages>>,
     down: Meter,
     up: Meter,
+    pub write_failed: bool,
     pub air: Option<Instant>, // lần cuối có mẩu tệp trên sóng
 }
 
 impl Files {
     pub fn new(data: &Path) -> Self {
-        Self {
+        let mut files = Self {
+            reserved: HashMap::new(),
             root: data.join(".app").join("tep"),
             wants: HashMap::new(),
             serve: VecDeque::new(),
@@ -130,8 +137,63 @@ impl Files {
             pages: HashMap::new(),
             down: Meter::default(),
             up: Meter::default(),
+            write_failed: false,
             air: None,
+        };
+        files.recount();
+        files
+    }
+    // Dấu nguồn được ghi trước khi nới tệp, giữ qua cả lần khởi động lại.
+    fn origin(&self, hash: &str) -> PathBuf { self.root.join(format!("{hash}.nguon")) }
+    fn recount(&mut self) {
+        let mut held = HashMap::new();
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => { self.reserved.clear(); return }
+            Err(_) => { self.reserved.insert(String::new(), (String::new(), DISK_ALL)); return }
+        };
+        for entry in entries {
+            let Ok(e) = entry else { held.insert(String::new(), (String::new(), DISK_ALL)); continue };
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(h) = name.strip_suffix(".do").or_else(|| name.strip_suffix(".nguon")).filter(|h| valid(h)) else { continue };
+            let part = self.partial(h);
+            let marker = self.origin(h);
+            let owner = std::fs::read_to_string(&marker).unwrap_or_default();
+            if let Ok(meta) = part.metadata() {
+                if meta.modified().and_then(|m| m.elapsed().map_err(io::Error::other)).is_ok_and(|d| d > ABANDONED)
+                    && std::fs::remove_file(&part).is_ok() {
+                    self.wants.remove(h);
+                } else {
+                    held.insert(h.to_string(), (owner, meta.len()));
+                    continue;
+                }
+            }
+            if let Some(size) = self.size(h) {
+                held.insert(h.to_string(), (owner, size));
+            } else if marker.exists() { let _ = std::fs::remove_file(marker); }
         }
+        self.reserved = held;
+    }
+    pub fn clean_partial(&mut self) { self.recount() }
+    fn reserve(&mut self, hash: &str, peer: &str, size: u64) -> io::Result<()> {
+        if self.reserved.get(hash).is_some_and(|(_, n)| *n == size) { return Ok(()) }
+        let owner = hash_of(peer.as_bytes());
+        let (mut all, mut one) = (size, size);
+        for (h, (p, n)) in &self.reserved {
+            if h == hash { continue }
+            all = all.saturating_add(*n);
+            if *p == owner { one = one.saturating_add(*n) }
+        }
+        if all > DISK_ALL || one > DISK_PEER || self.reserved.len() >= MOST {
+            return Err(io::Error::other("Đã hết chỗ dành cho tệp đang tải"))
+        }
+        std::fs::write(self.origin(hash), &owner)?;
+        self.reserved.insert(hash.to_string(), (owner, size));
+        Ok(())
+    }
+    fn release(&mut self, hash: &str) {
+        self.reserved.remove(hash);
+        let _ = std::fs::remove_file(self.origin(hash));
     }
     /// Nơi để tệp; None nếu mã không hợp lệ (mã đi thẳng vào đường dẫn nên phải kiểm)
     pub fn path(&self, hash: &str) -> Option<PathBuf> {
@@ -151,9 +213,9 @@ impl Files {
     }
     /// Máy này vừa có thêm một tệp bằng đường khác (người dùng chèn): thôi tải
     pub fn stored(&mut self, hash: &str) {
-        if self.wants.remove(hash).is_some() {
-            let _ = std::fs::remove_file(self.partial(hash));
-        }
+        self.write_failed = false;
+        self.wants.remove(hash);
+        if !self.partial(hash).exists() || std::fs::remove_file(self.partial(hash)).is_ok() { self.release(hash) }
     }
 
     // ---------------------------------------------------------------- tải về
@@ -165,11 +227,12 @@ impl Files {
         if !self.wants.contains_key(hash) {
             if self.wants.len() >= MOST { return Err("Đang chờ quá nhiều tệp") }
             let part = self.load_part(hash, size);
-            let w = Want { size, now: false, stopped: false, mine: false, part, asked: vec![], tried: None, rx: None, src: vec![], who: None, who_gap: Duration::from_secs(5), relay: None, bad: 0 };
+            let w = Want { local: false, size, now: false, stopped: false, mine: false, part, asked: vec![], tried: None, rx: None, src: vec![], who: None, who_gap: Duration::from_secs(5), relay: None, bad: 0 };
             self.wants.insert(hash.into(), w);
         }
         let w = self.wants.get_mut(hash).unwrap();
         if mine {
+            w.local = true;
             if w.stopped || (now && w.rx.is_none()) {
                 // bấm tải lại: thử ngay, đừng chờ tới lượt
                 (w.tried, w.who, w.who_gap) = (None, None, Duration::from_secs(5));
@@ -183,7 +246,9 @@ impl Files {
     }
     /// Chủ phòng tự giữ đủ mọi tệp mà tài liệu của nó nhắc tới
     pub fn keep(&mut self, hash: &str, size: u64) {
-        if !self.wants.contains_key(hash) { let _ = self.want(hash, size, false, true); }
+        if !self.wants.contains_key(hash) && self.want(hash, size, false, true).is_ok() {
+            if let Some(w) = self.wants.get_mut(hash) { w.local = false }
+        }
     }
     /// Dừng tải. Trả về lệnh báo bên gửi bỏ các mẩu đã xin: (khách đang giữ tệp hoặc 0 = chủ phòng, lệnh)
     pub fn stop(&mut self, hash: &str) -> Option<(u16, Value)> {
@@ -215,9 +280,11 @@ impl Files {
         p.got = (0..pieces(size)).filter(|n| p.has(*n)).map(|n| piece_len(size, n * PIECE)).sum();
         p
     }
-    fn write_piece(&mut self, hash: &str, at: u64, data: &[u8]) -> io::Result<bool> {
+    fn write_piece(&mut self, peer: &str, hash: &str, at: u64, data: &[u8]) -> io::Result<bool> {
         std::fs::create_dir_all(&self.root)?;
         let path = self.partial(hash);
+        let w = &self.wants[hash];
+        self.reserve(hash, peer, w.size + w.part.have.len() as u64)?;
         let w = self.wants.get_mut(hash).ok_or(io::ErrorKind::NotFound)?;
         let total = w.size + w.part.have.len() as u64;
         let mut f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
@@ -255,7 +322,9 @@ impl Files {
         Ok(true)
     }
     /// Một mẩu vừa tới. Trả mã tệp nếu nhờ nó mà tệp đã đủ.
-    pub fn on_piece(&mut self, msg: &[u8]) -> Option<String> {
+    #[cfg(test)]
+    fn on_piece(&mut self, msg: &[u8]) -> Option<String> { self.receive("test", msg) }
+    pub fn receive(&mut self, peer: &str, msg: &[u8]) -> Option<String> {
         let (head, data) = msg.split_first_chunk::<HEAD>()?;
         let hash = crate::lock::hex(&head[..32]);
         let num = |i: usize| u32::from_be_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]) as u64;
@@ -273,17 +342,19 @@ impl Files {
         self.air = Some(now);
         if w.part.has(at / PIECE) { return None }
         self.down.add(now, data.len() as u64);
-        let done = match self.write_piece(&hash, at, data) {
+        let done = match self.write_piece(peer, &hash, at, data) {
             Ok(false) => return None,
             Ok(true) => self.finish(&hash),
             Err(e) => Err(e),
         };
         match done {
             Ok(true) => {
-                self.wants.remove(&hash);
+                self.write_failed = false;
+                if self.wants.remove(&hash)?.local { self.release(&hash) }
                 return Some(hash);
             }
             Ok(false) => {
+                self.release(&hash);
                 crate::log!("Tệp {hash} tải về sai mã, tải lại từ đầu");
                 let w = self.wants.get_mut(&hash)?;
                 w.part = Part { have: vec![0; w.part.have.len()], got: 0 };
@@ -292,6 +363,7 @@ impl Files {
                 if w.bad >= 3 { (w.stopped, w.relay) = (true, None) } // nguồn hỏng: đừng tải mãi
             }
             Err(e) => {
+                self.write_failed = true;
                 crate::log!("Không ghi được tệp {hash}: {e}");
                 let part = self.load_part(&hash, size);
                 let w = self.wants.get_mut(&hash)?;
@@ -369,8 +441,13 @@ impl Files {
         }
     }
     /// Trả lời `filewho`
-    pub fn known(&self, m: &Value) -> Option<Value> {
-        let have: Vec<&str> = m["f"].as_array()?.iter().take(32).filter_map(|h| h.as_str()).filter(|h| self.has(h)).collect();
+    pub fn serving(&self) -> bool { !self.serve.is_empty() }
+    pub fn restrict(&mut self, refs: &HashMap<String, u64>) {
+        self.serve.retain(|s| refs.contains_key(&s.1));
+        self.crowd.retain(|h, _| refs.contains_key(h));
+    }
+    pub fn known(&self, m: &Value, refs: &HashMap<String, u64>) -> Option<Value> {
+        let have: Vec<&str> = m["f"].as_array()?.iter().take(32).filter_map(|h| h.as_str()).filter(|h| refs.contains_key(*h) && self.has(h)).collect();
         (!have.is_empty()).then(|| json!({"t": "filehave", "f": have}))
     }
 
@@ -593,7 +670,7 @@ impl Files {
             let path = self.root.join(n);
             let still_old = std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d > MONTH));
             let ok = still_old && !used.contains(hash) && !self.wants.contains_key(hash) && std::fs::remove_file(path).is_ok();
-            if ok { self.pages.remove(hash); }
+            if ok { self.pages.remove(hash); if n == &hash { self.release(hash) } }
             ok
         }).count()
     }
@@ -618,6 +695,26 @@ mod tests {
         m.extend((at as u32).to_be_bytes());
         m.extend(&b[at as usize..(at + piece_len(b.len() as u64, at)) as usize]);
         m
+    }
+
+    #[test]
+    fn limits_survive_restarts_and_stale_parts_are_removed() {
+        let d = dir();
+        let mut f = Files::new(&d);
+        std::fs::create_dir_all(f.root()).unwrap();
+        let h = hash_of(b"a");
+        f.reserve(&h, "a", DISK_PEER).unwrap();
+        assert!(f.reserve(&hash_of(b"b"), "a", 1).is_err());
+        for n in ["b", "c", "d"] { f.reserve(&hash_of(n.as_bytes()), n, DISK_PEER).unwrap() }
+        assert!(f.reserve(&hash_of(b"e"), "e", 1).is_err());
+        let part = std::fs::File::create(f.partial(&h)).unwrap();
+        part.set_len(123).unwrap();
+        let mut f = Files::new(&d);
+        assert_eq!(f.reserved[&h].1, 123);
+        part.set_modified(SystemTime::now() - ABANDONED * 2).unwrap();
+        drop(part);
+        f.clean_partial();
+        assert!(!f.partial(&h).exists() && !f.reserved.contains_key(&h));
     }
 
     #[test]

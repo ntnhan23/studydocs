@@ -33,6 +33,9 @@ pub fn clean_name(s: &str) -> String {
 pub fn new_mark() -> String {
     uuid::Uuid::new_v4().simple().to_string()[16..].to_string()
 }
+pub fn valid_salt(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
 pub fn valid_mark(s: &str) -> bool {
     s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }

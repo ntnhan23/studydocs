@@ -18,7 +18,7 @@ const F_FIRST = 1; const F_LAST = 2
 const F_BULK = 4; const BULK_MIN = 2048; const BULK_HEAD = 10
 const F_Z = 8 // trên mọi mẩu của một thông điệp nặng: nội dung đã nén deflate trước khi niêm phong
 const MAX_MSG = 64 << 20; const OPEN_MAX = 64; const HOLES_MAX = 4096 // trần cho thông điệp nặng đang dở
-const LIGHT_MAX = BULK_MIN + 4 + 28 // thông điệp làn thường dài nhất, kể cả mã kiểm và lớp mã hoá
+const LIGHT_MAX = BULK_MIN + 8 + 4 + 28 // thông điệp làn thường dài nhất, kể cả mã kiểm và lớp mã hoá
 const MARK = 16 // cứ chừng này mẩu nặng thì một mẩu ghi có phản hồi để không dồn quá nhiều
 
 const params = new URLSearchParams(location.search)
@@ -157,7 +157,9 @@ class BleLink {
     this.bus = null
     this.up = false // có đường sóng
     this.connected = false // chủ phòng đã cho vào
+    this.requiresEncryption = false
     this.password = ''; this.salt = ''; this.key = null; this.locked = ''
+    this.refs = new Map() // trang đã đồng bộ trong phòng này -> mã tệp đang được nhắc tới
     this.sockets = new Map() // roomHash -> BleSocket
     this.queue = []
     this.closing = new Map()
@@ -206,12 +208,17 @@ class BleLink {
     clearInterval(this.pingTimer)
     this.pingTimer = setInterval(() => {
       if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping' })
-      if (!this.connected) { this.sendPlain({ t: 'hello', mtu: CHUNK + 3 }); if (this.key) this.prove() } // lời chào có thể đã rơi; cũng để giữ đường nối
+      if (!this.connected) { if (this.key) this.prove(); else this.sendPlain({ t: 'hello', mtu: CHUNK + 3 }) } // lời chào có thể đã rơi; cũng để giữ đường nối
     }, 4000)
     this.emit()
   }
   // ---------- mật khẩu phòng (khớp với phần cùng tên trong hub.rs) ----------
-  unlock (password) { this.password = password.trim(); this.prove(); this.emit() }
+  unlock (password) {
+    if (!password.trim() || (this.connected && this.key)) return
+    if (this.connected) { this.lostRoom(); this.locked = 'open' }
+    this.password = password.trim(); this.requiresEncryption = true
+    this.prove(); this.emit()
+  }
   prove () {
     if (!this.up || this.connected || !this.salt) return
     if (!this.password) { this.locked ||= 'need'; return }
@@ -229,16 +236,22 @@ class BleLink {
     this.roomId = room
     this.wrongRoom = this.pickHost = false
     this.hostName = typeof m.name === 'string' ? m.name.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f]/gu, '').slice(0, 32) : ''
-    if (m.lock) {
-      if (this.connected && m.lock === this.salt) return // lời chào tới trễ
-      if (this.connected) this.lostRoom()
-      if (m.lock !== this.salt || !this.key) { this.salt = m.lock; this.prove() }
-    } else if (this.password) this.locked = 'open' // phòng bỗng mất khoá: có thể là máy khác giả tên
-    else this.enter()
+    this.requiresEncryption ||= Object.hasOwn(m, 'lock')
+    if (this.requiresEncryption) {
+      if (typeof m.lock !== 'string' || !/^[0-9a-f]{32}$/i.test(m.lock)) {
+        if (this.connected && !this.key) this.lostRoom()
+        if (!this.connected) this.locked = 'open'
+        return this.emit()
+      }
+      const again = this.connected
+      if (again) this.lostRoom()
+      if (this.locked === 'open') this.locked = ''
+      if (again || m.lock !== this.salt || !this.key) { this.salt = m.lock; this.prove() }
+    } else this.enter()
     this.emit()
   }
   enter () {
-    if (this.connected) return
+    if (this.connected || (this.requiresEncryption && !this.key)) return
     this.connected = true
     if (this.roomId) this.sendCtrl({ t: 'heirq' })
     this.locked = ''
@@ -271,16 +284,34 @@ class BleLink {
     this.retryTimer = setTimeout(retry, 1500)
   }
 
+  sharedFile (hash) {
+    for (const refs of this.refs.values()) if (refs.has(hash)) return true
+    return false
+  }
+  trackFiles (id, doc) {
+    const refs = new Set()
+    for (const node of doc?.getXmlFragment('content').createTreeWalker((x) => x instanceof Y.XmlElement && ['image', 'file'].includes(x.nodeName)) || []) {
+      const hash = node.getAttribute('file')
+      if (typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash)) refs.add(hash)
+    }
+    const previous = this.refs.get(id)
+    this.refs.set(id, refs)
+    if (previous && [...previous].some((h) => !refs.has(h))) {
+      this.sent = this.sent.filter((q) => q.room !== FILES)
+      this.queue = this.queue.filter((q) => q.room !== FILES)
+    }
+  }
+
   // gửi 1 thông điệp tới máy chủ (room 0 = điều khiển)
   send (room, msg) {
-    if (!this.connected) return
+    if (!this.connected || (this.requiresEncryption && !this.key)) return
     const last = this.queue[this.queue.length - 1]
     if (last && last.room === room && room !== FILES && !last.body && !last.preparing && !last.plain) {
       if (msg[0] === 1 && last.msg[0] === 1 && cursorOwner(msg) && cursorOwner(msg) === cursorOwner(last.msg)) { last.msg = msg; return } // vị trí con trỏ: chỉ cần cái mới nhất
       const a = last.msg.length < BULK_MIN && msg.length < BULK_MIN && parseUpdate(last.msg); const b = a && parseUpdate(msg)
       if (a && b) { last.msg = buildUpdate(Y.mergeUpdates([a, b])); return } // gộp các lần gõ đang chờ
     }
-    this.queue.push({ room, msg, body: null, pos: 0 })
+    this.queue.push({ room, msg, generation: this.sockets.get(room)?.generation, body: null, pos: 0 })
     this.pump()
   }
   sendCtrl (obj) { this.send(0, new TextEncoder().encode(JSON.stringify(obj))) }
@@ -288,11 +319,16 @@ class BleLink {
   // Mẩu tiếp theo và có cần phản hồi không. null = hàng đợi vừa bị xoá trong lúc chờ nén
   nextChunk () {
     // làn thường luôn đi trước; làn nặng lấp vào chỗ trống; tệp đính kèm sau cùng
-    const light = (q) => q.room !== FILES && !q.todo && q.msg.length < BULK_MIN
+    const light = (q) => q.room !== FILES && !q.todo && q.msg.length + (q.generation ? 8 : 0) < BULK_MIN
     const item = this.queue.find(light) || this.queue.find((q) => q.room !== FILES) || this.queue[0]
     const bulk = !light(item)
     const head = bulk ? 5 + BULK_HEAD : 5
     if (!item.body) {
+      if (item.generation) {
+        const tagged = new Uint8Array(item.msg.length + 8)
+        tagged.set(item.generation); tagged.set(item.msg, 8)
+        item.msg = tagged; item.generation = null
+      }
       if (bulk && !item.plain && !item.prepared) {
         if (!item.preparing) {
           item.preparing = true
@@ -368,10 +404,11 @@ class BleLink {
     try {
       while (this.up && turn === this.joined) {
         // Mẩu cuối đã rời hàng đợi nhưng phải chờ ghi xong mới được đóng phòng.
-        for (const h of this.closing.keys()) {
+        for (const [h, room] of this.closing) {
           if (this.queue.some((q) => q.room === h)) continue
           this.closing.delete(h)
-          this.sendCtrl({ t: 'close', h })
+          this.sent = this.sent.filter((s) => s.room !== h)
+          this.sendCtrl({ t: 'close', room })
         }
         if (!this.queue.length) break
         const c = this.nextChunk()
@@ -509,12 +546,15 @@ class BleLink {
         s.openTimer = setInterval(() => this.sendCtrl({ t: 'open', room: s.room }), 30000)
         return
       }
+      if (typeof m.g !== 'string' || !/^[0-9a-f]{16}$/i.test(m.g)) return
       clearInterval(s.openTimer)
+      s.generation = unhex(m.g)
       s.readyState = 1
       s.onopen?.({})
       return
     }
     const waiter = this.rpc.get(m.n)
+    if (m.t === 'del' && m.ok && waiter?.docId) this.trackFiles(waiter.docId, null)
     if (waiter) { this.rpc.delete(m.n); clearTimeout(waiter.timer); clearInterval(waiter.again); waiter.resolve(m) }
   }
   // Đóng các "WebSocket giả" -> y-websocket tự mở lại và bắt tay đồng bộ từ đầu (tự chữa lành)
@@ -526,7 +566,7 @@ class BleLink {
       // sóng có thể rớt câu hỏi hoặc câu trả lời; việc chỉ đọc thì hỏi lại được
       const again = ['list', 'find'].includes(obj.t) ? setInterval(() => { if (this.rpc.has(n) && this.connected) this.sendCtrl({ ...obj, n }); else clearInterval(again) }, 4000) : 0
       const timer = setTimeout(() => { clearInterval(again); this.rpc.delete(n); reject(new Error('máy chủ không trả lời')) }, 15000)
-      this.rpc.set(n, { resolve, reject, timer, again })
+      this.rpc.set(n, { resolve, reject, timer, again, docId: obj.id })
       this.sendCtrl({ ...obj, n })
     })
   }
@@ -546,10 +586,7 @@ class BleSocket {
       if (this.readyState !== 0) return
       if (!link.connected) return this._closed()
       if (link.sockets.has(this.hash)) return this._closed()
-      if (link.closing.has(this.hash)) {
-        if (link.closing.get(this.hash) !== this.room) return this._closed()
-        link.closing.delete(this.hash)
-      }
+      if (link.closing.has(this.hash)) return this._closed()
       link.sockets.set(this.hash, this)
       const ask = () => link.sendCtrl({ t: 'open', room: this.room })
       ask()
@@ -572,13 +609,21 @@ class BleSocket {
   }
   _message (msg) {
     // Chờ chủ phòng xác nhận đúng tài liệu, tránh nhận nhầm bài trùng mã.
-    if (this.readyState === 1) this.onmessage?.({ data: msg.slice().buffer })
+    if (this.readyState === 1 && this.generation.every((b, i) => msg[i] === b)) this.onmessage?.({ data: msg.slice(8).buffer })
   }
   _closed () {
     clearInterval(this.openTimer)
     if (this.readyState === 3) return
     this.readyState = 3
-    if (link.sockets.get(this.hash) === this) link.sockets.delete(this.hash)
+    if (link.sockets.get(this.hash) === this) {
+      link.sockets.delete(this.hash)
+      if (link.partial?.room === this.hash) link.partial = null
+      for (const [mid, b] of link.bulk) if (b.room === this.hash) { link.bulk.delete(mid); link.rx = null }
+      if (!link.closing.has(this.hash)) {
+        link.queue = link.queue.filter((q) => q.room !== this.hash)
+        link.sent = link.sent.filter((q) => q.room !== this.hash)
+      }
+    }
     setTimeout(() => this.onclose && this.onclose({ code: 1006 }), 0)
   }
 }
@@ -614,7 +659,7 @@ export const net = {
     }
     link.onChange(() => setStatus({
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
-      pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
+      fileError: link.fileError, pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
     }))
   },
   bleSupported: () => WebBluetoothBus.supported() || !!params.get('bus'),
@@ -661,6 +706,11 @@ export const net = {
   provider (docId, ydoc) {
     if (this.mode === 'ws') return new WebsocketProvider(`ws://${location.host}/ws`, docId, ydoc, { maxBackoffTime: 3000, resyncInterval: 20000, disableBc: true })
     const p = new WebsocketProvider('ble://studydocs', docId, ydoc, { WebSocketPolyfill: BleSocket, maxBackoffTime: 3000, resyncInterval: 15000, disableBc: true })
+    const content = ydoc.getXmlFragment('content')
+    const refresh = () => { if (p.wsconnected) link.trackFiles(docId, ydoc) }
+    p.on('status', refresh)
+    content.observeDeep(refresh)
+    p.on('destroy', () => content.unobserveDeep(refresh))
     // y-websocket tự ngắt nếu 30 giây không có tin; ảnh lớn có thể lâu hơn thế, và tầng BLE đã tự biết khi mất sóng
     const iv = setInterval(() => { if (link.connected) p.wsLastMessageReceived = Date.now() }, 5000)
     p.on('destroy', () => clearInterval(iv)); ydoc.on('destroy', () => clearInterval(iv))

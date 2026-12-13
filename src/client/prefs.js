@@ -50,6 +50,7 @@ const EN = {
   'Tài liệu biến mất khỏi danh sách. File cũ vẫn nằm trong thư mục dữ liệu, đuôi .deleted.': 'The document leaves the list. The old file stays in the data folder, ending in .deleted.',
   'Chưa xoá được': 'Not deleted', 'Thử lại sau.': 'Try again later.',
   // ảnh
+  'Bạn đang giữ phòng thay {from}. Chỉ các trang của phòng được chia sẻ.': 'You took over from {from}. Only pages from this room are shared.',
   'Không đọc được ảnh này. Thử ảnh PNG hoặc JPG.': 'This image cannot be read. Try a PNG or JPG.', 'Chưa chèn được ảnh': 'Image not inserted',
   // soạn thảo
   'Tuỳ chọn tài liệu': 'Document options', 'Định dạng': 'Formatting', 'Mục lục': 'Outline',
