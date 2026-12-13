@@ -453,7 +453,7 @@ async function copyLog () {
     ...events
   ]
   if (s.ble === 'error') lines.push('Bluetooth error')
-  if (s.full) lines.push('full ' + s.full + '/' + s.full)
+  if (s.full) lines.push(Number.isInteger(s.full) ? 'full ' + s.full + '/' + s.full : 'full')
   if (s.saveError || s.fileError || s.backupError) lines.push('save error')
   if (s.measure?.state === 'error') lines.push('speed test failed')
   if (s.locked === 'wrong') lines.push('authentication failed')

@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { styles } from './bang-ve.mjs'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
 const [A, B, shots] = process.argv.slice(2); const br = await chromium.launch({ channel: 'chrome' }); const errors = []
 const ok = (s) => console.log('OK ', s)
@@ -12,7 +13,6 @@ const live = (p) => p.evaluate(() => board.getSceneElements().map((e) => `${e.ty
 const same = async (a, b, n, what) => { await until(b, (n) => window.board?.getSceneElements().length === n, n, what); await a.waitForTimeout(600); assert.deepEqual(await live(a), await live(b)) }
 const shot = (p, n) => shots && p.screenshot({ path: `${shots}/bang-${n}.png` })
 const a = await open(A, 'An'); const b = await open(B, 'Bình')
-const styles = { ink: ['#2a2470', 2, 100], marker: ['#ffd84d', 5, 55], red: ['#c8102e', 2, 100] }
 const checkTool = async (type, pen = null) => {
   await a.waitForFunction((type) => board.getAppState().activeTool.type === type, type)
   const state = await a.evaluate(() => {
@@ -35,10 +35,11 @@ const checkTool = async (type, pen = null) => {
     }
   })
   assert.deepEqual(state.tools, ['toolbar-' + type])
-  assert.deepEqual(state.buttons, Object.keys(styles).map(k => [k, String(k === pen)]))
+  if (type === 'eraser') pen = 'eraser'
+  assert.deepEqual(state.buttons, [...Object.keys(styles), 'eraser'].map(k => [k, String(k === pen)]))
   assert.deepEqual(state.lit, pen ? [pen] : [])
   assert.ok(state.contrast.every(x => x >= 4.5))
-  if (pen) assert.deepEqual(state.style, styles[pen])
+  if (styles[pen]) assert.deepEqual(state.style, styles[pen])
 }
 const pick = async (key) => { await a.click(`[data-pen="${key}"]`); await checkTool('freedraw', key) }
 const tool = async (type, pen) => { await a.click(`label:has(input[data-testid="toolbar-${type}"])`); await checkTool(type, pen) }
@@ -55,7 +56,9 @@ async function quickPens () {
     }
     await pick('marker'); await tool('hand'); await tool('freedraw', 'marker')
     await tool('arrow'); await tool('freedraw', 'ink')
-    await pick('marker'); await a.click('label:has([data-testid=strokeWidth-bold])'); await checkTool('freedraw')
+    await pick('marker')
+    if (await a.locator('.board-tab').getAttribute('aria-expanded') === 'false') await a.click('.board-tab')
+    await a.click('label:has([data-testid=strokeWidth-bold])'); await checkTool('freedraw')
     await tool('arrow'); await tool('freedraw')
     await pick('ink')
     for (const [key, type] of [['1', 'selection'], ['r', 'rectangle'], ['5', 'arrow'], ['t', 'text'], ['0', 'eraser'], ['7', 'freedraw'], ['h', 'hand'], ['p', 'freedraw']]) {
@@ -65,16 +68,18 @@ async function quickPens () {
     await checkTool('freedraw'); await tool('selection'); await tool('freedraw')
     await pick('red'); await a.click('label:has([data-testid=strokeWidth-thin])'); await checkTool('freedraw')
     await pick('ink'); await a.locator('input[data-testid=opacity]').press('ArrowLeft'); await checkTool('freedraw')
-    let y = theme === 'light' ? 300 : 480
+    await pick('ink'); await a.click('.board-tab')
+    let y = theme === 'light' ? 295 : 400
     for (const key of Object.keys(styles)) {
-      await pick(key); await pick(key)
-      const panel = await a.evaluate(() => {
-        const width = document.querySelector('input[name=stroke-width]')
-        return [document.querySelector('.panelColumn .active-color').style.getPropertyValue('--swatch-color').trim(),
-          document.querySelector('[data-testid=strokeWidth-bold]').checked ? 2 : parseInt(getComputedStyle(width.closest('fieldset').querySelector('legend'), '::after').content.replace(/"/g, '')),
-          Number(document.querySelector('input[data-testid=opacity]').value)]
-      })
+      if (key !== 'ink') await pick(key)
+      await pick(key)
+      const panel = await a.locator('.pen-popup').evaluate(el => [
+        el.querySelector('[aria-pressed=true]').dataset.color,
+        el.querySelector('[name=width]').valueAsNumber,
+        el.querySelector('[name=opacity]').valueAsNumber
+      ])
       assert.deepEqual(panel, styles[key])
+      await a.keyboard.press('Escape')
       const n = await a.evaluate(() => board.getSceneElements().length)
       await a.mouse.move(480, y); await a.mouse.down(); await a.mouse.move(600, y + 20, { steps: 6 })
       const id = await a.evaluate(() => board.getAppState().newElement?.id)
@@ -92,7 +97,7 @@ async function quickPens () {
       assert.deepEqual(await stroke(b, id), done)
       y += 50
     }
-    ok('ba bút, thanh công cụ, phím tắt, thuộc tính và nét đồng bộ trên nền ' + theme)
+    ok('sáu bút, thanh công cụ, phím tắt, thuộc tính và nét đồng bộ trên nền ' + theme)
   }
   await a.evaluate(() => { document.documentElement.dataset.theme = 'light' })
 }

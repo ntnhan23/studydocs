@@ -4,6 +4,11 @@ const EN = {
   'Bình chọn': 'Poll', 'Câu hỏi': 'Question', 'Lựa chọn {n}': 'Option {n}', 'Thêm lựa chọn': 'Add option',
   'Ẩn danh': 'Anonymous', 'Đóng bình chọn': 'Close poll', 'Đã đóng bình chọn': 'Poll closed',
   '{n} phiếu': '{n} votes', '1 phiếu': '1 vote', 'Không chèn được bình chọn': 'Could not insert poll',
+  'Khay bút': 'Pen tray', 'Bút đen': 'Black pen', 'Bút xanh lá': 'Green pen', 'Dạ quang hồng': 'Pink highlighter', 'Tẩy': 'Eraser',
+  'Màu mực': 'Ink color', 'Độ đậm nét': 'Stroke width', 'Độ đậm nhạt': 'Opacity', 'Cỡ đầu tẩy': 'Eraser size',
+  'Xoá cả nét/hình': 'Erase whole strokes or shapes', 'Xoá một đoạn': 'Erase part of a stroke',
+  'Chỉ tẩy nét vẽ tay. Bỏ qua hình khối, mũi tên và chữ.': 'Only freehand strokes are erased. Shapes, arrows and text are skipped.',
+  'Thu gọn bảng thuộc tính': 'Collapse properties', 'Mở bảng thuộc tính': 'Expand properties',
   'Chưa lưu được tài liệu': 'Document could not be saved',
   'Kiểm tra kết nối và dung lượng đĩa rồi thử thoát lại.': 'Check your connection and free disk space, then try quitting again.',
   'Đang giữ một kết nối Bluetooth': 'Holding 1 Bluetooth connection',
@@ -234,6 +239,14 @@ const read = (k) => { try { return localStorage.getItem(k) } catch { return null
 const write = (k, v) => { try { localStorage.setItem(k, v) } catch {} }
 
 export const prefs = {
+  board: (() => {
+    try {
+      const v = JSON.parse(read('studydocs-board'))
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v
+    } catch (e) { console.warn(e) }
+    return {}
+  })(),
+  saveBoard () { write('studydocs-board', JSON.stringify(this.board)) },
   lang: read('studydocs-lang') === 'en' ? 'en' : 'vi',
   theme: read('studydocs-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
   setLang (l) { this.lang = l; write('studydocs-lang', l); apply() },

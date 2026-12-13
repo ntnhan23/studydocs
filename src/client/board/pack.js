@@ -3,7 +3,7 @@
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { Excalidraw, MainMenu, WelcomeScreen, CaptureUpdateAction, exportToSvg, exportToBlob, restoreElements } from '@excalidraw/excalidraw'
+import { Excalidraw, MainMenu, WelcomeScreen, CaptureUpdateAction, newElementWith, exportToSvg, exportToBlob, restoreElements } from '@excalidraw/excalidraw'
 
 import '@excalidraw/excalidraw/index.css'
 
@@ -18,7 +18,6 @@ function Board ({ opts, bind }) {
     onChange: opts.onChange, onPointerUpdate: opts.onPointer, onScrollChange: opts.onScroll,
     onPaste: (data, e) => !(e?.clipboardData?.files?.length || data.files), // ảnh trên bảng: chưa hỗ trợ
     validateEmbeddable: () => false, aiEnabled: false, langCode: opts.lang, theme, isCollaborating: false, handleKeyboardGlobally: false, autoFocus: true,
-    renderTopRightUI: () => h('div', { className: 'pens', ref: (el) => el && opts.pens(el) }),
     UIOptions: { tools: { image: false }, canvasActions: { changeViewBackgroundColor: false, loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, toggleTheme: false } }
   },
   h(MainMenu, null, h(MainMenu.DefaultItems.ClearCanvas)),
@@ -36,6 +35,8 @@ globalThis.StudyBoard = {
           if (done || !api) return; done = true
           resolve({
             api,
+            deleted: (el) => newElementWith(el, { isDeleted: true }),
+            edit: (elements) => api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY }),
             set: (elements) => api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER }),
             people: (map) => api.updateScene({ collaborators: map }),
             theme: (t) => flushSync(() => bind.theme(t)),
