@@ -3,7 +3,8 @@
 import { icon } from './icons.js'
 import { net, docDB } from './net.js'
 import { prefs, t } from './prefs.js'
-import { $, esc, hex, randomId, user, saveUser, onRename, dialog, notice, askName, popover, closePopover, ago, initial, dropDialog } from './util.js'
+import { $, esc, hex, randomId, user, saveUser, onRename, dialog, notice, askName, menu, popover, closePopover, ago, initial, dropDialog } from './util.js'
+import { templates } from './templates.js'
 import { lib, newPageId, CHALKS, setMeta, askLabels, askSubject } from './lib.js'
 import { caretSwitches } from './carets.js'
 import { openFinder } from './finder.js'
@@ -119,11 +120,11 @@ window.addEventListener('keydown', e => {
   if ((e.altKey && !e.metaKey && e.key === 'ArrowLeft') || (e.metaKey && !e.altKey && e.key === '[')) goBack(e)
 }, true)
 window.addEventListener('mouseup', e => { if (e.button === 3) goBack(e) }, true)
-let fresh = null // trang vừa tạo ở máy này: { id, subject }
+let fresh = null // trang vừa tạo ở máy này
 export const takeFresh = (id) => { const f = fresh?.id === id ? fresh : null; if (f) fresh = null; return f }
-async function newDoc (subject = '', kind = '') {
+async function newDoc (subject = '', kind = '', template = null) {
   if (!user.name && !await askName()) return
-  fresh = { id: newPageId(), subject, kind }
+  fresh = { id: newPageId(), subject, kind, template }
   location.hash = '#/d/' + fresh.id
 }
 window.addEventListener('keydown', (e) => {
@@ -281,7 +282,15 @@ const offline = () => net.mode === 'ble' && !net.status.connected // mở bằng
 const SKETCH = '<svg viewBox="0 0 120 84" width="120" height="84" aria-hidden="true"><path class="p" d="M22 8c18-2 34-1 50 .5 1 22 1 44-.5 67-17 1.500-33 1-50-.3C20 52 20.500 30 22 8z"/><path d="M31 24c10-1 21-1 31 0M31 37c10 .8 20 .5 31-.2M31 50c6-.6 12-.6 18 0"/><path class="m" d="m104 18 8 7-30 36-12 5 3-13z"/><path d="m98 25 8 7"/></svg>'
 const empty = (text) => `<div class="empty">${SKETCH}<p>${text}</p></div>`
 const emptyDocs = () => `<li>${empty(offline() ? t('Mở "Phòng học" để nối với chủ phòng, trang ghi chép sẽ hiện ở đây.') : t('Chưa có trang nào. Bấm "Trang mới" để bắt đầu ghi.'))}</li>`
-const newButton = () => `<button class="btn" id="new-board"${offline() ? ' disabled' : ''}>${icon('board', 18)} ${t('Bảng trắng')}</button> <button class="btn primary" id="new"${offline() ? ' disabled' : ''}>${icon('plus', 18)} ${t('Trang mới')}</button>`
+function newButton () {
+  const disabled = offline() ? ' disabled' : ''
+  return `<button class="btn" id="new-board"${disabled}>${icon('board', 18)} ${t('Bảng trắng')}</button>
+    <span class="new-page"><button class="btn primary" id="new" title="${t('Trang trắng')}"${disabled}>${icon('plus', 18)} ${t('Trang mới')}</button>
+    <button class="btn primary" id="templates" title="${t('Mẫu trang')}" aria-label="${t('Mẫu trang')}"${disabled}>${icon('down', 18)}</button></span>`
+}
+function chooseTemplate (button, subject = '') {
+  menu(button, [[t('Trang trắng'), () => newDoc(subject)], ...templates().map(({ name, build }) => [name, () => newDoc(subject, '', build)])])
+}
 
 // =====================================================================
 // TỔNG QUAN
@@ -324,6 +333,7 @@ function renderHome () {
   const review = mountReview($('#review'), { small: true })
   view().onclick = (e) => {
     if (e.target.closest('#new')) newDoc()
+    if (e.target.closest('#templates')) chooseTemplate($('#templates'))
     if (e.target.closest('#new-board')) newDoc('', 'board')
     if (e.target.closest('#add-subject, [data-add-subject]')) addSubject()
   }
@@ -410,6 +420,7 @@ function renderList (subject) { // null = tất cả
   view().onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return
     if (b.id === 'new') newDoc(subject || '')
+    if (b.id === 'templates') chooseTemplate(b, subject || '')
     if (b.id === 'new-board') newDoc(subject || '', 'board')
     if (b.id === 'import') {
       if (inRoom()) return pickRoomFiles(subject || '')

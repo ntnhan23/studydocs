@@ -187,7 +187,14 @@ export function renderEditor (docId, view, sendPage) {
   }
   meta.observe(syncTitle)
   titleEl.addEventListener('input', () => meta.set('title', titleEl.value))
-  titleEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (isBoard) return titleEl.blur(); editor.view.focus(); editor.commands.setTextSelection(1) } })
+  titleEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    if (isBoard) return titleEl.blur()
+    const first = editor.view.dom.querySelector('p[data-hint]')
+    editor.view.focus()
+    editor.commands.setTextSelection(first ? editor.view.posAtDOM(first, 0) : 1)
+  })
   titleEl.addEventListener('blur', () => syncTitle())
 
   // ----- Người sửa cuối (hiện ở thư viện), ghi tối đa mỗi phút một lần cho đỡ tốn sóng -----
@@ -556,7 +563,12 @@ export function renderEditor (docId, view, sendPage) {
 
   // Tài liệu mới: đặt con trỏ vào ô tên
   const fresh = takeFresh(docId)
-  if (fresh) provider.once('sync', () => { if (fresh.subject) meta.set('subject', fresh.subject); if (fresh.kind) meta.set('kind', fresh.kind); if (user.name) titleEl.focus() })
+  if (fresh) provider.once('sync', () => {
+    if (fresh.subject) meta.set('subject', fresh.subject)
+    if (fresh.kind) meta.set('kind', fresh.kind)
+    if (fresh.template) editor.commands.insertContentAt(editor.isEmpty ? 1 : 0, fresh.template())
+    if (user.name) titleEl.focus()
+  })
   lib.here(docId); drawRelated()
 
   // Cmd+Q trên Mac. Kết thúc bộ gõ, chờ Yjs gửi thay đổi rồi đánh dấu

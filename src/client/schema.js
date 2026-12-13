@@ -14,6 +14,7 @@ import { DOMSerializer, Node as PMNode } from '@tiptap/pm/model'
 import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap'
 import { mathExtensions, drawMath } from './math.js'
 import { studyBlocks } from './blocks.js'
+import { TemplateHints } from './templates.js'
 import { Board } from './board.js'
 import { Picture } from './images.js'
 import { File } from './pdf.js'
@@ -23,6 +24,7 @@ export const contentExtensions = (getEditor = () => null) => [
   TextStyle, Color, FontFamily, FontSize, BackgroundColor,
   Highlight.configure({ multicolor: true }),
   TextAlign.configure({ types: ['heading', 'paragraph'] }),
+  TemplateHints,
   Picture.configure({ allowBase64: true, resize: { enabled: true, directions: ['bottom-right', 'bottom-left', 'top-right', 'top-left'], minWidth: 60, minHeight: 40, alwaysPreserveAspectRatio: true } }),
   TableKit.configure({ table: { resizable: true } }),
   TaskList, TaskItem.configure({ nested: true }),

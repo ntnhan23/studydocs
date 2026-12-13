@@ -3,6 +3,7 @@
 import { Node, Extension, mergeAttributes, getText } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Fragment, Slice } from '@tiptap/pm/model'
+import { templates } from './templates.js'
 import { Suggestion } from '@tiptap/suggestion'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import { createLowlight } from 'lowlight'
@@ -250,7 +251,8 @@ export function insertables (actions) {
     { name: t('Việc cần làm'), key: 'viec can lam todo checklist', run: c((x) => x.toggleTaskList()) },
     { name: t('Trích dẫn'), key: 'trich dan quote', run: c((x) => x.toggleBlockquote()) },
     { name: t('Đường kẻ ngang'), key: 'duong ke ngang line', run: c((x) => x.setHorizontalRule()) },
-    { name: t('Ngày giờ'), key: 'ngay gio date time', run: c((x) => x.insertContent(new Date().toLocaleString(prefs.locale))) }
+    { name: t('Ngày giờ'), key: 'ngay gio date time', run: c((x) => x.insertContent(new Date().toLocaleString(prefs.locale))) },
+    ...templates().map(({ name, build }) => ({ name, key: 'mau template', note: t('Mẫu trang'), run: c((x) => x.insertContent(build())) }))
   ]
 }
 

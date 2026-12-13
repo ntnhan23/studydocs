@@ -105,6 +105,10 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 .hello p { margin: 6px 0 0; color: var(--text-soft); font-size: 16px; }
 .hello-side { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; flex: none; max-width: 100%; }
 .hello-row { display: flex; align-items: center; gap: 16px; }
+#new-box { display: flex; gap: 8px; flex-wrap: wrap; }
+.new-page { display: inline-flex; }
+.new-page #new { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 10px; }
+.new-page #templates { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; padding-inline: 9px; }
 .pill { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 3px 12px; border: 1.5px solid var(--ink); border-radius: var(--r); background: var(--surface); color: var(--text); font-size: 13.5px; font-weight: 500; text-decoration: none; }
 .pill i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--text-soft); flex: none; }
 .pill.ok i { background: #15803d; border-color: #15803d; } .pill.bad { border-color: var(--red); color: var(--red); } .pill.bad i { background: var(--red); border-color: var(--red); }
@@ -305,6 +309,9 @@ input.doc-title:focus { outline: 0; box-shadow: none; }
 .prose .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: -2px; width: 4px; background: var(--marker); pointer-events: none; }
 .resize-cursor { cursor: col-resize; }
 .prose p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--text-soft); float: left; height: 0; pointer-events: none; }
+@media screen {
+  .prose p[data-hint]:has(> br.ProseMirror-trailingBreak:only-child)::before { content: attr(data-hint); color: var(--text-soft); font-style: italic; float: left; height: 0; pointer-events: none; }
+}
 
 /* Khối ghi nhớ, thẻ hỏi đáp: hộp viền mực, nhãn viết tay */
 .prose [data-type=callout], .prose [data-type=flashcard] { position: relative; border: var(--line); border-radius: var(--r); margin: 22pt 0 12pt; padding: 18px 16px 8px; }
