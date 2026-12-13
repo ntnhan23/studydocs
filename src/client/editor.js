@@ -315,7 +315,7 @@ export function renderEditor (docId, view, sendPage) {
 
   // Đo cả các nút đang ẩn, bỏ dần từ ít dùng nhất. Chỉ giữ vạch giữa hai nhóm còn nút.
   const controls = [...tb.children]
-  const priority = ['comment', 'math', 'link', 'table', 'image', 'align', 'highlight', 'color', 'task', 'size', 'font', 'ordered', 'bullet', 'underline', 'italic', 'block', 'bold', 'redo', 'undo']
+  const priority = ['math', 'link', 'table', 'image', 'align', 'highlight', 'color', 'task', 'size', 'font', 'comment', 'ordered', 'bullet', 'underline', 'italic', 'block', 'bold', 'redo', 'undo']
   const byKey = new Map(controls.map(el => [el.dataset.cmd || el.id, el]))
   const fitToolbar = () => {
     if (!tb.clientWidth) return
