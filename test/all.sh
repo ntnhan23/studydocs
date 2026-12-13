@@ -6,6 +6,7 @@ node test/poll-unit.mjs || fail=1
 node test/nen.mjs || fail=1
 node test/tep-unit.mjs || fail=1
 node test/go-khach.mjs || fail=1
+node test/gui-len.mjs || fail=1
 echo "== ảnh, tệp và khung giữ chỗ, hai máy"
 out=$(node test/tep.mjs 4510 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 echo "== trần phòng và card từ chối kết nối"
