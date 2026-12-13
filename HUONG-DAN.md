@@ -75,7 +75,7 @@ Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi
 
 Bôi đoạn chữ rồi bấm **Bình luận** hoặc **Ctrl+Alt+M**. Ghi chú nằm bên phải, trên màn hẹp bấm nút Bình luận hoặc đoạn tô vàng để mở ô nổi. Bấm **Trả lời** để tiếp tục luồng, **Đã xong** để cất luồng và bỏ tô sáng. Chọn bộ lọc **Đã xong** để mở lại.
 
-Gõ **@** kèm đầy đủ tên đang dùng trong phòng, ví dụ **@Trần Bình**. Chấm đỏ báo lời nhắc mới. **Nhắc tới bạn** ở thanh bên dẫn đến trang có lời nhắc, còn trong khung bình luận thì lọc theo trang hiện tại. Người trùng tên có thể cùng nhận lời nhắc.
+Gõ `@` kèm đầy đủ tên đang dùng trong phòng, ví dụ `@Trần Bình`. Chấm đỏ báo lời nhắc mới. **Nhắc tới bạn** ở thanh bên dẫn đến trang có lời nhắc, còn trong khung bình luận thì lọc theo trang hiện tại. Người trùng tên có thể cùng nhận lời nhắc.
 
 **Phiên bản tương thích.** Các bản 0.3.x (0.3.0, 0.3.1, 0.3.2) vào chung phòng được. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
 ### Khoá trang chỉ xem
