@@ -156,9 +156,13 @@ export async function checkTray (a, b, shots) {
   }
   await zoom(2); await size(22); await zoom(1)
   await button('highlighter').click(); await popup.waitFor()
+  // Điểm đặt bút nằm trong vùng thanh độ đậm nhạt khi bảng thuộc tính mở.
+  assert.ok(await a.evaluate(() => document.elementFromPoint(420, 430)?.matches('canvas')))
   await line(a, 420, 430, 780, 430)
   await popup.waitFor({ state: 'hidden' })
   await check('highlighter', chosen); await same(1)
+  await opacity.waitFor()
+  assert.equal(await opacity.inputValue(), '43')
   assert.deepEqual((await elements(b))[0].slice(1, 5), ['freedraw', ...chosen])
   for (const type of ['ellipse', 'diamond', 'line', 'arrow', 'rectangle']) {
     await tool(type); await sliders()

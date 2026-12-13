@@ -178,7 +178,9 @@ export function penTray (host) {
     const opacity = host.querySelector(opacitySelector)
     if (opacity && opacity.step !== '1') {
       opacity.step = '1'
-      opacity.value = opacity.defaultValue
+      // Khi chọn hình, thanh gốc hiển thị độ đậm của hình thay vì của bút.
+      opacity.value = s.activeTool.type === 'freedraw' && !Object.keys(s.selectedElementIds).length
+        ? s.currentItemOpacity : opacity.defaultValue
     }
   }
   // React dựng lại nhóm khi đổi công cụ, mở menu hẹp hoặc đổi vùng chọn.

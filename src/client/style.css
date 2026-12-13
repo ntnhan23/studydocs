@@ -553,7 +553,8 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 [data-motion=on] .board-host .excalidraw .layer-ui__wrapper .selected-shape-actions { transition: transform .14s ease, visibility .14s; }
 .board-host .excalidraw .App-bottom-bar > .Island:has(.App-mobile-menu) { position: static; }
 .board-host .excalidraw .App-mobile-menu { position: absolute; left: 6px; top: 90px; max-height: var(--panel-height); width: 208px; background: var(--surface); border: var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
-.board-host.board-drawing :is(.selected-shape-actions, .App-mobile-menu, .board-tab) { visibility: hidden; pointer-events: none; transition: none !important; }
+/* Khi mở ô chỉnh bút, nhường vùng bảng thuộc tính cho nét vẽ ngay từ lúc đặt bút. */
+.board-host:is(.board-drawing, :has(.pen-popup:not([hidden]))) :is(.selected-shape-actions, .App-mobile-menu, .board-tab) { visibility: hidden; pointer-events: none; transition: none !important; }
 @container (max-width: 1192px) {
   .pens { top: 78px; }
   .pen-popup { top: 130px; max-height: calc(100% - 144px); }
