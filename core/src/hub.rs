@@ -1510,7 +1510,10 @@ impl Hub {
 
     // ---------------------------------------------------------------- chung
     /// Mẩu tiếp theo cần phát (None = hết hàng)
-    pub fn next_chunk(&mut self) -> Option<Vec<u8>> {
+    #[cfg(test)]
+    pub fn next_chunk(&mut self) -> Option<Vec<u8>> { self.next_chunk_limited(usize::MAX) }
+
+    pub fn next_chunk_limited(&mut self, limit: usize) -> Option<Vec<u8>> {
         let size = match self.role {
             Role::Client => self.link.chunk,
             _ => self.sessions.values().map(|s| s.chunk).min().unwrap_or(CHUNK_DEFAULT),
@@ -1521,7 +1524,7 @@ impl Hub {
             if let Some((to, msg)) = self.files.next_piece(self.role == Role::Host) { self.out.push(to, FILES, msg) }
         }
         self.out.prepare(self.wake.clone());
-        self.out.next_chunk(size)
+        self.out.next_chunk(size.min(limit))
     }
 
     /// Đang có hàng nặng đi hoặc về (để xin khoảng kết nối ngắn)
@@ -2661,6 +2664,29 @@ mod tests {
             air(&mut h, &mut [&mut a, &mut b], |_| false);
             assert!(h.speed.serve.is_none() && a.status()["measure"].is_null());
         }
+    }
+
+    #[test]
+    fn subscriber_limit_changes_mid_message_without_truncating() {
+        let mut h = hub("CHU");
+        h.set_role(Role::Host, "on");
+        let mut hello = Outbox::default();
+        hello.push_plain(5, br#"{"t":"hello","mtu":247}"#.to_vec());
+        h.peer_chunk("A", 247, &hello.next_chunk(180).unwrap());
+        while h.next_chunk().is_some() {}
+        let msg = vec![42; 1000];
+        h.out.push_plain(5, msg.clone());
+        let mut inbox = Inbox::default();
+        for limit in [244, 20, 182, 20, 244, 244, 244] {
+            let c = h.next_chunk_limited(limit).unwrap();
+            assert!(c.len() <= limit);
+            match inbox.feed(0, &c) {
+                Got::None => assert_eq!(c.len(), limit),
+                Got::Message { msg: got, .. } => { assert_eq!(got, msg); return }
+                _ => panic!("Mẩu bị hỏng"),
+            }
+        }
+        panic!("Không nhận đủ thông điệp");
     }
 
     #[test]

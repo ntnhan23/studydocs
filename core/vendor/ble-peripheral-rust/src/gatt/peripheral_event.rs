@@ -50,3 +50,14 @@ pub enum RequestResponse {
     InvalidOffset,
     UnlikelyError,
 }
+
+#[cfg(target_vendor = "apple")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacState {
+    Pending,
+    Resetting,
+    Denied,
+    Unsupported,
+    Off,
+    On,
+}

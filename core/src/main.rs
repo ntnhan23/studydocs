@@ -2,6 +2,10 @@
 //! Một file chạy duy nhất: giữ tài liệu, nói chuyện Bluetooth, và hiện giao diện (127.0.0.1) trong cửa sổ riêng.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ble;
+// Kiểm cả logic hàng đợi của Mac trên các máy chạy test không có CoreBluetooth.
+#[cfg(test)]
+#[path = "../vendor/ble-peripheral-rust/src/peripheral/corebluetooth/queue.rs"]
+mod mac_queue;
 mod files;
 mod history;
 mod hub;
@@ -323,6 +327,12 @@ async fn doc_ws(State(app): Ctx, Path(id): Path<String>, up: WebSocketUpgrade) -
                 Some(m) = rx.recv() => if ws.send(Message::Binary(m.into())).await.is_err() { break },
                 m = ws.recv() => match m {
                     Some(Ok(Message::Binary(b))) => app.hub().handle(&id, conn, &b),
+                    // Cùng socket với Yjs nên mọi lần gõ trước mốc này đã tới Hub.
+                    Some(Ok(Message::Text(t))) if t.starts_with("flush:") => {
+                        let Ok(seq) = t[6..].parse::<u32>() else { continue };
+                        let reply = if app.hub().save_all() { "flushed" } else { "save-error" };
+                        if ws.send(Message::Text(format!("{reply}:{seq}").into())).await.is_err() { break }
+                    }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     _ => {}
                 }

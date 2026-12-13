@@ -45,12 +45,12 @@ enum Next {
 }
 
 /// Chờ tới khi có mẩu cần phát
-async fn next_chunk(app: &App) -> Vec<u8> {
+async fn next_chunk(app: &App, limit: impl Fn() -> usize) -> Vec<u8> {
     let wake = app.hub().wake.clone();
     loop {
         let c = {
             let mut h = app.hub();
-            h.next_chunk().inspect(|_| app.sending.store(true, Relaxed))
+            h.next_chunk_limited(limit()).inspect(|_| app.sending.store(true, Relaxed))
         };
         match c {
             Some(c) => return c,
@@ -83,7 +83,7 @@ async fn pump<F: Future<Output = Res<()>>>(app: &App, send: impl Fn(Vec<u8>, boo
             // đang bay, kể cả khi lượt cuối là mốc phải chờ phản hồi.
             c = async {
                 if next_send > Instant::now() { tokio::time::sleep_until(next_send.into()).await }
-                next_chunk(app).await
+                next_chunk(app, || usize::MAX).await
             }, if !hold && flying.len() < WINDOW => {
                 since += 1;
                 hold = !is_bulk(&c) || is_bulk_end(&c) || since >= MARK;
@@ -299,32 +299,73 @@ where
     }
 }
 
+#[cfg(target_os = "macos")]
+use ble_peripheral_rust::gatt::peripheral_event::MacState;
+
+#[cfg(target_os = "macos")]
+const DENIED: &str = "StudyDocs không có quyền Bluetooth. Vào System Settings → Privacy & Security → Bluetooth, bật StudyDocs rồi mở lại ứng dụng.";
+
+#[cfg(target_os = "macos")]
+const WAIT_STATE: &str = "Chưa nhận được trạng thái Bluetooth. Hãy kiểm tra hộp thoại xin quyền.";
+
+#[cfg(target_os = "macos")]
+fn check_mac(state: MacState) -> Res<bool> {
+    match state {
+        MacState::Pending | MacState::Resetting => Ok(false),
+        MacState::On => Ok(true),
+        MacState::Off => Err(OFF.into()),
+        MacState::Denied => Err(DENIED.into()),
+        MacState::Unsupported => Err("Máy này không hỗ trợ phát phòng Bluetooth.".into()),
+    }
+}
+
 /// Phát phòng cho tới khi được bảo dừng (Ok) hoặc gặp lỗi (Err)
 async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
-    let err = |e: ble_peripheral_rust::error::Error| format!("Không phát được Bluetooth: {e:?}");
+    let err = |e: ble_peripheral_rust::error::Error| {
+        #[cfg(target_os = "macos")]
+        if e.permission_denied() { return DENIED.to_string() }
+        format!("Không phát được Bluetooth: {e:?}")
+    };
     let (tx, mut events) = mpsc::channel(256);
     let mut p = LocalPeripheral::new(tx).await.map_err(err)?;
-    let mut powered = false;
-    for _ in 0..10 {
-        powered = p.is_powered().await.unwrap_or(false);
-        if powered {
-            break;
+    #[cfg(target_os = "macos")]
+    let mut state = {
+        let mut state = p.state.clone();
+        let wait = async {
+            while !check_mac(*state.borrow_and_update())? {
+                state.changed().await.map_err(|_| "Bluetooth ngừng hoạt động")?;
+            }
+            Ok::<_, String>(())
+        };
+        tokio::select! {
+            _ = stopped(stop) => return Ok(()),
+            r = timeout(Duration::from_secs(60), wait) => r.map_err(|_| WAIT_STATE)??,
         }
-        sleep(Duration::from_millis(300)).await; // macOS cần một lúc để báo trạng thái
-    }
-    if !powered {
-        return Err(OFF.into());
+        state
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut powered = false;
+        for _ in 0..10 {
+            powered = p.is_powered().await.map_err(err)?;
+            if powered { break }
+            sleep(Duration::from_millis(300)).await;
+        }
+        if !powered { return Err(OFF.into()) }
     }
     let chars = vec![
         LocalChar { uuid: RX, properties: vec![Prop::Write, Prop::WriteWithoutResponse], permissions: vec![Perm::Writeable], ..Default::default() },
         LocalChar { uuid: TX, properties: vec![Prop::Read, Prop::Notify], permissions: vec![Perm::Readable], ..Default::default() },
     ];
     p.add_service(&Service { uuid: SERVICE, primary: true, characteristics: chars }).await.map_err(err)?;
+    #[cfg(target_os = "macos")]
+    let name = app.hub().host_name.clone();
+    #[cfg(not(target_os = "macos"))]
     let name: String = app.hub().host_name.chars().take(20).collect();
     p.start_advertising(&name, &[SERVICE]).await.map_err(err)?;
     let mut on = false;
     for _ in 0..25 {
-        on = p.is_advertising().await.unwrap_or(false);
+        on = p.is_advertising().await.map_err(err)?;
         if on {
             break;
         }
@@ -361,29 +402,67 @@ async fn host_once(app: &Arc<App>, stop: &mut Stop) -> Res<()> {
         }
         "Bluetooth ngừng hoạt động".to_string()
     };
-    let p = Mutex::new(p);
-    let notify = |c: Vec<u8>, _| {
-        let p = &p;
-        async move {
-            // Windows: gọi phát xong thì nhả khoá rồi mới chờ, nên các mẩu gối đầu nhau. macOS, Linux: chờ tới khi hệ điều hành nhận mẩu.
-            #[cfg(windows)]
-            let r = { let op = p.lock().await.start_update(TX, c); match op { Ok(op) => op.await, Err(e) => Err(e) } };
-            #[cfg(not(windows))]
-            let r = p.lock().await.update_characteristic(TX, c).await;
-            r.map_err(|e| format!("{e:?}"))
-        }
-    };
-    let air = async {
-        pump(app, notify).await;
-        "Bluetooth phát lỗi, đang mở lại phòng.".to_string()
-    };
-    let r = tokio::select! { e = reader => Err(e), e = air => Err(e), _ = last_words(app, stop) => Ok(()) };
-    let _ = p.lock().await.stop_advertising().await;
-    r
+    // CoreBluetooth xếp hàng tuần tự. Chờ callback dù lâu hơn hạn gửi
+    // của pump, vẫn cho phép rời phòng hoặc đổi trạng thái trong lúc chờ.
+    #[cfg(target_os = "macos")]
+    {
+        let air = async {
+            app.sending.store(false, Relaxed);
+            loop {
+                let c = next_chunk(app, || *p.limit.borrow()).await;
+                p.update_characteristic(TX, c).await.map_err(err)?;
+                app.sending.store(false, Relaxed);
+                let gap = app.hub().gap;
+                if !gap.is_zero() { sleep(gap).await }
+            }
+        };
+        let changes = async {
+            loop {
+                state.changed().await.map_err(|_| "Bluetooth ngừng hoạt động")?;
+                if !check_mac(*state.borrow_and_update())? { return Err("Bluetooth đang khởi động lại.".into()) }
+            }
+        };
+        tokio::select! { e = reader => Err(e), e = air => e, e = changes => e, _ = last_words(app, stop) => Ok(()) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let p = Mutex::new(p);
+        let notify = |c: Vec<u8>, _| {
+            let p = &p;
+            async move {
+                // Windows: gọi phát xong thì nhả khoá rồi mới chờ, nên các mẩu gối đầu nhau. Linux: chờ tới khi hệ điều hành nhận mẩu.
+                #[cfg(windows)]
+                let r = { let op = p.lock().await.start_update(TX, c); match op { Ok(op) => op.await, Err(e) => Err(e) } };
+                #[cfg(not(windows))]
+                let r = p.lock().await.update_characteristic(TX, c).await;
+                r.map_err(|e| format!("{e:?}"))
+            }
+        };
+        let air = async {
+            pump(app, notify).await;
+            "Bluetooth phát lỗi, đang mở lại phòng.".to_string()
+        };
+        let r = tokio::select! { e = reader => Err(e), e = air => Err(e), _ = last_words(app, stop) => Ok(()) };
+        let _ = p.lock().await.stop_advertising().await;
+        r
+    }
 }
 
 // ==================================================================== KHÁCH
 async fn adapter(app: &App) -> Res<Adapter> {
+    // btleplug đợi callback đầu tiên ngay trong adapters(), trước cả adapter_state().
+    #[cfg(target_os = "macos")]
+    {
+        if LocalPeripheral::permission_denied() { return Err(DENIED.into()) }
+        let result = timeout(Duration::from_secs(60), open_adapter(app)).await;
+        if LocalPeripheral::permission_denied() { return Err(DENIED.into()) }
+        result.map_err(|_| WAIT_STATE)?
+    }
+    #[cfg(not(target_os = "macos"))]
+    open_adapter(app).await
+}
+
+async fn open_adapter(app: &App) -> Res<Adapter> {
     let mut slot = app.adapter.lock().await;
     if slot.is_none() {
         let m = Manager::new().await.map_err(|e| format!("Không mở được Bluetooth: {e}"))?;
@@ -391,13 +470,21 @@ async fn adapter(app: &App) -> Res<Adapter> {
         *slot = Some(a.ok_or("Máy này không có Bluetooth, hoặc Bluetooth đang tắt.")?);
     }
     let a = slot.clone().unwrap();
-    for _ in 0..10 {
+    let attempts = if cfg!(target_os = "macos") { 300 } else { 10 };
+    for _ in 0..attempts {
+        #[cfg(target_os = "macos")]
+        if LocalPeripheral::permission_denied() { return Err(DENIED.into()) }
         match a.adapter_state().await {
             Ok(CentralState::PoweredOff) => return Err(OFF.into()),
-            Ok(CentralState::PoweredOn) => break,
+            Ok(CentralState::PoweredOn) => return Ok(a),
+            #[cfg(target_os = "macos")]
+            Err(e) => return Err(format!("Không mở được Bluetooth: {e}")),
             _ => sleep(Duration::from_millis(200)).await,
         }
     }
+    #[cfg(target_os = "macos")]
+    { Err(WAIT_STATE.into()) }
+    #[cfg(not(target_os = "macos"))]
     Ok(a)
 }
 
@@ -423,7 +510,7 @@ async fn find_rooms(app: &App, secs: u64) -> Res<Vec<Peripheral>> {
 
 /// Windows không đưa tên máy vào gói quảng bá, nên phải nối thử và đọc tên.
 async fn name_of(p: &Peripheral) -> Option<String> {
-    if let Some(n) = p.properties().await.ok().flatten().and_then(|i| i.local_name).filter(|n| !n.is_empty()) {
+    if let Some(n) = p.properties().await.ok().flatten().and_then(|i| i.local_name).filter(|n| !n.is_empty() && n != "SD-Mac") {
         return Some(n);
     }
     if p.is_connected().await.ok()? { return None }
@@ -452,7 +539,13 @@ async fn look(app: &App, secs: u64) -> Res<Vec<(Spot, String)>> {
     let mut out = vec![];
     for p in find_rooms(app, secs).await?.into_iter().take(6) {
         let name = if busy.as_ref() == Some(&p.id().to_string()) { app.hub().peer_name.clone() } else { name_of(&p).await };
-        let name = name.map(|n| mesh::clean_name(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Máy {}", p.address()));
+        let name = name.map(|n| mesh::clean_name(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| {
+            #[cfg(target_os = "macos")]
+            let id = p.id().to_string().chars().take(8).collect::<String>();
+            #[cfg(not(target_os = "macos"))]
+            let id = p.address();
+            format!("Máy {id}")
+        });
         out.push((Spot::Ble(p), name));
     }
     Ok(out)

@@ -6,9 +6,23 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 
 **Windows 10/11:** bấm đúp `studydocs.exe`. App có cửa sổ riêng, không cần mở Chrome. Lần đầu Windows có thể hiện "Windows protected your PC" vì app chưa mua chữ ký số: bấm **More info**, rồi **Run anyway**.
 
-**macOS 11 trở lên:** giải nén, kéo `StudyDocs.app` vào Applications rồi mở.
-- Nếu máy chặn vì app chưa có chữ ký Apple: vào **System Settings > Privacy & Security**, kéo xuống và bấm **Open Anyway**.
-- Khi máy hỏi quyền Bluetooth, bấm **Allow**. Lỡ bấm từ chối thì bật lại ở **System Settings > Privacy & Security > Bluetooth**, rồi mở lại app.
+**macOS 11 trở lên, kể cả Mac dùng chip Apple Silicon**
+
+1. Giải nén `StudyDocs-macos.zip`, kéo `StudyDocs.app` vào Applications rồi mở một lần.
+2. Bản này chưa có chữ ký Developer ID được Apple xác minh. Nếu macOS chặn vì chưa xác minh nhà phát triển, chỉ tiếp tục khi tin nguồn tải. Vào **System Settings → Privacy & Security**, tìm StudyDocs, chọn **Open Anyway** và xác nhận bằng mật khẩu hoặc Touch ID nếu được hỏi. Nếu máy báo tệp hỏng hoặc chữ ký không hợp lệ, tải lại từ nguồn tin cậy.
+3. Bật Bluetooth của máy. Lần đầu tạo hoặc vào phòng, chọn **Allow** khi macOS hỏi quyền Bluetooth.
+4. Nếu đã từ chối, vào **System Settings → Privacy & Security → Bluetooth**, bật StudyDocs rồi nhấn **Cmd+Q** và mở lại. Cũng thử mở lại nếu máy đã cấp quyền và bật Bluetooth mà app vẫn báo tắt.
+5. Trong Finder, nhấn **Cmd+Shift+G** và nhập `~/StudyDocs` để mở thư mục tài liệu.
+6. Với các phím tắt bên dưới, thay Ctrl bằng Cmd trên Mac. Ví dụ, dán ảnh bằng **Cmd+V** và làm lại bằng **Cmd+Shift+Z**.
+
+**macOS 11 or later, including Apple Silicon**
+
+1. Unzip `StudyDocs-macos.zip`, drag `StudyDocs.app` to Applications and open it once.
+2. This build lacks a verified Developer ID signature. If macOS cannot verify the developer, proceed only if you trust the download. Find StudyDocs under **System Settings → Privacy & Security**, choose **Open Anyway** and confirm with your password or Touch ID if prompted. If the app is damaged or the signature is invalid, download it again from a trusted source.
+3. Turn on Bluetooth. Choose **Allow** when macOS asks for Bluetooth access the first time you host or join a room.
+4. If you denied access, enable StudyDocs under **System Settings → Privacy & Security → Bluetooth**, quit with **Cmd+Q** and reopen it. Also try reopening if access is granted and Bluetooth is on but the app still reports it as off.
+5. In Finder, press **Cmd+Shift+G** and enter `~/StudyDocs` to open your documents folder.
+6. Use Cmd in place of Ctrl for the shortcuts below. Press **Cmd+V** to paste an image and **Cmd+Shift+Z** to redo.
 
 **Linux:** cần BlueZ đang chạy và thư viện WebKitGTK 4.1. Ubuntu/Debian: `sudo apt install libwebkit2gtk-4.1-0`. Fedora: `sudo dnf install webkit2gtk4.1`. Giải nén, rồi chạy `./studydocs`.
 
@@ -66,12 +80,11 @@ Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồ
 
 ## Giới hạn nên biết
 
-- **Khoảng 5 đến 7 máy vào một phòng** là mức thường gặp của Bluetooth trên laptop. Con số thật tuỳ card Bluetooth của máy chủ phòng.
+- Số máy phụ thuộc thiết bị, chưa đo trên macOS. Hãy thử trước với đúng số máy dự kiến.
 - **Chữ đi nhanh, ảnh đi chậm.** App nén mỗi ảnh xuống khoảng 120 KB. Ảnh của một bạn phải tới chủ phòng trước, rồi mới phát cho cả nhóm, nên có thể mất từ vài giây đến cả chục giây. Trong lúc đó chữ vẫn đi bình thường.
 - **Ngồi gần nhau**, tốt nhất trong vòng 10 m. Tường và thân người làm yếu sóng.
 - **Nên đặt mật khẩu khi tạo phòng,** từ 8 ký tự trở lên và đừng dùng thứ dễ đoán. Khi có mật khẩu, dữ liệu trên sóng được mã hoá. Bỏ trống thì ai ở gần và có app đều vào phòng được, xem, sửa và xoá được mọi tài liệu trong danh sách của chủ phòng. Đừng ghi mật khẩu hay chuyện riêng tư.
 - Một số card Bluetooth cũ vào phòng được nhưng không làm chủ phòng được. App sẽ báo, lúc đó để máy khác tạo phòng.
-
 - Cả nhóm dùng chung khoá nên thành viên có thể giả làm chủ phòng. Người ghi lại tín hiệu có thể dò mật khẩu yếu khi không có mạng. Hãy dùng mật khẩu dài, khó đoán.
 - Phòng có mật khẩu chưa chống phát lại. Máy nhận có thể chấp nhận lại gói xác thực hoặc lệnh cũ, kể cả từ phiên trước.
 - Ai biết mã băm của tệp có thể xin tệp đó. Ảnh nhúng trực tiếp trong tài liệu chưa được tính vào giới hạn dung lượng đĩa.
@@ -79,14 +92,24 @@ Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồ
 
 ### Known limitations
 
+- Room capacity depends on the devices and has not been measured on macOS. Test ahead with the exact number of devices you plan to use.
 - The group shares a key, so a member can impersonate the host. Anyone who records the signal can try to guess a weak password offline. Use a long, hard-to-guess password.
 - Password-protected rooms lack replay protection. A device may accept old authentication messages or commands again, even from a previous session.
 - Anyone who knows a file’s hash can request it. Images embedded directly in documents do not count toward the disk quota yet.
 - Bluetooth between two real computers remains untested. The app has not been run on macOS or Linux.
 
+## Kiểm tra trước buổi demo trên Mac
+
+- Mở bản sẽ trình diễn, kiểm tra quyền Bluetooth. Gõ tiếng Việt rồi nhấn ngay Cmd+Q, mở lại xem còn ký tự cuối không.
+- Tạo rồi rời phòng ba lần trong cùng lần mở app. Mỗi lần cho Windows vào, gõ cả hai chiều và xem CPU trong Activity Monitor.
+- Thử phòng khoá, ảnh, PDF, Chrome trên máy khác, ngắt rồi vào lại và chuyển chủ phòng.
+- Tắt Wi-Fi, dùng đủ số máy dự kiến trong 30 phút. Chuẩn bị một máy Windows làm chủ dự phòng.
+- **Mac demo check** — Verify Bluetooth access and the last character after Cmd+Q. Host three times without restarting, reconnect Windows each time, type both ways and check CPU use.
+- Test a locked room, images, PDFs, Chrome on another device, reconnecting and handover. Rehearse for 30 minutes with Wi-Fi off and all devices present. Keep a Windows host ready.
+
 ## Tài liệu nằm ở đâu
 
-Trong thư mục `StudyDocs` ở thư mục cá nhân, ví dụ `C:\Users\<tên bạn>\StudyDocs`. Mỗi tài liệu là một file `.ydoc`. Thư mục con `.app` giữ nhật ký chạy (`studydocs.log`) và cài đặt của cửa sổ. Muốn giữ bản dự phòng thì chép cả thư mục.
+Tài liệu nằm trong `StudyDocs` ở thư mục cá nhân, ví dụ `C:\Users\<tên bạn>\StudyDocs` trên Windows hoặc `~/StudyDocs` trên Mac. Mỗi tài liệu là một file `.ydoc`. Thư mục con `.app` giữ nhật ký chạy (`studydocs.log`) và kho tệp đính kèm. Trên Mac, WebKit có thể lưu cài đặt cửa sổ ở nơi khác. Muốn giữ bản dự phòng tài liệu thì chép cả thư mục StudyDocs.
 
 ## App chạy thế nào
 

@@ -1,6 +1,8 @@
 // Hai lựa chọn của người dùng, nhớ trong trình duyệt: ngôn ngữ (vi | en) và giao diện sáng / tối.
 // Tiếng Việt là bản gốc viết ngay trong mã; từ điển này dịch sang tiếng Anh. test/i18n.mjs kiểm tra đủ câu.
 const EN = {
+  'Chưa lưu được tài liệu': 'Document could not be saved',
+  'Kiểm tra kết nối và dung lượng đĩa rồi thử thoát lại.': 'Check your connection and free disk space, then try quitting again.',
   // chung
   'Ảnh chưa tải được': 'Image not loaded yet', 'Ảnh bị lỗi': 'Image is broken',
   'Thử tải lại': 'Retry', 'Thay ảnh': 'Replace', 'Thay tệp': 'Replace', 'Tệp bị lỗi': 'File is broken',
@@ -158,6 +160,10 @@ const EN = {
   'Chưa có mốc nào. App tự chụp khi bạn sửa trang, cách nhau ít nhất 10 phút.': 'No versions yet. The app saves one as you edit, at least 10 minutes apart.', 'Vạch vàng: chỗ khác với bản hiện tại ({n}).': 'Yellow bar: differs from the current version ({n}).', 'Mọi đoạn ở đây vẫn còn trong bản hiện tại.': 'Everything here is still in the current version.',
   'Không mở được mốc này': 'Could not open this version', 'Không lưu được mốc': 'Could not save the version',
   // câu báo lỗi do app Rust gửi lên (phần sau dấu ": " là chi tiết kỹ thuật, giữ nguyên)
+  'StudyDocs không có quyền Bluetooth. Vào System Settings → Privacy & Security → Bluetooth, bật StudyDocs rồi mở lại ứng dụng.': 'Bluetooth access denied. Go to System Settings → Privacy & Security → Bluetooth, enable StudyDocs and reopen the app.',
+  'Máy này không hỗ trợ phát phòng Bluetooth.': 'This computer cannot host a Bluetooth room.',
+  'Bluetooth đang khởi động lại.': 'Bluetooth is restarting.',
+  'Chưa nhận được trạng thái Bluetooth. Hãy kiểm tra hộp thoại xin quyền.': 'Still waiting for Bluetooth. Check for a permission prompt.',
   'Bluetooth đang tắt. Bật Bluetooth trong cài đặt máy, app sẽ tự thử lại.': 'Bluetooth is off. Turn it on in your system settings and the app will retry.',
   'Không phát được Bluetooth': 'Bluetooth could not broadcast',
   'Card Bluetooth của máy này không chịu phát phòng. Thử tắt rồi bật lại Bluetooth, hoặc để máy khác làm chủ phòng.': 'This Bluetooth adapter will not broadcast a room. Turn Bluetooth off and on, or let another computer host.',
@@ -238,5 +244,6 @@ export function t (s, args) {
     const i = s.indexOf(': ')
     out = EN[s] ?? (i > 0 && EN[s.slice(0, i)] ? EN[s.slice(0, i)] + s.slice(i) : s)
   }
+  if (/Mac/.test(globalThis.navigator?.platform)) out = out.replace('Ctrl+Y', 'Cmd+Shift+Z').replace(/\bCtrl\b/g, 'Cmd')
   return args ? out.replace(/\{(\w+)\}/g, (_, k) => args[k]) : out
 }

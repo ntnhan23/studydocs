@@ -2,6 +2,11 @@ ble-peripheral-rust 0.2.0 (giấy phép MIT, xem LICENSE), chép về để sử
 - Windows: bản gốc gọi Respond().unwrap() cả với lần ghi không cần phản hồi, Windows trả lỗi 0x8000001E và cả app sập (lỗi số 7 ở kho gốc).
   Giờ chỉ phản hồi khi được hỏi, và phản hồi hỏng thì bỏ qua.
 - Windows: thêm start_update() để phát gối đầu nhiều mẩu.
-- macOS: hàng đợi phát đầy thì chờ rồi thử lại (tối đa nửa giây), bản gốc làm mất mẩu.
+- macOS: mỗi peripheral có luồng riêng, hủy và thu hồi khi rời phòng. Báo trạng thái/quyền qua watch.
+  Trả lỗi nếu không tạo được luồng. Thu hồi đối tượng tạm của CoreBluetooth sau mỗi lần thử notify.
+- Đặt bộ chờ trước addService/startAdvertising. Quảng bá SD-Mac và UUID, đọc tên đầy đủ theo offset từ TX.
+- Theo dõi giới hạn nhỏ nhất từ lúc đăng ký TX. Chỉ gửi tới máy nhận vừa mẩu, giữ nguyên mẩu khi đầy tới callback sẵn sàng.
+- Kiểm và giữ chỗ cho cả lô ghi RX trước khi đưa vào kênh theo thứ tự. Trả lời một lần cho yêu cầu đầu ngay trên dispatch queue.
+  Riêng Mac, xác nhận ghi nghĩa là đã xếp hàng. Đọc tên và xác nhận ghi không chờ app trả lời.
 - Linux: chờ từng mẩu vào ổ cắm, giữ đúng thứ tự.
 - Đưa MTU của bên ghi vào WriteRequest. Báo lỗi gửi lên app, kể cả lỗi riêng từng khách Windows.

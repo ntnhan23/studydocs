@@ -11,6 +11,8 @@ pub enum Cmd {
     Print,
     #[cfg_attr(windows, allow(dead_code))]
     Saved,
+    #[cfg(target_os = "macos")]
+    Flush,
     Quit,
 }
 pub type Proxy = EventLoopProxy<Cmd>;
@@ -23,7 +25,7 @@ pub fn event_loop() -> EventLoop<Cmd> {
 pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnce(String), mut on_exit: impl FnMut() + 'static) -> ! {
     let proxy = el.create_proxy();
     #[cfg(target_os = "macos")]
-    let _menu = mac_menu();
+    let _menu = mac_menu(proxy.clone());
     let icon = Icon::from_rgba(include_bytes!("../../packaging/icon-64.rgba").to_vec(), 64, 64).ok();
     let mut ctx = WebContext::new(Some(profile.to_path_buf()));
     let built = WindowBuilder::new()
@@ -40,7 +42,12 @@ pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnc
                 .with_clipboard(true)
                 .with_hotkeys_zoom(true)
                 .with_document_title_changed_handler(move |t| { let _ = title.send_event(Cmd::Title(t)); })
-                .with_ipc_handler(move |r| if r.body() == "print" { let _ = ipc.send_event(Cmd::Print); })
+                .with_ipc_handler(move |r| match r.body().as_str() {
+                    "print" => { let _ = ipc.send_event(Cmd::Print); }
+                    #[cfg(target_os = "macos")]
+                    "flushed" => { let _ = ipc.send_event(Cmd::Quit); }
+                    _ => {}
+                })
                 // cửa sổ này chỉ hiện trang của app; liên kết ra ngoài thì nhờ trình duyệt
                 .with_navigation_handler(move |u| u.starts_with(&home) || u.starts_with("blob:") || u == "about:blank")
                 .with_new_window_req_handler(|u, _| {
@@ -68,7 +75,21 @@ pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnc
         let _ = &ctx; // phải sống cùng webview
         if matches!(event, Event::NewEvents(StartCause::Init)) { *flow = ControlFlow::Wait }
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Cmd::Quit) => {
+            #[cfg(target_os = "macos")]
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Cmd::Flush) => {
+                if let Some((_, v)) = &ui {
+                    if let Err(e) = v.evaluate_script("window.flushEditor ? window.flushEditor() : window.ipc.postMessage('flushed')") {
+                        crate::log!("Không yêu cầu lưu được: {e}");
+                        *flow = ControlFlow::Exit;
+                    }
+                } else { *flow = ControlFlow::Exit }
+            }
+            #[cfg(not(target_os = "macos"))]
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if let Some((w, _)) = &ui { w.set_visible(false) }
+                *flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(Cmd::Quit) => {
                 if let Some((w, _)) = &ui { w.set_visible(false) }
                 *flow = ControlFlow::Exit;
             }
@@ -78,10 +99,10 @@ pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnc
                     Cmd::Title(t) => w.set_title(if t.is_empty() { "StudyDocs" } else { &t }),
                     Cmd::Print => { let _ = v.print(); }
                     Cmd::Saved => { let _ = v.evaluate_script("window.savedNotice && window.savedNotice()"); }
-                    Cmd::Quit => {}
+                    _ => {}
                 }
             },
-            Event::LoopDestroyed => { ui = None; on_exit() }
+            Event::LoopDestroyed => { on_exit(); ui = None }
             _ => {}
         }
     })
@@ -89,10 +110,15 @@ pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnc
 
 /// macOS chỉ nhận Cmd+C/V/X/Z/Q khi app có menu tương ứng
 #[cfg(target_os = "macos")]
-fn mac_menu() -> muda::Menu {
+fn mac_menu(proxy: Proxy) -> muda::Menu {
+    use muda::accelerator::{Accelerator, Code, Modifiers};
+    let quit = muda::MenuItem::with_id("quit", P::quit(None).text(), true, Some(Accelerator::new(Modifiers::META, Code::KeyQ)));
+    let _ = muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
+        if event.id.0 == "quit" { let _ = proxy.send_event(Cmd::Flush); }
+    })));
     use muda::{Menu, PredefinedMenuItem as P, Submenu};
     let menu = Menu::new();
-    let app = Submenu::with_items("StudyDocs", true, &[&P::about(None, None), &P::separator(), &P::hide(None), &P::separator(), &P::quit(None)]);
+    let app = Submenu::with_items("StudyDocs", true, &[&P::about(None, None), &P::separator(), &P::hide(None), &P::separator(), &quit]);
     let edit = Submenu::with_items("Edit", true, &[&P::undo(None), &P::redo(None), &P::separator(), &P::cut(None), &P::copy(None), &P::paste(None), &P::select_all(None)]);
     let win = Submenu::with_items("Window", true, &[&P::minimize(None), &P::fullscreen(None), &P::close_window(None)]);
     for m in [app, edit, win].into_iter().flatten() { let _ = menu.append(&m); }

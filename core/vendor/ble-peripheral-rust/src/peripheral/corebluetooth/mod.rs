@@ -4,20 +4,44 @@ mod mac_extensions;
 mod mac_utils;
 pub mod peripheral_delegate;
 mod peripheral_manager;
+mod queue;
 
+use crate::gatt::peripheral_event::MacState;
 use crate::{
     error::{Error, ErrorType},
     gatt::{peripheral_event::PeripheralEvent, service::Service},
 };
 use async_trait::async_trait;
 use peripheral_manager::{is_authorized, run_peripheral_thread, ManagerEvent};
-use tokio::sync::{mpsc::Sender, oneshot};
+use tokio::sync::{mpsc::Sender, oneshot, watch};
 use uuid::Uuid;
 
 use super::PeripheralImpl;
 
 pub struct Peripheral {
     manager_tx: Sender<ManagerEvent>,
+    pub state: watch::Receiver<MacState>,
+    pub limit: watch::Receiver<usize>,
+    shutdown: Option<oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Peripheral {
+    // btleplug quy cả trạng thái từ chối quyền thành Unknown.
+    pub fn permission_denied() -> bool {
+        !is_authorized()
+    }
+}
+
+impl Drop for Peripheral {
+    fn drop(&mut self) {
+        self.shutdown.take();
+        if let Some(thread) = self.thread.take() {
+            if thread.join().is_err() {
+                log::error!("CoreBluetooth manager panicked");
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -29,8 +53,18 @@ impl PeripheralImpl for Peripheral {
             return Err(Error::from_type(ErrorType::PermissionDenied));
         }
         let (manager_tx, manager_rx) = tokio::sync::mpsc::channel(256);
-        run_peripheral_thread(sender_tx, manager_rx);
-        Ok(Peripheral { manager_tx })
+        let (states, state) = watch::channel(MacState::Pending);
+        let (limits, limit) = watch::channel(20);
+        let (shutdown, done) = oneshot::channel();
+        let thread = run_peripheral_thread(sender_tx, manager_rx, states, limits, done)
+            .map_err(|e| Error::from_string(e.to_string(), ErrorType::CoreBluetooth))?;
+        Ok(Peripheral {
+            manager_tx,
+            state,
+            limit,
+            shutdown: Some(shutdown),
+            thread: Some(thread),
+        })
     }
 
     async fn is_powered(&mut self) -> Result<bool, Error> {

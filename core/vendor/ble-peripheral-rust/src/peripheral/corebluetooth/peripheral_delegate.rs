@@ -1,15 +1,12 @@
 use super::mac_extensions::UuidExtension;
 use crate::{
     error::{Error, ErrorType},
-    gatt::peripheral_event::{
-        PeripheralEvent, PeripheralRequest, ReadRequestResponse, RequestResponse,
-        WriteRequestResponse,
-    },
+    gatt::peripheral_event::{MacState, PeripheralEvent, PeripheralRequest},
 };
 use objc2::{declare_class, msg_send_id, mutability, rc::Retained, ClassType, DeclaredClass};
 use objc2_core_bluetooth::{
-    CBATTError, CBATTRequest, CBCentral, CBCharacteristic, CBManagerState, CBPeripheralManager,
-    CBPeripheralManagerDelegate, CBService,
+    CBATTError, CBATTRequest, CBCentral, CBCharacteristic, CBManager, CBManagerAuthorization,
+    CBManagerState, CBPeripheralManager, CBPeripheralManagerDelegate, CBService,
 };
 use objc2_foundation::{NSArray, NSData, NSError, NSObject, NSObjectProtocol};
 use std::{
@@ -17,12 +14,18 @@ use std::{
     fmt::Debug,
     sync::{Arc, Mutex},
 };
-use tokio::sync::{mpsc::Sender, oneshot};
+use tokio::sync::{mpsc::Sender, oneshot, watch};
 use tokio::time::{timeout, Duration};
 use uuid::Uuid;
 
 pub struct IVars {
     pub sender: Sender<PeripheralEvent>,
+    state: watch::Sender<MacState>,
+    pub ready: watch::Sender<()>,
+    pub writable: Mutex<Vec<(Uuid, Uuid)>>,
+    pub name: Mutex<Vec<u8>>,
+    subscribers: Mutex<super::queue::Subscribers>,
+    limit: watch::Sender<usize>,
     pub services_resolver: Arc<Mutex<HashMap<Uuid, oneshot::Sender<Option<String>>>>>,
     pub advertisement_resolver: Arc<Mutex<Option<oneshot::Sender<Option<String>>>>>,
 }
@@ -46,9 +49,27 @@ declare_class!(
     unsafe impl CBPeripheralManagerDelegate for PeripheralDelegate {
         #[method(peripheralManagerDidUpdateState:)]
          fn delegate_peripheralmanagerdidupdatestate(&self, peripheral: &CBPeripheralManager){
-                let state = unsafe { peripheral.state() };
-                self.send_event(PeripheralEvent::StateUpdate { is_powered : state == CBManagerState::PoweredOn });
-         }
+            let state = unsafe { peripheral.state() };
+            let auth = unsafe { CBManager::authorization_class() };
+            let status = match auth {
+                CBManagerAuthorization::Denied | CBManagerAuthorization::Restricted => MacState::Denied,
+                _ if state == CBManagerState::Unsupported => MacState::Unsupported,
+                CBManagerAuthorization::NotDetermined => MacState::Pending,
+                _ => match state {
+                    CBManagerState::Unauthorized => MacState::Denied,
+                    CBManagerState::PoweredOn => MacState::On,
+                    CBManagerState::PoweredOff => MacState::Off,
+                    CBManagerState::Resetting => MacState::Resetting,
+                    _ => MacState::Pending,
+                }
+            };
+            self.ivars().state.send_replace(status);
+        }
+
+        #[method(peripheralManagerIsReadyToUpdateSubscribers:)]
+        fn ready_to_update(&self, _: &CBPeripheralManager) {
+            self.ivars().ready.send_replace(());
+        }
 
         #[method(peripheralManagerDidStartAdvertising:error:)]
         fn delegate_peripheralmanagerdidstartadvertising_error(&self, _: &CBPeripheralManager,error: Option<&NSError>){
@@ -89,43 +110,13 @@ declare_class!(
             central: &CBCentral,
             characteristic: &CBCharacteristic,
         ){
-            unsafe{
-                let service: Option<Retained<CBService>> = characteristic.service();
-                if service.is_none() {
-                    return;
-                }
-                self.send_event(PeripheralEvent::CharacteristicSubscriptionUpdate {
-                    request: PeripheralRequest {
-                        client: central.identifier().to_string(),
-                        service: characteristic.service().unwrap().get_uuid(),
-                        characteristic: characteristic.get_uuid(),
-                    },
-                    subscribed: true,
-                });
-            }
+            self.subscription(central, characteristic, true);
         }
 
         #[method(peripheralManager:central:didUnsubscribeFromCharacteristic:)]
-         fn delegate_peripheralmanager_central_didunsubscribefromcharacteristic(
-            &self,
-            _: &CBPeripheralManager,
-            central: &CBCentral,
-            characteristic: &CBCharacteristic,
-        ){  unsafe{
-            let service: Option<Retained<CBService>> = characteristic.service();
-            if service.is_none() {
-                return;
-            }
-
-            self.send_event(PeripheralEvent::CharacteristicSubscriptionUpdate {
-               request: PeripheralRequest {
-                    client: central.identifier().to_string(),
-                    service: characteristic.service().unwrap().get_uuid(),
-                    characteristic: characteristic.get_uuid(),
-                },
-                subscribed: false,
-            });
-        }}
+        fn unsubscribed(&self, _: &CBPeripheralManager, central: &CBCentral, characteristic: &CBCharacteristic) {
+            self.subscription(central, characteristic, false);
+        }
 
         #[method(peripheralManager:didReceiveReadRequest:)]
          fn delegate_peripheralmanager_didreceivereadrequest(
@@ -133,23 +124,19 @@ declare_class!(
             manager: &CBPeripheralManager,
             request: &CBATTRequest,
         ){
-            unsafe{
-                let service = request.characteristic().service();
-                if service.is_none() {
-                    return;
-                }
-                let central = request.central();
-                let characteristic = request.characteristic();
-
-                self.send_read_request(
-                    PeripheralRequest{
-                        client: central.identifier().to_string(),
-                        service: characteristic.service().unwrap().get_uuid(),
-                        characteristic: characteristic.get_uuid(),
+            // StudyDocs: TX là giá trị đọc duy nhất. Không chờ task ứng dụng trên dispatch queue.
+            unsafe {
+                let result = match self.ivars().name.lock() {
+                    Ok(name) => match name.get(request.offset()..) {
+                        Some(bytes) => {
+                            request.setValue(Some(&NSData::from_vec(bytes.to_vec())));
+                            CBATTError::Success
+                        }
+                        None => CBATTError::InvalidOffset,
                     },
-                    manager,
-                    request,
-                );
+                    Err(_) => CBATTError::UnlikelyError,
+                };
+                manager.respondToRequest_withResult(request, result);
             }
         }
 
@@ -159,43 +146,108 @@ declare_class!(
             manager: &CBPeripheralManager,
             requests: &NSArray<CBATTRequest>,
         ){
-            for request in requests {
-                unsafe{
-                    let service = request.characteristic().service();
-                    if service.is_none() {
-                        return;
-                    }
-                    let mut value: Vec<u8> = Vec::new();
-                    if let Some(ns_data) = request.value() {
-                       value = ns_data.bytes().to_vec();
-                    }
-                    let central = request.central();
-                    let characteristic = request.characteristic();
-
-                    self.send_write_request(
-                        PeripheralRequest{
-                             client: central.identifier().to_string(),
-                            service: characteristic.service().unwrap().get_uuid(),
-                            characteristic: characteristic.get_uuid(),
-                        },
-                        manager,
-                        request,
-                        value,
-                    );
-                }
-            }
+            let Some(first) = requests.iter().next() else { return };
+            let result = self.enqueue_writes(requests).err().unwrap_or(CBATTError::Success);
+            unsafe { manager.respondToRequest_withResult(first, result) };
         }
     }
 );
 
 impl PeripheralDelegate {
-    pub fn new(sender: Sender<PeripheralEvent>) -> Retained<PeripheralDelegate> {
+    pub fn new(
+        sender: Sender<PeripheralEvent>,
+        state: watch::Sender<MacState>,
+        limit: watch::Sender<usize>,
+    ) -> Retained<PeripheralDelegate> {
         let this = PeripheralDelegate::alloc().set_ivars(IVars {
             sender,
+            state,
+            limit,
+            ready: watch::channel(()).0,
+            writable: Mutex::default(),
+            name: Mutex::default(),
+            subscribers: Mutex::default(),
             services_resolver: Arc::new(Mutex::new(HashMap::new())),
             advertisement_resolver: Arc::new(Mutex::new(None)),
         });
-        return unsafe { msg_send_id![super(this), init] };
+        unsafe { msg_send_id![super(this), init] }
+    }
+
+    fn subscription(
+        &self,
+        central: &CBCentral,
+        characteristic: &CBCharacteristic,
+        subscribed: bool,
+    ) {
+        unsafe {
+            let Some(service) = characteristic.service() else {
+                return;
+            };
+            let client = central.identifier().to_string();
+            if let Ok(mut all) = self.ivars().subscribers.lock() {
+                let length = subscribed.then(|| central.maximumUpdateValueLength());
+                let limit = all.update(&client, length);
+                self.ivars().limit.send_replace(limit.unwrap_or(20));
+                if limit.is_none() {
+                    self.ivars().ready.send_replace(());
+                }
+            }
+            let event = PeripheralEvent::CharacteristicSubscriptionUpdate {
+                request: PeripheralRequest {
+                    client,
+                    service: service.get_uuid(),
+                    characteristic: characteristic.get_uuid(),
+                },
+                subscribed,
+            };
+            if let Err(e) = self.ivars().sender.try_send(event) {
+                log::warn!("Subscription: {e}");
+            }
+        }
+    }
+
+    fn enqueue_writes(&self, requests: &NSArray<CBATTRequest>) -> Result<(), CBATTError> {
+        let sender = &self.ivars().sender;
+        let writable = self
+            .ivars()
+            .writable
+            .lock()
+            .map_err(|_| CBATTError::UnlikelyError)?;
+        let items = requests.iter().map(|request| unsafe {
+            let ch = request.characteristic();
+            let service = ch.service().ok_or(CBATTError::InvalidHandle)?.get_uuid();
+            let characteristic = ch.get_uuid();
+            if !writable.contains(&(service, characteristic)) {
+                return Err(CBATTError::WriteNotPermitted);
+            }
+            if request.offset() != 0 {
+                return Err(CBATTError::InvalidOffset);
+            }
+            let data = request
+                .value()
+                .ok_or(CBATTError::InvalidAttributeValueLength)?;
+            if !(5..=512).contains(&data.len()) {
+                return Err(CBATTError::InvalidAttributeValueLength);
+            }
+            let central = request.central();
+            Ok(PeripheralEvent::WriteRequest {
+                request: PeripheralRequest {
+                    client: central.identifier().to_string(),
+                    service,
+                    characteristic,
+                },
+                mtu: super::queue::payload(central.maximumUpdateValueLength()) as u16 + 3,
+                offset: 0,
+                value: data.bytes().to_vec(),
+                responder: oneshot::channel().0,
+            })
+        });
+        super::queue::enqueue(
+            sender,
+            requests.len(),
+            CBATTError::InsufficientResources,
+            items,
+        )
     }
 
     pub fn is_waiting_for_advertisement_result(&self) -> bool {
@@ -206,7 +258,7 @@ impl PeripheralDelegate {
     }
 
     /// Wait for delegate to ensure advertisement started successfully
-    pub async fn ensure_advertisement_started(&self) -> Result<(), Error> {
+    pub async fn ensure_advertisement_started(&self, start: impl FnOnce()) -> Result<(), Error> {
         let (sender, receiver) = oneshot::channel::<Option<String>>();
         {
             if let Ok(mut resolver) = self.ivars().advertisement_resolver.lock() {
@@ -214,6 +266,7 @@ impl PeripheralDelegate {
             }
         }
 
+        start();
         let event = timeout(Duration::from_secs(5), receiver).await;
 
         {
@@ -232,7 +285,11 @@ impl PeripheralDelegate {
     }
 
     // Wait for event from delegate if service added successfully
-    pub async fn ensure_service_added(&self, service: Uuid) -> Result<(), Error> {
+    pub async fn ensure_service_added(
+        &self,
+        service: Uuid,
+        start: impl FnOnce(),
+    ) -> Result<(), Error> {
         let (sender, receiver) = oneshot::channel::<Option<String>>();
         {
             if let Ok(mut resolver) = self.ivars().services_resolver.lock() {
@@ -240,6 +297,7 @@ impl PeripheralDelegate {
             }
         }
 
+        start();
         let event = timeout(Duration::from_secs(5), receiver).await;
 
         {
@@ -279,98 +337,5 @@ impl PeripheralDelegate {
         }
 
         return Ok(());
-    }
-}
-
-/// Event handler
-impl PeripheralDelegate {
-    fn send_event(&self, event: PeripheralEvent) {
-        let sender = self.ivars().sender.clone();
-        futures::executor::block_on(async {
-            if let Err(e) = sender.send(event).await {
-                log::error!("Error sending delegate event: {}", e);
-            }
-        });
-    }
-
-    fn send_read_request(
-        &self,
-        peripheral_request: PeripheralRequest,
-        manager: &CBPeripheralManager,
-        request: &CBATTRequest,
-    ) {
-        let sender = self.ivars().sender.clone();
-        unsafe {
-            futures::executor::block_on(async {
-                let (resp_tx, resp_rx) = oneshot::channel::<ReadRequestResponse>();
-
-                if let Err(e) = sender
-                    .send(PeripheralEvent::ReadRequest {
-                        request: peripheral_request,
-                        offset: request.offset() as u64,
-                        responder: resp_tx,
-                    })
-                    .await
-                {
-                    log::error!("Error sending delegate event: {}", e);
-                    return;
-                }
-
-                let mut cb_att_error = CBATTError::InvalidHandle;
-                if let Ok(result) = resp_rx.await {
-                    cb_att_error = result.response.to_cb_error();
-                    request.setValue(Some(&NSData::from_vec(result.value)));
-                }
-                manager.respondToRequest_withResult(request, cb_att_error);
-            });
-        };
-    }
-
-    fn send_write_request(
-        &self,
-        peripheral_request: PeripheralRequest,
-        manager: &CBPeripheralManager,
-        request: &CBATTRequest,
-        value: Vec<u8>,
-    ) {
-        let sender = self.ivars().sender.clone();
-        unsafe {
-            futures::executor::block_on(async {
-                let (resp_tx, resp_rx) = oneshot::channel::<WriteRequestResponse>();
-
-                if let Err(e) = sender
-                    .send(PeripheralEvent::WriteRequest {
-                        mtu: request.central().maximumUpdateValueLength().min(512) as u16 + 3,
-                        request: peripheral_request,
-                        value,
-                        offset: request.offset() as u64,
-                        responder: resp_tx,
-                    })
-                    .await
-                {
-                    log::error!("Error sending delegate event: {}", e);
-                    return;
-                }
-
-                let mut cb_att_error = CBATTError::InvalidHandle;
-                if let Ok(result) = resp_rx.await {
-                    cb_att_error = result.response.to_cb_error();
-                }
-
-                manager.respondToRequest_withResult(request, cb_att_error);
-            });
-        };
-    }
-}
-
-impl RequestResponse {
-    fn to_cb_error(self) -> CBATTError {
-        match self {
-            RequestResponse::Success => CBATTError::Success,
-            RequestResponse::InvalidHandle => CBATTError::InvalidHandle,
-            RequestResponse::RequestNotSupported => CBATTError::RequestNotSupported,
-            RequestResponse::InvalidOffset => CBATTError::InvalidOffset,
-            RequestResponse::UnlikelyError => CBATTError::UnlikelyError,
-        }
     }
 }

@@ -2,9 +2,11 @@ use super::mac_utils;
 use super::peripheral_delegate::PeripheralDelegate;
 use super::{characteristic_utils::parse_characteristic, mac_extensions::uuid_to_cbuuid};
 use crate::error::{Error, ErrorType};
+use crate::gatt::peripheral_event::MacState;
 use crate::gatt::peripheral_event::PeripheralEvent;
+use crate::gatt::properties::CharacteristicProperty;
 use crate::gatt::service::Service;
-use objc2::msg_send_id;
+use objc2::{msg_send_id, DeclaredClass};
 use objc2::{rc::Retained, runtime::AnyObject, ClassType};
 use objc2_core_bluetooth::{
     CBAdvertisementDataLocalNameKey, CBAdvertisementDataServiceUUIDsKey, CBCharacteristic,
@@ -12,13 +14,13 @@ use objc2_core_bluetooth::{
     CBPeripheralManager,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
-use once_cell::sync::OnceCell;
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::thread;
 use tokio::runtime;
 use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio::sync::oneshot;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 pub(crate) enum ManagerEvent {
@@ -47,38 +49,52 @@ pub(crate) enum ManagerEvent {
     },
 }
 
-static PERIPHERAL_THREAD: OnceCell<()> = OnceCell::new();
-
-// Handle Peripheral Manager and all communication in a separate thread
-pub fn run_peripheral_thread(sender: Sender<PeripheralEvent>, listener: Receiver<ManagerEvent>) {
-    PERIPHERAL_THREAD.get_or_init(|| {
-        thread::spawn(move || {
-            let runtime = runtime::Builder::new_current_thread().enable_time().build();
-            if runtime.is_err() {
-                log::error!("Failed to create runtime");
-                return;
+// StudyDocs: mỗi lần mở phòng có một manager, kể cả sau khi xin quyền thất bại.
+pub fn run_peripheral_thread(
+    sender: Sender<PeripheralEvent>,
+    mut listener: Receiver<ManagerEvent>,
+    state: watch::Sender<MacState>,
+    limit: watch::Sender<usize>,
+    mut shutdown: oneshot::Receiver<()>,
+) -> std::io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new().name("CoreBluetooth".into()).spawn(move || {
+        let Ok(runtime) = runtime::Builder::new_current_thread().enable_time().build() else {
+            log::error!("Failed to create runtime");
+            return;
+        };
+        objc2::rc::autoreleasepool(|_| runtime.block_on(async move {
+            let mut manager = PeripheralManager::new(sender, state, limit);
+            tokio::select! {
+                _ = &mut shutdown => {}
+                _ = async {
+                    while let Some(event) = listener.recv().await {
+                        manager.handle_event(event).await;
+                    }
+                } => {}
             }
-            runtime.unwrap().block_on(async move {
-                let mut peripheral_manager = PeripheralManager::new(sender, listener);
-                loop {
-                    peripheral_manager.handle_event().await;
-                }
-            })
-        });
-    });
+            if manager.is_powered() {
+                manager.stop_advertising();
+                unsafe { manager.cb_peripheral_manager.removeAllServices() };
+            }
+        }))
+    })
 }
 
 #[derive(Debug)]
 struct PeripheralManager {
-    manager_event: Receiver<ManagerEvent>,
     cb_peripheral_manager: Retained<CBPeripheralManager>,
     peripheral_delegate: Retained<PeripheralDelegate>,
     cached_characteristics: HashMap<Uuid, Retained<CBMutableCharacteristic>>,
 }
 
 impl PeripheralManager {
-    fn new(sender_tx: mpsc::Sender<PeripheralEvent>, listener: Receiver<ManagerEvent>) -> Self {
-        let delegate: Retained<PeripheralDelegate> = PeripheralDelegate::new(sender_tx);
+    fn new(
+        sender_tx: mpsc::Sender<PeripheralEvent>,
+        state: watch::Sender<MacState>,
+        limit: watch::Sender<usize>,
+    ) -> Self {
+        let delegate: Retained<PeripheralDelegate> =
+            PeripheralDelegate::new(sender_tx, state, limit);
         let label: CString = CString::new("CBqueue").unwrap();
         let queue: *mut std::ffi::c_void = unsafe {
             mac_utils::dispatch_queue_create(label.as_ptr(), mac_utils::DISPATCH_QUEUE_SERIAL)
@@ -88,44 +104,46 @@ impl PeripheralManager {
             msg_send_id![CBPeripheralManager::alloc(), initWithDelegate: &**delegate, queue: queue]
         };
 
+        unsafe { mac_utils::dispatch_release(queue.cast()) };
         Self {
-            manager_event: listener,
             cb_peripheral_manager: peripheral_manager,
             peripheral_delegate: delegate,
             cached_characteristics: HashMap::new(),
         }
     }
 
-    async fn handle_event(&mut self) {
-        if let Some(event) = self.manager_event.recv().await {
-            let _ = match event {
-                ManagerEvent::IsPowered { responder } => {
-                    let _ = responder.send(Ok(self.is_powered()));
+    async fn handle_event(&mut self, event: ManagerEvent) {
+        match event {
+            ManagerEvent::IsPowered { responder } => {
+                let _ = responder.send(Ok(self.is_powered()));
+            }
+            ManagerEvent::IsAdvertising { responder } => {
+                let _ = responder.send(Ok(self.is_advertising()));
+            }
+            ManagerEvent::StartAdvertising {
+                name,
+                uuids,
+                responder,
+            } => {
+                let _ = responder.send(self.start_advertising(&name, &uuids).await);
+            }
+            ManagerEvent::StopAdvertising { responder } => {
+                let _ = responder.send(Ok(self.stop_advertising()));
+            }
+            ManagerEvent::AddService { service, responder } => {
+                let _ = responder.send(self.add_service(&service).await);
+            }
+            ManagerEvent::UpdateCharacteristic {
+                characteristic,
+                value,
+                responder,
+            } => {
+                let mut responder = responder;
+                tokio::select! {
+                    _ = responder.closed() => {}
+                    result = self.update_characteristic(characteristic, value) => { let _ = responder.send(result); }
                 }
-                ManagerEvent::IsAdvertising { responder } => {
-                    let _ = responder.send(Ok(self.is_advertising()));
-                }
-                ManagerEvent::StartAdvertising {
-                    name,
-                    uuids,
-                    responder,
-                } => {
-                    let _ = responder.send(self.start_advertising(&name, &uuids).await);
-                }
-                ManagerEvent::StopAdvertising { responder } => {
-                    let _ = responder.send(Ok(self.stop_advertising()));
-                }
-                ManagerEvent::AddService { service, responder } => {
-                    let _ = responder.send(self.add_service(&service).await);
-                }
-                ManagerEvent::UpdateCharacteristic {
-                    characteristic,
-                    value,
-                    responder,
-                } => {
-                    let _ = responder.send(self.update_characteristic(characteristic, value).await);
-                }
-            };
+            }
         }
     }
 
@@ -151,8 +169,11 @@ impl PeripheralManager {
         let mut objects: Vec<Retained<AnyObject>> = vec![];
 
         unsafe {
+            if let Ok(mut full) = self.peripheral_delegate.ivars().name.lock() {
+                *full = name.as_bytes().to_vec();
+            }
             keys.push(CBAdvertisementDataLocalNameKey);
-            objects.push(Retained::cast(NSString::from_str(name)));
+            objects.push(Retained::cast(NSString::from_str("SD-Mac")));
 
             keys.push(CBAdvertisementDataServiceUUIDsKey);
             objects.push(Retained::cast(NSArray::from_vec(
@@ -163,15 +184,12 @@ impl PeripheralManager {
         let advertising_data: Retained<NSDictionary<NSString, AnyObject>> =
             NSDictionary::from_vec(&keys, objects);
 
-        unsafe {
-            self.cb_peripheral_manager
-                .startAdvertising(Some(&advertising_data));
-        }
-
-        return self
-            .peripheral_delegate
-            .ensure_advertisement_started()
-            .await;
+        self.peripheral_delegate
+            .ensure_advertisement_started(|| unsafe {
+                self.cb_peripheral_manager
+                    .startAdvertising(Some(&advertising_data));
+            })
+            .await
     }
 
     fn stop_advertising(self: &Self) {
@@ -190,21 +208,33 @@ impl PeripheralManager {
         value: Vec<u8>,
     ) -> Result<(), Error> {
         if let Some(char) = self.cached_characteristics.get(&characteristic) {
-            // StudyDocs: trả về false = hàng đợi của CoreBluetooth đầy, mẩu chưa được nhận. Bản gốc bỏ qua nên mất mẩu.
-            for _ in 0..250 {
-                let taken = unsafe {
+            let data = NSData::from_vec(value);
+            super::queue::send_when_ready(&self.peripheral_delegate.ivars().ready, || {
+                // Máy mới có thể đăng ký sau khi đã cắt mẩu. Chỉ gửi mẩu cũ
+                // cho các máy nhận vừa, không cắt cụt CRC hay đầu đề.
+                // Luồng riêng không có vòng lặp AppKit để thu hồi đối tượng tạm mỗi lượt.
+                objc2::rc::autoreleasepool(|_| unsafe {
+                    let Some(all) = char.subscribedCentrals() else {
+                        return true;
+                    };
+                    let targets: Vec<_> = all
+                        .iter_retained()
+                        .filter(|c| super::queue::payload(c.maximumUpdateValueLength()) >= data.len())
+                        .collect();
+                    if targets.is_empty() {
+                        return true;
+                    }
+                    let targets = NSArray::from_vec(targets);
                     self.cb_peripheral_manager
                         .updateValue_forCharacteristic_onSubscribedCentrals(
-                            &NSData::from_vec(value.clone()),
+                            &data,
                             char,
-                            None,
+                            Some(&targets),
                         )
-                };
-                if taken {
-                    return Ok(());
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-            }
+                })
+            })
+            .await;
+            return Ok(());
         }
         Err(Error::from_type(ErrorType::CoreBluetooth))
     }
@@ -226,6 +256,17 @@ impl PeripheralManager {
             let mut characteristics: Vec<Retained<CBCharacteristic>> = Vec::new();
 
             for char in service.characteristics.iter() {
+                if char.properties.iter().any(|p| {
+                    matches!(
+                        p,
+                        CharacteristicProperty::Write
+                            | CharacteristicProperty::WriteWithoutResponse
+                    )
+                }) {
+                    if let Ok(mut ids) = self.peripheral_delegate.ivars().writable.lock() {
+                        ids.push((service.uuid, char.uuid));
+                    }
+                }
                 let cb_char = parse_characteristic(char);
                 characteristics.push(Retained::into_super(cb_char.clone()));
                 self.cached_characteristics.insert(char.uuid, cb_char);
@@ -243,11 +284,11 @@ impl PeripheralManager {
                 mutable_service.setCharacteristics(Some(&chars));
             }
 
-            self.cb_peripheral_manager.addService(&mutable_service);
-
             return self
                 .peripheral_delegate
-                .ensure_service_added(service.uuid)
+                .ensure_service_added(service.uuid, || {
+                    self.cb_peripheral_manager.addService(&mutable_service)
+                })
                 .await;
         }
     }

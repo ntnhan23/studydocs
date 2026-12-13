@@ -6,5 +6,6 @@ pub const DISPATCH_QUEUE_SERIAL: *const c_void = 0 as *const c_void;
 #[link(name = "Foundation", kind = "framework")]
 #[link(name = "CoreBluetooth", kind = "framework")]
 extern "C" {
+    pub fn dispatch_release(queue: *mut c_void);
     pub fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
 }

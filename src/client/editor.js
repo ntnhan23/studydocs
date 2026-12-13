@@ -492,7 +492,45 @@ export function renderEditor (docId, view) {
   if (fresh) provider.once('sync', () => { if (fresh.subject) meta.set('subject', fresh.subject); if (fresh.kind) meta.set('kind', fresh.kind); if (user.name) titleEl.focus() })
   lib.here(docId); drawRelated()
 
+  // Cmd+Q trên Mac. Kết thúc bộ gõ, chờ Yjs gửi thay đổi rồi đánh dấu
+  // trên chính WebSocket của trang. Lỗi ghi thì giữ cửa sổ để thử lại.
+  let flushing = false
+  let seq = 0
+  window.flushEditor = async () => {
+    if (flushing) return
+    flushing = true
+    const id = ++seq
+    document.activeElement?.blur()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    if (ac.signal.aborted) return
+    const ws = provider.ws
+    let changed = false
+    const track = (_, origin, doc, txn) => { if (txn.local) changed = true }
+    const done = ok => {
+      clearTimeout(timer)
+      ydoc.off('update', track)
+      flushing = false
+      if (ac.signal.aborted) return
+      // Nếu vẫn gõ khi đĩa đang ghi, đợi cả lượt sửa mới.
+      if (ok && changed) return window.flushEditor()
+      if (ok) window.ipc.postMessage('flushed')
+      else notice(t('Chưa lưu được tài liệu'), t('Kiểm tra kết nối và dung lượng đĩa rồi thử thoát lại.'))
+    }
+    const ack = e => {
+      if (e.data !== 'flushed:' + id && e.data !== 'save-error:' + id) return
+      e.stopImmediatePropagation()
+      ws.removeEventListener('message', ack, true)
+      if (flushing && seq === id) done(e.data === 'flushed:' + id)
+    }
+    const timer = setTimeout(() => done(false), 8000)
+    if (!provider.synced || ws?.readyState !== WebSocket.OPEN) return done(false)
+    ydoc.on('update', track)
+    ws.addEventListener('message', ack, true)
+    ws.send('flush:' + id)
+  }
+
   return () => {
+    delete window.flushEditor
     closeBoard?.(); ac.abort(); clearTimeout(outlineTimer); clearTimeout(adoptTimer); offStatus(); offLib(); offRename(); lib.here(null)
     provider.awareness.off('change', renderPeople); provider.awareness.off('change', drawCarets)
     editor.destroy(); provider.destroy(); local?.destroy(); ydoc.destroy()

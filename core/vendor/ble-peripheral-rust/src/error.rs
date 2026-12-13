@@ -39,6 +39,10 @@ pub struct Error {
 }
 
 impl Error {
+    pub fn permission_denied(&self) -> bool {
+        matches!(self.error_type, ErrorType::PermissionDenied)
+    }
+
     pub fn new<T: Into<String>>(name: T, description: T, error_type: ErrorType) -> Self {
         let name: String = name.into();
         let description: String = description.into();
