@@ -180,21 +180,41 @@ pub fn message_limit(room: u16) -> usize {
 }
 
 impl Outbox {
+    pub fn push_up(&mut self, id: u16, room: u16, msg: Vec<u8>) {
+        self.enqueue(id, room, msg, true);
+    }
+
     pub fn push(&mut self, id: u16, room: u16, msg: Vec<u8>) {
-        if let Some(last) = self.items.back_mut().filter(|l| l.id == id && l.room == room && room != 0 && room != FILES && l.preparing.is_none() && l.pos == 0 && l.bulk.is_none() && !l.plain) {
-            // vị trí con trỏ: chỉ cần cái mới nhất (chỉ gộp khi cùng một người, tức cùng nội dung ngoài trạng thái)
-            if last.msg[0] == 1 && msg[0] == 1 && same_single_client(&last.msg, &msg) {
-                last.msg = msg;
-                return;
-            }
-            // các lần gõ đang chờ: gộp thành một cập nhật
-            if last.msg.len() < BULK_MIN && msg.len() < BULK_MIN {
-                if let (Some(a), Some(b)) = (update_of(&last.msg), update_of(&msg)) {
-                    if let Ok(m) = yrs::merge_updates_v1([a, b]) {
-                        last.msg = sync_msg(UPDATE, &m);
+        self.enqueue(id, room, msg, false);
+    }
+
+    fn enqueue(&mut self, id: u16, room: u16, msg: Vec<u8>, up: bool) {
+        if room != 0 && room != FILES {
+            // Chiều xuống vẫn chỉ xét cuối hàng. Chiều lên trong lúc chờ phản hồi
+            // có thể xen phòng khác, con trỏ và chữ. Không vượt qua bước đồng bộ.
+            let client = cursor(&msg).map(|(k, _)| k);
+            let update = update_of(&msg).filter(|_| msg.len() < BULK_MIN);
+            let limit = if up { self.items.len() } else { 1 };
+            for i in self.items.iter_mut().rev().take(limit).filter(|i| i.id == id && i.room == room) {
+                if i.pos != 0 || i.preparing.is_some() || i.bulk.is_some() || i.plain { break }
+                if let Some(k) = client {
+                    // Hub giãn nhịp 100 ms/người. Chỉ thay vị trí của chính người đó.
+                    if let Some((other, _)) = cursor(&i.msg) {
+                        if other != k { continue }
+                        i.msg = msg;
                         return;
                     }
+                    if update_of(&i.msg).is_some() { continue }
+                } else if let Some(b) = update {
+                    if i.msg.starts_with(&[MSG_AWARENESS as u8]) { continue }
+                    if let Some(a) = update_of(&i.msg).filter(|_| i.light()) {
+                        if let Ok(m) = yrs::merge_updates_v1([a, b]) {
+                            i.msg = sync_msg(UPDATE, &m);
+                            return;
+                        }
+                    }
                 }
+                break;
             }
         }
         self.items.push_back(Item { small_mtu: false, speed: None, id, room, msg, plain: false, bulk: None, preparing: None, pos: 0 });
@@ -316,8 +336,13 @@ impl Outbox {
     }
 
     pub fn next_chunk(&mut self, size: usize) -> Option<Vec<u8>> {
+        self.next_frame(size).map(|(c, _)| c)
+    }
+
+    // Cờ nội bộ cho con trỏ một mẩu, nhận diện trước khi niêm phong.
+    pub fn next_frame(&mut self, size: usize) -> Option<(Vec<u8>, bool)> {
         let size = size.max(20);
-        if let Some(c) = self.repeat.take().filter(|c| c.len() <= size) { return Some(c) }
+        if let Some(c) = self.repeat.take().filter(|c| c.len() <= size) { return Some((c, false)) }
         let at = self.next_index();
         let it = self.items.get_mut(at)?;
         let size = if it.small_mtu { CHUNK_DEFAULT } else { size };
@@ -330,6 +355,7 @@ impl Outbox {
             // các lần sau của cùng người cho tới nhịp đồng bộ. Chỉ lặp UPDATE
             // vừa một mẩu sau khi gộp, Yjs áp dụng hai bản giống nhau như một.
             let repeat = it.pos == 0 && it.id == BROADCAST && it.room != 0 && update_of(&it.msg).is_some();
+            let position = it.pos == 0 && it.room != 0 && cursor(&it.msg).is_some_and(|(_, state)| state != b"null");
             if it.pos == 0 {
                 it.msg = tagged(self.generations.get(&it.room), std::mem::take(&mut it.msg));
                 it.msg = pack(&self.key, it.room, it.plain, &it.msg);
@@ -343,7 +369,7 @@ impl Outbox {
                 if repeat { self.repeat = Some(c.clone()) }
                 self.items.remove(at);
             }
-            return Some(c);
+            return Some((c, position && done));
         }
         if it.bulk.is_none() {
             let (zip, body) = match &mut it.preparing {
@@ -381,18 +407,18 @@ impl Outbox {
         if done {
             self.items.remove(at);
         }
-        Some(c)
+        Some((c, false))
     }
 }
 
-fn same_single_client(a: &[u8], b: &[u8]) -> bool {
-    let one = |m: &[u8]| -> Option<u64> {
-        let mut m = m;
-        get_uint(&mut m)?;
-        let mut u = get_bytes(&mut m)?;
-        (get_uint(&mut u)? == 1).then(|| get_uint(&mut u))?
-    };
-    matches!((one(a), one(b)), (Some(x), Some(y)) if x == y)
+fn cursor(mut m: &[u8]) -> Option<(u64, &[u8])> {
+    if get_uint(&mut m)? != MSG_AWARENESS { return None }
+    let mut u = get_bytes(&mut m)?;
+    if !m.is_empty() || get_uint(&mut u)? != 1 { return None }
+    let client = get_uint(&mut u)?;
+    get_uint(&mut u)?;
+    let state = get_bytes(&mut u)?;
+    u.is_empty().then_some((client, state))
 }
 
 // ---------- Ghép mẩu ----------

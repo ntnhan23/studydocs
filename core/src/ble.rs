@@ -46,7 +46,7 @@ enum Next {
 }
 
 /// Chờ tới khi có mẩu cần phát
-async fn next_chunk(app: &App, up: bool, limit: impl Fn() -> usize) -> Vec<u8> {
+async fn next_chunk(app: &App, up: bool, limit: impl Fn() -> usize) -> (Vec<u8>, bool) {
     let wake = app.hub().wake_for(up);
     loop {
         let c = {
@@ -63,7 +63,7 @@ fn sending(app: &App, up: bool) -> &std::sync::atomic::AtomicBool {
     if up { &app.sending_up } else { &app.sending }
 }
 /// Phát liên tục. Mẩu làn nặng được gối đầu: tới WINDOW lần gửi cùng lúc, khỏi chờ từng cái xong; lệch thứ tự hay
-/// mất mẩu thì bên nhận tự xếp lại và xin bù. Mẩu làn thường, mẩu cuối của thông điệp nặng, và cứ MARK mẩu nặng thì một mẩu,
+/// mất mẩu thì bên nhận tự xếp lại và xin bù. Mẩu thường (trừ vị trí một mẩu đi lên), mẩu cuối của thông điệp nặng, và cứ MARK mẩu thì một mẩu,
 /// là mốc: gửi chắc chắn (`send(mẩu, true)`) và phải xong mới gửi tiếp, nên không bao giờ có quá MARK mẩu lửng lơ.
 /// Dừng đường nối ngay khi gửi lỗi để bắt tay lại, tránh mất mẩu chữ mà vẫn báo thành công.
 const WINDOW: usize = 4;
@@ -85,14 +85,17 @@ async fn pump<F: Future<Output = Res<()>>>(app: &App, up: bool, send: impl Fn(Ve
             }
             // Chỉ giãn thời điểm bắt đầu gửi. Trong lúc chờ vẫn phải chạy các lượt
             // đang bay, kể cả khi lượt cuối là mốc phải chờ phản hồi.
-            c = async {
+            (c, position) = async {
                 if next_send > Instant::now() { tokio::time::sleep_until(next_send.into()).await }
                 next_chunk(app, up, || usize::MAX).await
             }, if !hold && flying.len() < WINDOW => {
                 since += 1;
-                hold = !is_bulk(&c) || is_bulk_end(&c) || since >= MARK;
-                if hold { since = 0 }
-                let (firm, sent) = (hold, send(c, hold));
+                // Vị trí một mẩu vẫn ghi tuần tự nhưng không cần phản hồi,
+                // trừ khi đến mốc bảo vệ luồng tệp đang gửi xen kẽ.
+                let ack = since >= MARK || is_bulk_end(&c) || (!is_bulk(&c) && !(up && position));
+                hold = ack || position;
+                if ack { since = 0 }
+                let (firm, sent) = (hold, send(c, ack));
                 flying.push(async move { (firm, timeout(Duration::from_secs(10), sent).await.unwrap_or_else(|_| Err("Chủ phòng không nhận dữ liệu".into()))) });
                 let hub = app.hub();
                 if !up { next_send = Instant::now() + hub.gap }
@@ -436,7 +439,7 @@ async fn host_once(app: &App, stop: &mut Stop) -> Res<()> {
         let air = async {
             app.sending.store(false, Relaxed);
             loop {
-                let c = next_chunk(app, false, || *p.limit.borrow()).await;
+                let (c, _) = next_chunk(app, false, || *p.limit.borrow()).await;
                 p.update_characteristic(TX, c).await.map_err(err)?;
                 app.sending.store(false, Relaxed);
                 let gap = app.hub().gap;
@@ -765,7 +768,7 @@ async fn ble_once(app: &App, p: &Peripheral, stop: &mut Stop, ready: &mut Option
     r
 }
 
-/// Windows 11: xin khoảng kết nối ngắn trong lúc có hàng nặng, trả lại sau 10 giây yên. Không xin suốt buổi vì tốn pin
+/// Windows 11: xin khoảng kết nối ngắn khi gõ hoặc có hàng nặng, trả lại sau 10 giây yên. Không xin suốt buổi vì tốn pin
 /// và làm bớt số thiết bị Bluetooth nối được cùng lúc. Yêu cầu chỉ có hiệu lực khi đối tượng trả về còn sống, mà
 /// request_connection_parameters của btleplug lại bỏ nó ngay, nên phải tự gọi. PHY (1M hay 2M) do hệ điều hành chọn.
 #[cfg(windows)]
@@ -779,18 +782,22 @@ async fn boost(app: &App, p: &Peripheral) {
         Err(e) => { crate::log!("Không xin được khoảng kết nối ngắn (cần Windows 11): {}", e.code()); return std::future::pending().await }
     };
     let mut held: Option<Held> = None;
-    let mut last = Instant::now();
+    let mut last_heavy = None;
     loop {
         sleep(Duration::from_millis(250)).await;
-        if app.hub().heavy() {
-            last = Instant::now();
+        let active = {
+            let hub = app.hub();
+            if hub.heavy() { last_heavy = Some(Instant::now()) }
+            last_heavy.max(hub.last_edit()).is_some_and(|at| at.elapsed() < Duration::from_secs(10))
+        };
+        if active {
             if held.is_none() {
                 match device.RequestPreferredConnectionParameters(&want) {
                     Ok(r) => { crate::log!("Xin khoảng kết nối ngắn: {}", if r.Status() == Ok(Status::Success) { "được" } else { "không được" }); held = Some(Held(r)) }
                     Err(e) => { crate::log!("Không xin được khoảng kết nối ngắn: {}", e.code()); return std::future::pending().await }
                 }
             }
-        } else if last.elapsed() > Duration::from_secs(10) { held = None }
+        } else { held = None }
     }
 }
 #[cfg(not(windows))]

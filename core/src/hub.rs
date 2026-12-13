@@ -97,6 +97,7 @@ impl Session {
 #[derive(Default)]
 struct Link {
     out: Outbox,
+    last_edit: Option<Instant>,
     wake: Arc<Notify>,
     mirror: HashSet<String>,
     cached: HashSet<String>, // chỉ tải nền trong phòng này, chưa từng mở trên máy
@@ -864,7 +865,11 @@ impl Hub {
     }
     fn send_up(&mut self, room: u16, msg: Vec<u8>) {
         if !self.link.connected || (self.link.pinned && self.link.out.key.is_none()) { return }
-        self.link.out.push(self.link.sid, room, msg);
+        // Không tính ping, danh sách và hỏi đồng bộ định kỳ khi đang để yên.
+        if room != 0 && room != FILES && (msg.starts_with(&[MSG_SYNC as u8, UPDATE as u8]) || msg.starts_with(&[MSG_AWARENESS as u8])) {
+            self.link.last_edit = Some(Instant::now());
+        }
+        self.link.out.push_up(self.link.sid, room, msg);
         self.link.wake.notify_one();
     }
     fn plain_up(&mut self, m: Value) {
@@ -1603,6 +1608,7 @@ impl Hub {
         self.link.sid = 1 + (uuid::Uuid::new_v4().as_u128() % 0xfffd) as u16;
         self.full = None;
         self.link.up = true;
+        self.link.last_edit = None;
         self.branch_limit = 64;
         self.link.connected = false;
         self.files.cut();
@@ -1832,11 +1838,11 @@ impl Hub {
     pub fn next_chunk(&mut self) -> Option<Vec<u8>> { self.next_chunk_limited(usize::MAX) }
     #[cfg(test)]
     fn next_chunk_limited(&mut self, limit: usize) -> Option<Vec<u8>> {
-        self.take_chunk_limited(self.role == Role::Client, limit)
+        self.take_chunk_limited(self.role == Role::Client, limit).map(|(c, _)| c)
     }
     #[cfg(test)]
-    fn take_chunk(&mut self, up: bool) -> Option<Vec<u8>> { self.take_chunk_limited(up, usize::MAX) }
-    pub fn take_chunk_limited(&mut self, up: bool, limit: usize) -> Option<Vec<u8>> {
+    fn take_chunk(&mut self, up: bool) -> Option<Vec<u8>> { self.take_chunk_limited(up, usize::MAX).map(|(c, _)| c) }
+    pub fn take_chunk_limited(&mut self, up: bool, limit: usize) -> Option<(Vec<u8>, bool)> {
         if self.files_dirty && !self.shared_files.is_empty() && (self.out.has_files() || self.link.out.has_files() || self.files.serving()) { self.refresh_files() }
         self.feed_direction(up);
         let size = if up { self.link.chunk } else { self.sessions.values().map(|s| s.chunk).min().unwrap_or(CHUNK_DEFAULT) };
@@ -1845,7 +1851,7 @@ impl Hub {
             if let Some((to, msg)) = self.files.next_piece(!up) { out.push(if up { self.link.sid } else { to }, FILES, msg) }
         }
         out.prepare(wake.clone());
-        out.next_chunk(size.min(limit))
+        out.next_frame(size.min(limit))
     }
 
     /// Đang có hàng nặng đi hoặc về (để xin khoảng kết nối ngắn)
@@ -1853,6 +1859,9 @@ impl Hub {
     pub fn heavy(&self) -> bool {
         self.link.out.progress.is_some() || self.link.out.has_files() || self.inbox.has_bulk() || self.speed.busy()
     }
+
+    #[cfg(windows)]
+    pub fn last_edit(&self) -> Option<Instant> { self.link.last_edit }
 
     // ---------------------------------------------------------------- đo tốc độ (xem speed.rs)
     pub fn speed_start(&mut self) -> Result<(), &'static str> {
@@ -2864,6 +2873,68 @@ mod tests {
         let t = text(&mut h, "r");
         assert!(t.contains("khách") && t.contains("chủ"));
         assert_eq!(t, text(&mut a, "r"));
+    }
+
+    #[test]
+    fn uplink_merges_edits_across_cursors() {
+        let (mut h, mut a) = (hub("CHU"), hub("A"));
+        h.set_role(Role::Host, "on");
+        join(&mut a);
+        let ua = ui(&mut a, "r");
+        let _uh = ui(&mut h, "r");
+        air(&mut h, &mut [&mut a], |_| false);
+        let position = |k, n| awareness_msg(&[(k, n, b"{}".to_vec())]);
+        typed(&mut a, "r", &ua, "a");
+        a.send_up(room_hash("r"), position(7, 1));
+        typed(&mut a, "r", &ua, "b");
+        a.send_up(room_hash("r"), position(8, 1));
+        a.send_up(room_hash("r"), position(7, 2));
+        let (edit, optional) = a.take_chunk_limited(true, 244).unwrap();
+        assert!(!optional);
+        h.host_chunk(&edit);
+        assert_eq!(text(&mut h, "r"), text(&mut a, "r"));
+        assert_eq!(text(&mut h, "r").len(), 2);
+        for _ in 0..2 {
+            let (c, optional) = a.take_chunk_limited(true, 244).unwrap();
+            assert!(optional);
+            h.host_chunk(&c);
+        }
+        assert_eq!(h.rooms["r"].aw[&7].0, 2);
+        assert_eq!(h.rooms["r"].aw[&8].0, 1);
+        assert!(a.next_chunk().is_none());
+        a.send_up(room_hash("r"), awareness_msg(&[(7, 3, b"null".to_vec())]));
+        assert!(!a.take_chunk_limited(true, 244).unwrap().1);
+        a.send_up(room_hash("r"), position(8, 2));
+        while let Some((_, optional)) = a.take_chunk_limited(true, 20) { assert!(!optional) }
+    }
+
+    #[test]
+    fn locked_typing_recovers_after_one_in_twenty_lost() {
+        let (mut h, mut a) = (hub("CHU"), hub("A"));
+        h.set_role(Role::Host, "on");
+        h.lock_room("bi mat");
+        join(&mut a);
+        let ua = ui(&mut a, "r");
+        let _uh = ui(&mut h, "r");
+        air(&mut h, &mut [&mut a], |_| false);
+        a.unlock("bi mat");
+        air(&mut h, &mut [&mut a], |_| false);
+        assert!(a.link.connected && a.link.out.key.is_some());
+        let mut n = 0usize;
+        for clock in 1..=40 {
+            typed(&mut a, "r", &ua, "a");
+            a.send_up(room_hash("r"), awareness_msg(&[(7, clock, b"{}".to_vec())]));
+            typed(&mut a, "r", &ua, "b");
+            air(&mut h, &mut [&mut a], |_| {
+                n += 1;
+                n % 20 == 1
+            });
+        }
+        assert!(n >= 80);
+        a.tick(15);
+        air(&mut h, &mut [&mut a], |_| false);
+        assert_eq!(text(&mut h, "r").len(), 80);
+        assert_eq!(text(&mut h, "r"), text(&mut a, "r"));
     }
 
     #[test]
