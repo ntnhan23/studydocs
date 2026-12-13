@@ -1,6 +1,9 @@
 // Hai lựa chọn của người dùng, nhớ trong trình duyệt: ngôn ngữ (vi | en) và giao diện sáng / tối.
 // Tiếng Việt là bản gốc viết ngay trong mã; từ điển này dịch sang tiếng Anh. test/i18n.mjs kiểm tra đủ câu.
 const EN = {
+  'Bình chọn': 'Poll', 'Câu hỏi': 'Question', 'Lựa chọn {n}': 'Option {n}', 'Thêm lựa chọn': 'Add option',
+  'Ẩn danh': 'Anonymous', 'Đóng bình chọn': 'Close poll', 'Đã đóng bình chọn': 'Poll closed',
+  '{n} phiếu': '{n} votes', '1 phiếu': '1 vote', 'Không chèn được bình chọn': 'Could not insert poll',
   'Chưa lưu được tài liệu': 'Document could not be saved',
   'Kiểm tra kết nối và dung lượng đĩa rồi thử thoát lại.': 'Check your connection and free disk space, then try quitting again.',
   'Đang giữ một kết nối Bluetooth': 'Holding 1 Bluetooth connection',

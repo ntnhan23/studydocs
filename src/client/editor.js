@@ -189,7 +189,7 @@ export function renderEditor (docId, view) {
   // ----- Người sửa cuối (hiện ở thư viện), ghi tối đa mỗi phút một lần cho đỡ tốn sóng -----
   let signed = 0
   const sign = (update, origin, d, txn) => {
-    if (!txn.local || origin === 'by' || origin === 'tep' || !user.name || Date.now() - signed < 60000) return
+    if (!txn.local || origin === 'by' || origin === 'tep' || origin === 'vote' || !user.name || Date.now() - signed < 60000) return
     signed = Date.now()
     if (meta.get('by') !== user.name) queueMicrotask(() => ydoc.transact(() => meta.set('by', user.name), 'by'))
   }
@@ -451,7 +451,7 @@ export function renderEditor (docId, view) {
   ])
   const pageMenu = () => [
     [t('In hoặc lưu thành PDF'), print],
-    [t('Tải về file Markdown (.md)'), exportAs((p, photos) => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels() }, p, photos)))],
+    [t('Tải về file Markdown (.md)'), exportAs((p, photos) => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels(), ydoc }, p, photos)))],
     [t('Tải về file HTML'), exportAs((p, photos) => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor, p, photos)}`))],
     [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', toText(editor))]
   ]

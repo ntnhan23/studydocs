@@ -24,12 +24,16 @@ import { esc, randomId } from './util.js'
 import { mathToHTML, mathText } from './math.js'
 import { smallNote } from './images.js'
 import { pickFiles, fileLine } from './pdf.js'
+import { pollView, createPoll } from './poll.js'
 
 // ---------- Khối ghi nhớ ----------
 export const CALLOUTS = { def: () => t('Định nghĩa'), thm: () => t('Định lý'), ex: () => t('Ví dụ'), note: () => t('Lưu ý') }
 const kindOf = (k) => CALLOUTS[k] ? k : 'note'
 const Callout = Node.create({
   name: 'callout', group: 'block', content: 'block+', defining: true,
+  addProseMirrorPlugins () {
+    return [new Plugin({ props: { nodeViews: { callout: (node) => pollView(this.editor, node) } } })]
+  },
   addAttributes () { return { kind: { default: 'note', parseHTML: (el) => kindOf(el.dataset.kind), renderHTML: (a) => ({ 'data-kind': kindOf(a.kind) }) } } },
   parseHTML () { return [{ tag: 'div[data-type=callout]' }] },
   renderHTML ({ node, HTMLAttributes }) { return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'callout', 'data-label': CALLOUTS[kindOf(node.attrs.kind)]() }), 0] },
@@ -230,6 +234,7 @@ export function insertables (actions) {
     { name: t('Khối Ví dụ'), key: 'vi du example', run: c((x) => x.setCallout('ex')), main: true },
     { name: t('Khối Lưu ý'), key: 'luu y note', run: c((x) => x.setCallout('note')), main: true },
     { name: t('Thẻ hỏi đáp'), note: t('để ôn tập'), key: 'flashcard the hoi dap on tap', run: c((x) => x.insertFlashcard()), main: true },
+    { name: t('Bình chọn'), key: 'binh chon poll vote', run: (editor, range) => { c((ch) => ch)(editor, range); createPoll(editor) }, main: true },
     { name: t('Liên kết tới trang'), note: '[[', key: 'lien ket trang link page', run: c((x) => x.insertContent('[[')), main: true },
     { name: t('Bảng vẽ'), note: t('vẽ tay, sơ đồ'), key: 'bang ve draw sketch whiteboard so do hinh', run: c((x) => x.insertBoard()), main: true },
     { name: t('Tệp PDF'), note: t('hoặc tệp khác'), key: 'tep pdf file dinh kem attach usb tai lieu sach', run: (editor, range) => { c((ch) => ch)(editor, range); pickFiles(editor) }, main: true },
