@@ -267,26 +267,30 @@ async function checkArrows (a, b) {
     await a.mouse.move(x, y); await a.mouse.down()
     await a.mouse.move(u, v, { steps: 10 }); await a.mouse.up()
   }
-  for (const x of [420, 800]) {
+  // Xoá những gì bước khay bút để lại; vẽ hình ở bên phải để bảng thuộc tính bên trái không che.
+  await tool('selection'); await a.mouse.click(700, 700); await a.keyboard.press('Control+a'); await a.keyboard.press('Delete')
+  await b.waitForFunction(() => board.getSceneElements().length === 0)
+  const before = 0
+  for (const x of [520, 880]) {
     await tool('rectangle')
     await drag(x, 230, x + 140, 330)
   }
-  await b.waitForFunction(() => board.getSceneElements().filter(e => e.type === 'rectangle').length === 2)
+  await b.waitForFunction(n => board.getSceneElements().filter(e => e.type === 'rectangle').length === n + 2, before)
   await tool('selection')
-  await a.mouse.move(560, 280)
+  await a.mouse.move(660, 280)
   await a.waitForSelector('.board-dots circle.hot')
-  await a.mouse.down(); await a.mouse.move(807, 280, { steps: 8 })
+  await a.mouse.down(); await a.mouse.move(887, 280, { steps: 8 })
   assert.equal(await a.locator('.board-dots circle.hot').count(), 2)
   await a.keyboard.press('Escape'); await a.mouse.up()
   assert.equal(await a.evaluate(() => board.getSceneElements().some(e => e.type === 'arrow')), false)
-  await drag(560, 280, 807, 280)
+  await drag(660, 280, 887, 280)
 
   // So cả liên kết hai chiều lẫn vị trí đầu cuối trong hệ toạ độ của bảng.
   const linked = async (page, oldX = null) => {
     const result = await page.waitForFunction(oldX => {
       const els = board.getSceneElements()
       const arrow = els.find(e => e.type === 'arrow')
-      const [left, right] = els.filter(e => e.type === 'rectangle').sort((a, b) => a.x - b.x)
+      const [left, right] = els.filter(e => e.type === 'rectangle' && e.y < 360).sort((a, b) => a.x - b.x)
       if (!arrow || !right || arrow.startBinding?.elementId !== left.id || arrow.endBinding?.elementId !== right.id ||
           ![left, right].every(el => el.boundElements?.some(ref => ref.id === arrow.id && ref.type === 'arrow'))) return
       const x = arrow.x + arrow.points.at(-1)[0]; const y = arrow.y + arrow.points.at(-1)[1]
@@ -296,17 +300,19 @@ async function checkArrows (a, b) {
     }, oldX)
     return result.jsonValue()
   }
+  // Cùng mũi tên, cùng hai hình; toạ độ đầu cuối được làm tròn nên cho lệch 2px.
+  const same = (x, y) => { assert.deepEqual(x.slice(0, 3), y.slice(0, 3)); assert.ok(Math.abs(x[3] - y[3]) <= 2 && Math.abs(x[4] - y[4]) <= 2, JSON.stringify([x, y])) }
   const first = await linked(a)
-  assert.deepEqual(await linked(b), first)
+  same(await linked(b), first)
   await a.keyboard.press('Control+z')
   for (const page of [a, b]) await page.waitForFunction(id =>
     !board.getSceneElements().some(e => e.id === id || e.boundElements?.some(ref => ref.id === id)), first[0])
   await a.keyboard.press('Control+Shift+z')
-  for (const page of [a, b]) assert.deepEqual(await linked(page), first)
-  await drag(835, 230, 925, 230)
-  assert.deepEqual(await linked(b, first[3]), await linked(a, first[3]))
+  for (const page of [a, b]) same(await linked(page), first)
+  await drag(915, 230, 1005, 230)
+  same(await linked(b, first[3]), await linked(a, first[3]))
   await a.click('[data-pen=ballpoint]')
-  await a.mouse.move(560, 280)
+  await a.mouse.move(660, 280)
   assert.equal(await a.locator('.board-dots circle').count(), 0)
 }
 

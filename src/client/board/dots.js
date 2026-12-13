@@ -110,8 +110,11 @@ export function arrowDots (host, board, locked) {
     const moved = Math.hypot(e.clientX - drag.x, e.clientY - drag.y) >= 4
     pointer = e
     const pair = update()
+    const source = drag.source
     drag = null
     if (moved && pair?.from && Math.hypot(pair.to.x - pair.from.x, pair.to.y - pair.from.y) > 0.01) board.connect(pair.from, pair.to)
+    // Bấm vào chấm mà không kéo thì chọn hình, như bấm vào cạnh hình.
+    else if (!moved) api.updateScene({ appState: { selectedElementIds: { [source]: true }, selectedGroupIds: {} } })
     clear()
   })
   for (const name of ['pointercancel', 'lostpointercapture']) listen(host, name, e => { if (drag?.id === e.pointerId) clear() })
