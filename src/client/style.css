@@ -384,6 +384,7 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 
 @media (max-width: 1280px) { .aside { display: none; } }
 @media (max-width: 1140px) { .outline { display: none; } .split { grid-template-columns: minmax(0, 1fr); } .note { max-width: 420px; } }
+@media (max-width: 1040px) { .hello { flex-direction: column; gap: 18px; } .hello-side { align-items: flex-start; } }
 @media (max-width: 900px) {
   #side { position: fixed; inset: 0 auto 0 0; z-index: 30; background: var(--paper); transform: translateX(-101%); visibility: hidden; }
   #app.folded #side { display: flex; }
