@@ -38,21 +38,14 @@ function ghost (node, r, frames, opt) {
   Object.assign(node.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', margin: 0, zIndex: 40, pointerEvents: 'none' })
   document.body.append(node); after(play(node, frames, opt), () => node.remove())
 }
-const move = (from, to) => `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`
 
-/// Mở vở: bìa phóng từ chỗ cuốn vở tới đầu trang, tờ bìa lật sang trái. from = { r, node }
+/// Mở vở: khối bìa và nội dung trượt nhẹ lên rồi hiện dần. from = { r, node }
 export function openBook (from, cover) {
-  const r = cover.getBoundingClientRect()
-  play(cover, [{ transformOrigin: '0 0', transform: move(from.r, r), opacity: 0.5 }, { transformOrigin: '0 0', transform: 'none', opacity: 1 }], { duration: 320 })
-  for (const c of cover.children) play(c, [{ opacity: 0 }, { opacity: 1 }], { duration: 180, delay: 150 })
-  ghost(from.node, from.r, [{ transformOrigin: '0 50%', transform: 'perspective(900px) rotateY(0)', opacity: 1 }, { transformOrigin: '0 50%', transform: `translate(${r.left - from.r.left}px, ${r.top - from.r.top}px) perspective(900px) rotateY(-100deg)`, opacity: 0.6 }], { duration: 320 })
+  play(cover, [{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 200 })
 }
-/// Mở trang: một tờ giấy phóng từ dòng vừa bấm tới tờ giấy soạn thảo
+/// Mở trang: tờ giấy soạn thảo trượt nhẹ lên rồi hiện dần
 export function openSheet (from, paper) {
-  const p = paper.getBoundingClientRect(); const r = { left: p.left, top: p.top, width: p.width, height: Math.min(p.height, innerHeight - p.top) }
-  const g = document.createElement('div'); g.className = 'sheet-ghost'
-  ghost(g, r, [{ transformOrigin: '0 0', transform: move(from.r, r), opacity: 1 }, { offset: 0.7, opacity: 1 }, { transformOrigin: '0 0', transform: 'none', opacity: 0 }], { duration: 300 })
-  play(paper, [{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: 130 })
+  play(paper, [{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 200 })
 }
 
 /// Thay ruột của `el` bằng `html`: mục cũ trượt tới chỗ mới, mục mới bật vào, mục bị bỏ thu nhỏ rồi biến mất, số đổi thì lăn
