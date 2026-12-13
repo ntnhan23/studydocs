@@ -8,8 +8,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { freeBase } from './cong.mjs'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
-const P = Number(process.argv[2]) || 4510; const shots = process.argv[3]; const EXE = process.env.EXE || 'dist/studydocs.exe'
+const P = await freeBase(Number(process.argv[2] || 4510), 2); const shots = process.argv[3]; const EXE = process.env.EXE || 'dist/studydocs.exe'
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-tep-')); const kids = new Set(); const errors = []
 const A = `http://127.0.0.1:${P}/`; const B = `http://127.0.0.1:${P + 1}/`; const BUS = `ws://127.0.0.1:${P}/busdebug`
 const ok = (s) => console.log('OK ', s); const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms))

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { freeBase } from './cong.mjs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -12,17 +12,8 @@ import WebSocket from 'ws'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 
-const base = Number(process.argv[2] || 4550)
-// Bản tích hợp chọn dải riêng. Cả bốn cổng phải hợp lệ và còn trống.
-assert(Number.isInteger(base) && base >= 1024 && base + 3 <= 65535)
+const base = await freeBase(Number(process.argv[2] || 4550), 4)
 const exe = resolve(process.env.EXE || 'core/target/release/studydocs' + (process.platform === 'win32' ? '.exe' : ''))
-// Không gửi lệnh tới ứng dụng khác nếu cổng đang có người dùng.
-for (let port = base; port < base + 4; port++) {
-  const check = createServer()
-  check.listen(port, '127.0.0.1')
-  await once(check, 'listening')
-  await new Promise(resolve => check.close(resolve))
-}
 const root = await mkdtemp(join(tmpdir(), 'studydocs-ke-nhiem-'))
 const url = i => '127.0.0.1:' + (base + i)
 const bus = i => 'ws://' + url(i) + '/busdebug'
