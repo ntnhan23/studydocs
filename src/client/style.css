@@ -165,8 +165,9 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 .cover::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 14px; background: var(--ink); }
 .cover .plate { padding: 8px 20px 10px; } .cover h1 { font-size: 36px; }
 .cover-tools { display: flex; flex-wrap: wrap; gap: 12px; }
-.subject-find { display: flex; align-items: center; gap: 8px; margin-top: 16px; color: var(--ink); }
-.subject-find input { min-width: 0; flex: 1; }
+.subject-find { position: relative; display: block; margin: 22px 0 16px; color: var(--ink); }
+.subject-find > svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.subject-find input { display: block; width: 100%; padding-left: 44px; }
 .page-find { align-self: center; flex: none; width: min(480px, calc(100% - 16px)); margin: 0 8px 12px; padding: 5px; border: var(--line); border-radius: var(--r); box-shadow: var(--shadow); background: var(--surface); color: var(--ink); font-size: 14px; }
 .page-find > div { display: flex; align-items: center; gap: 4px; }
 .page-find > div + div { margin-top: 5px; }
@@ -561,7 +562,6 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 [data-motion=on] :is(.btn:not(:disabled), .book):active { transform: translate(2px, 2px); transition-duration: .06s; box-shadow: 0 0 0 var(--ink); }
 #side { isolation: isolate; } .nav[aria-current] { z-index: -1; } .nav[aria-current]::before { transform-origin: 0 50%; }
 .side-ghost { background: var(--paper); box-sizing: border-box; }
-.sheet-ghost { background: var(--surface); border: var(--line); border-radius: var(--r-big); }
 .leaving { display: block; list-style: none; } .leaving > * { width: 100%; }
 .roll { position: relative; display: inline-block; } .roll::after, .due::after { content: attr(data-was); position: absolute; left: 0; top: 0; opacity: 0; } .due { position: relative; }
 /* hộp thoại bật ra, đóng thì nhanh hơn */
