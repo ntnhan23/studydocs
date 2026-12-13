@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { styles } from './bang-ve.mjs'
+import { styles, laserPixels } from './bang-ve.mjs'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
 const [A, B, shots] = process.argv.slice(2); const br = await chromium.launch({ channel: 'chrome' }); const errors = []
 const ok = (s) => console.log('OK ', s)
@@ -134,6 +134,11 @@ await line(a, [[500, 400], [700, 300], [800, 450]]); await shot(a, 'phong-to')
 await b.click('.doc a:has-text("Trang có bảng")'); await until(b, () => document.querySelector('.board-block svg[role=img] path'), null, 'B thấy hình trong trang mà không cần mở bảng')
 await b.click('.board-block .btn', { force: true }); await b.waitForSelector('.board-full .excalidraw canvas')
 await b.waitForFunction(() => window.board?.getSceneElements().length === 1)
+await a.click('.board-full .pen-laser'); await a.waitForSelector('.laser-active')
+await line(a, [[470, 540], [860, 540]])
+await laserPixels(b, 900)
+await a.click('.board-full .pen-ballpoint'); await laserPixels(b, 0, 0)
+assert.equal((await live(a)).length, 1)
 await checkTool('freedraw', 'ballpoint'); await quickPens()
 await b.click('.board-full header .btn'); await b.waitForSelector('.board-full', { state: 'detached' })
 await a.click('.board-full header .btn'); await a.waitForSelector('.board-full', { state: 'detached' }); await until(a, () => document.querySelector('.board-block svg[role=img] path'), null, 'đóng bảng, hình nằm trong trang')

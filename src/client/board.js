@@ -2,6 +2,7 @@
 // Mỗi bảng là một Y.Map tên "board:<mã>": khoá là mã hình, giá trị là các thuộc tính khác mặc định; nét bút tự do
 // để riêng ở khoá "<mã hình>~" dưới dạng byte nén. Nhờ vậy dời một nét không phải gửi lại cả nét, và hai người sửa
 // hai hình khác nhau không bao giờ đè nhau.
+import { laserLayer } from './board/laser.js'
 import { penTray, isPen } from './board/pens.js'
 import * as Y from 'yjs'
 import { Node } from '@tiptap/core'
@@ -176,19 +177,31 @@ export function openBoard (host, { ydoc, provider, id }) {
   // ----- con trỏ của nhau -----
   const aw = provider?.awareness; let told = 0; let late = 0; let mine = null
   const tell = () => { late = 0; told = Date.now(); if (!closed) aw?.setLocalStateField('board', mine) }
+  const laser = laserLayer(host, packet => {
+    clearTimeout(late); late = 0
+    mine = packet ? { b: id, laser: packet } : null
+    tell()
+  })
   const onPointer = ({ pointer, button }) => {
-    if (!aw || aw.getStates().size < 2) return
-    mine = { b: id, x: Math.round(pointer.x), y: Math.round(pointer.y), ...(pointer.tool === 'laser' ? { l: 1 } : {}), ...(button === 'down' ? { d: 1 } : {}) }
+    if (laser.active || pointer.tool === 'laser' || !aw || aw.getStates().size < 2) return
+    mine = { b: id, x: Math.round(pointer.x), y: Math.round(pointer.y), ...(button === 'down' ? { d: 1 } : {}) }
     if (!late) late = setTimeout(tell, Math.max(0, 220 - (Date.now() - told))) // tối đa 4-5 lần mỗi giây, nhường sóng cho nét vẽ
   }
   let shown = ''
   const drawPeople = () => {
     if (!board || closed) return
-    const m = new Map(); const { on, off } = prefs.carets
+    const m = new Map(); const lasers = new Set(); const { on, off } = prefs.carets
     if (aw && on) for (const [cid, s] of aw.getStates()) {
       if (cid === aw.clientID || !s.board || s.board.b !== id || off.includes(s.user?.name || '')) continue
-      const c = hex(s.user?.color); m.set(String(cid), { username: s.user?.name || t('Không tên'), button: s.board.d ? 'down' : 'up', color: { background: c, stroke: c }, pointer: { x: +s.board.x || 0, y: +s.board.y || 0, tool: s.board.l ? 'laser' : 'pointer' } })
+      const c = hex(s.user?.color)
+      if (s.board.laser) {
+        const name = typeof s.user?.name === 'string' && s.user.name ? s.user.name.slice(0, 48) : t('Không tên')
+        if (laser.receive(cid, s.board.laser, name, c)) lasers.add(cid)
+        continue
+      }
+      m.set(String(cid), { username: s.user?.name || t('Không tên'), button: s.board.d ? 'down' : 'up', color: { background: c, stroke: c }, pointer: { x: +s.board.x || 0, y: +s.board.y || 0, tool: 'pointer' } })
     }
+    laser.retain(lasers)
     const key = JSON.stringify([...m]); if (key !== shown) { shown = key; board.people(m) }
   }
   aw?.on('change', drawPeople); const peopleTimer = setInterval(drawPeople, 1000)
@@ -197,7 +210,7 @@ export function openBoard (host, { ydoc, provider, id }) {
   const onScroll = (x, y, zoom) => { const z = (typeof zoom === 'object' ? zoom.value : zoom) || 1; let g = 24 * z; while (g < 12) g *= 2; while (g > 60) g /= 2; host.style.setProperty('--g', g + 'px'); host.style.backgroundPosition = `${x * z}px ${y * z}px` }
   const themes = new MutationObserver(() => board?.theme(theme())); themes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 
-  const tray = penTray(host)
+  const tray = penTray(host, laser)
   ;(async () => {
     const lib = await loadPack(); if (closed) return
     const first = boardElements(ydoc, id); first.forEach((e) => seen.set(e.id, ver(e)))
@@ -213,8 +226,8 @@ export function openBoard (host, { ydoc, provider, id }) {
       }, onPointer, onScroll
     })
     if (closed) return b.stop()
-    board = b; window.board = b.api; board.viewOnly(isViewer(meta)); document.body.classList.toggle('board-locked', isViewer(meta)); pull(); drawPeople()
-    const s = b.api.getAppState(); tray.mount(b); onScroll(s.scrollX, s.scrollY, s.zoom)
+    board = b; window.board = b.api; board.viewOnly(isViewer(meta)); document.body.classList.toggle('board-locked', isViewer(meta)); pull()
+    const s = b.api.getAppState(); tray.mount(b); drawPeople(); onScroll(s.scrollX, s.scrollY, s.zoom)
   })().catch((e) => { console.error(e); if (!closed) host.innerHTML = `<p class="board-wait bad">${t('Không mở được bảng vẽ.')}</p>` })
 
   return () => {

@@ -4,6 +4,7 @@ const EN = {
   'Bình chọn': 'Poll', 'Câu hỏi': 'Question', 'Lựa chọn {n}': 'Option {n}', 'Thêm lựa chọn': 'Add option',
   'Ẩn danh': 'Anonymous', 'Đóng bình chọn': 'Close poll', 'Đã đóng bình chọn': 'Poll closed',
   '{n} phiếu': '{n} votes', '1 phiếu': '1 vote', 'Không chèn được bình chọn': 'Could not insert poll',
+  'Đỏ': 'Red', 'Cam': 'Orange', 'Xanh lá': 'Green', 'Xanh dương': 'Blue', 'Tím': 'Purple', 'Hồng': 'Pink',
   'Khay bút': 'Pen tray', 'Bút bi': 'Ballpoint pen', 'Bút máy': 'Fountain pen', 'Bút chì': 'Pencil', 'Bút lông': 'Felt-tip pen', 'Con trỏ laser': 'Laser pointer', 'Tẩy': 'Eraser',
   'Màu mực': 'Ink color', 'Độ đậm nét': 'Stroke width', 'Độ đậm nhạt': 'Opacity', 'Cỡ đầu tẩy': 'Eraser size',
   'Xoá cả nét/hình': 'Erase whole strokes or shapes', 'Xoá một đoạn': 'Erase part of a stroke',

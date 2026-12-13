@@ -8,6 +8,18 @@ export const styles = {
   felt: ['#c8102e', 6, 100], highlighter: ['#ffd84d', 20, 38]
 }
 
+// Đếm phần đỏ của chấm và vệt, bỏ qua nhãn tên và nền bảng.
+export const laserPixels = (page, min, max = Infinity) => page.waitForFunction(([min, max]) => {
+  const canvas = document.querySelector('.board-laser')
+  const { width, height } = canvas
+  const data = canvas.getContext('2d').getImageData(0, 0, width, height).data
+  let n = 0
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] > 210 && data[i + 1] < 130 && data[i + 2] < 150 && data[i + 3] > 100) n++
+  }
+  return n >= min && n <= max
+}, [min, max], { polling: 80, timeout: 5000 })
+
 export async function checkTray (a, b, shots) {
   const button = k => a.locator('[data-pen=' + k + ']')
   const panel = a.locator('.panelColumn')
@@ -62,6 +74,20 @@ export async function checkTray (a, b, shots) {
     await a.waitForFunction(expected => document.querySelector('.pen-ring').getBoundingClientRect().width === expected, expected)
   }
   await check('ballpoint')
+  await button('laser').click(); await pressed('laser')
+  await button('laser').click()
+  assert.equal(await popup.locator('[data-color]').count(), 6)
+  assert.equal(await popup.locator('input').count(), 0)
+  await popup.locator('[data-color]').last().click()
+  assert.equal(await popup.locator('[data-color]').last().getAttribute('aria-pressed'), 'true')
+  await popup.locator('[data-color]').first().click()
+  await button('laser').click()
+  await a.mouse.move(490, 450); await laserPixels(a, 10, 500)
+  await line(a, 490, 450, 820, 490)
+  await laserPixels(a, 900)
+  await a.keyboard.press('Escape'); await laserPixels(a, 0, 0)
+  await a.keyboard.press('Control+z'); await same(0)
+  await button('ballpoint').click(); await check('ballpoint')
   assert.deepEqual(await a.locator('.pens button').evaluateAll(list => list.map(el => el.dataset.pen)), [...Object.keys(styles), 'eraser', 'laser'])
   await panel.waitFor({ state: 'hidden' })
   for (const theme of ['light', 'dark']) {
@@ -109,11 +135,23 @@ export async function checkTray (a, b, shots) {
   await b.mouse.move(510, 420); await b.mouse.move(610, 420, { steps: 24 })
   await a.waitForFunction(() => board.getAppState().collaborators.size > 0)
   await button('laser').click(); await pressed('laser')
-  await a.mouse.move(490, 450); await a.mouse.down()
-  await a.mouse.move(620, 490, { steps: 24 })
-  await b.waitForFunction(() => [...board.getAppState().collaborators.values()].some(c => c.pointer?.tool === 'laser' && c.button === 'down'))
+  await panel.waitFor({ state: 'hidden' })
+  await a.mouse.move(460, 440); await laserPixels(b, 10, 500)
+  await line(a, 460, 440, 870, 440)
+  await a.mouse.move(460, 510); await a.mouse.down()
+  await a.mouse.move(870, 510, { steps: 24 })
+  await a.waitForTimeout(1750) // giữ yên vẫn còn nguyên cả hai nét
+  await laserPixels(b, 1800)
+  if (shots) for (const theme of ['light', 'dark']) {
+    await a.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+    await a.waitForFunction(theme => board.getAppState().theme === theme, theme)
+    await a.screenshot({ path: `${shots}/laser-${theme}.png` })
+  }
   await a.mouse.up()
-  await b.waitForFunction(() => [...board.getAppState().collaborators.values()].some(c => c.pointer?.tool === 'laser' && c.button === 'up'))
+  await a.waitForTimeout(900)
+  await laserPixels(b, 1800)
+  await laserPixels(b, 10, 500) // vệt đã mờ hết, chấm vẫn theo con trỏ
+  await a.keyboard.press('Escape'); await laserPixels(b, 0, 0)
   await same(5)
   await button('ballpoint').click(); await check('ballpoint')
   for (let n = 4; n >= 0; n--) {
@@ -207,6 +245,17 @@ export async function checkTray (a, b, shots) {
   await Promise.all([line(a, 700, 560, 960, 560), line(b, 500, 610, 740, 610)])
   await same(3)
   for (const key of ['felt', 'highlighter']) assert.ok((await elements(b)).some(e => styles[key].every((v, i) => e[i + 2] === v)))
+
+  await a.click('#page-lock')
+  await b.waitForSelector('.board-locked .pen-laser')
+  assert.equal(await b.locator('.pens button:visible').count(), 1)
+  await b.click('.pen-laser')
+  await b.waitForSelector('.laser-active')
+  await b.waitForFunction(() => board.getAppState().viewModeEnabled)
+  await line(b, 480, 480, 850, 480)
+  await laserPixels(b, 900); await laserPixels(a, 900); await same(3)
+  await b.keyboard.press('Escape'); await laserPixels(a, 0, 0)
+  await a.click('#page-lock')
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
