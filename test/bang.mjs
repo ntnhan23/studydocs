@@ -36,7 +36,7 @@ const checkTool = async (type, pen = null) => {
   })
   assert.deepEqual(state.tools, ['toolbar-' + type])
   if (type === 'eraser') pen = 'eraser'
-  assert.deepEqual(state.buttons, [...Object.keys(styles), 'eraser'].map(k => [k, String(k === pen)]))
+  assert.deepEqual(state.buttons, [...Object.keys(styles), 'eraser', 'laser'].map(k => [k, String(k === pen)]))
   assert.deepEqual(state.lit, pen ? [pen] : [])
   assert.ok(state.contrast.every(x => x >= 4.5))
   if (styles[pen]) assert.deepEqual(state.style, styles[pen])
@@ -52,31 +52,34 @@ async function quickPens () {
     await a.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
     await a.waitForFunction(theme => board.getAppState().theme === theme, theme)
     for (const type of ['selection', 'hand', 'rectangle', 'arrow', 'text', 'eraser']) {
-      await pick('red'); await tool(type); await tool('freedraw', 'red')
+      await pick('felt'); await tool(type); await tool('freedraw', 'felt')
     }
-    await pick('marker'); await tool('hand'); await tool('freedraw', 'marker')
-    await tool('arrow'); await tool('freedraw', 'ink')
-    await pick('marker')
+    await pick('highlighter'); await tool('hand'); await tool('freedraw', 'highlighter')
+    await tool('arrow'); await tool('freedraw', 'ballpoint')
+    await pick('highlighter')
     if (await a.locator('.board-tab').getAttribute('aria-expanded') === 'false') await a.click('.board-tab')
     const width = a.locator('.stroke-slider input')
     await width.fill('7.5')
     await a.waitForFunction(() => board.getAppState().currentItemStrokeWidth === 7.5)
-    await width.fill('5'); await checkTool('freedraw', 'marker')
-    await tool('arrow'); await tool('freedraw', 'ink')
+    await width.fill('20'); await checkTool('freedraw', 'highlighter')
+    await tool('arrow'); await tool('freedraw', 'ballpoint')
     for (const [key, type] of [['1', 'selection'], ['r', 'rectangle'], ['5', 'arrow'], ['t', 'text'], ['0', 'eraser'], ['7', 'freedraw'], ['h', 'hand'], ['p', 'freedraw']]) {
-      await a.keyboard.press(key); await checkTool(type, type === 'freedraw' ? 'ink' : null)
+      await a.keyboard.press(key); await checkTool(type, type === 'freedraw' ? 'ballpoint' : null)
     }
     await a.locator('.panelColumn .color-picker__top-picks').first().locator('button').nth(1).click()
-    await checkTool('freedraw'); await tool('selection'); await tool('freedraw')
-    await pick('red'); await width.fill('1'); await width.fill('2'); await checkTool('freedraw', 'red')
+    await a.waitForFunction(() => document.querySelector('[data-pen=ballpoint][aria-pressed=true]') && board.getAppState().currentItemStrokeColor !== '#2a2470')
+    await a.click('[data-pen=ballpoint]')
+    await a.click('.pen-popup [data-color="#2a2470"]'); await a.keyboard.press('Escape')
+    await checkTool('freedraw', 'ballpoint'); await tool('selection'); await tool('freedraw', 'ballpoint')
+    await pick('felt'); await width.fill('1'); await width.fill('6'); await checkTool('freedraw', 'felt')
     const opacity = a.locator('input[data-testid=opacity]')
-    await pick('ink'); await opacity.press('ArrowLeft')
+    await pick('ballpoint'); await opacity.press('ArrowLeft')
     await a.waitForFunction(() => board.getAppState().currentItemOpacity === 99)
-    await opacity.press('ArrowRight'); await checkTool('freedraw', 'ink')
+    await opacity.press('ArrowRight'); await checkTool('freedraw', 'ballpoint')
     await a.click('.board-tab')
     let y = theme === 'light' ? 295 : 400
     for (const key of Object.keys(styles)) {
-      if (key !== 'ink') await pick(key)
+      if (key !== 'ballpoint') await pick(key)
       await pick(key)
       const panel = await a.locator('.pen-popup').evaluate(el => [
         el.querySelector('[aria-pressed=true]').dataset.color,
@@ -102,14 +105,14 @@ async function quickPens () {
       assert.deepEqual(await stroke(b, id), done)
       y += 50
     }
-    ok('sáu bút, thanh công cụ, phím tắt, thuộc tính và nét đồng bộ trên nền ' + theme)
+    ok('năm kiểu bút, thanh công cụ, phím tắt, thuộc tính và nét đồng bộ trên nền ' + theme)
   }
   await a.evaluate(() => { document.documentElement.dataset.theme = 'light' })
 }
 // ----- Bảng trắng nguyên trang -----
 await a.click('#new-board'); await a.waitForSelector('.excalidraw canvas'); await a.fill('#title', 'Sơ đồ chung'); await a.keyboard.press('Enter')
 await b.click('.doc a:has-text("Sơ đồ chung")'); await b.waitForSelector('.excalidraw canvas'); ok('B mở bảng trắng của A'); await a.waitForTimeout(1200)
-await checkTool('freedraw', 'ink')
+await checkTool('freedraw', 'ballpoint')
 await line(a, [[560, 380], [620, 330], [680, 400], [760, 340]]); await same(a, b, 1, 'nét của A hiện ở B')
 await Promise.all([line(a, [[560, 500], [700, 520]]), line(b, [[800, 500], [900, 560]])]); await same(a, b, 3, 'hai người vẽ cùng lúc, không mất nét nào'); await same(b, a, 3, 'A cũng đủ ba nét')
 await b.click('[data-testid="toolbar-text"]', { force: true }); await b.mouse.click(600, 620); await b.keyboard.type('Ánh sáng'); await b.keyboard.press('Escape'); await same(b, a, 4, 'chữ tiếng Việt của B sang A')
@@ -131,7 +134,7 @@ await line(a, [[500, 400], [700, 300], [800, 450]]); await shot(a, 'phong-to')
 await b.click('.doc a:has-text("Trang có bảng")'); await until(b, () => document.querySelector('.board-block svg[role=img] path'), null, 'B thấy hình trong trang mà không cần mở bảng')
 await b.click('.board-block .btn', { force: true }); await b.waitForSelector('.board-full .excalidraw canvas')
 await b.waitForFunction(() => window.board?.getSceneElements().length === 1)
-await checkTool('freedraw', 'ink'); await quickPens()
+await checkTool('freedraw', 'ballpoint'); await quickPens()
 await b.click('.board-full header .btn'); await b.waitForSelector('.board-full', { state: 'detached' })
 await a.click('.board-full header .btn'); await a.waitForSelector('.board-full', { state: 'detached' }); await until(a, () => document.querySelector('.board-block svg[role=img] path'), null, 'đóng bảng, hình nằm trong trang')
 assert.equal(await a.evaluate(() => editor.getText().includes('Trước bảng') && document.activeElement.closest('.prose') != null), true); await shot(a, 'trong-trang')

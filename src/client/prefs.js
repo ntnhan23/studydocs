@@ -4,7 +4,7 @@ const EN = {
   'Bình chọn': 'Poll', 'Câu hỏi': 'Question', 'Lựa chọn {n}': 'Option {n}', 'Thêm lựa chọn': 'Add option',
   'Ẩn danh': 'Anonymous', 'Đóng bình chọn': 'Close poll', 'Đã đóng bình chọn': 'Poll closed',
   '{n} phiếu': '{n} votes', '1 phiếu': '1 vote', 'Không chèn được bình chọn': 'Could not insert poll',
-  'Khay bút': 'Pen tray', 'Bút đen': 'Black pen', 'Bút xanh lá': 'Green pen', 'Dạ quang hồng': 'Pink highlighter', 'Tẩy': 'Eraser',
+  'Khay bút': 'Pen tray', 'Bút bi': 'Ballpoint pen', 'Bút máy': 'Fountain pen', 'Bút chì': 'Pencil', 'Bút lông': 'Felt-tip pen', 'Con trỏ laser': 'Laser pointer', 'Tẩy': 'Eraser',
   'Màu mực': 'Ink color', 'Độ đậm nét': 'Stroke width', 'Độ đậm nhạt': 'Opacity', 'Cỡ đầu tẩy': 'Eraser size',
   'Xoá cả nét/hình': 'Erase whole strokes or shapes', 'Xoá một đoạn': 'Erase part of a stroke',
   'Chỉ tẩy nét vẽ tay. Bỏ qua hình khối, mũi tên và chữ.': 'Only freehand strokes are erased. Shapes, arrows and text are skipped.',
@@ -207,7 +207,7 @@ const EN = {
   'Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Thẻ nhớ được sẽ giãn dần: 1, 3, 7, 14, 30 rồi 60 ngày. Tiến độ chỉ lưu trên máy bạn.': 'Space flips, 1 is not yet, 2 is got it. Remembered cards return after 1, 3, 7, 14, 30, then 60 days. Progress stays on your computer.',
   'Hiệu ứng chuyển động': 'Animations', 'Thả ảnh hoặc tệp vào đây': 'Drop images or files here', 'Giữ để xoá': 'Hold to delete', 'Giữ để bỏ môn này': 'Hold to remove this subject',
   // bảng vẽ
-  'Bảng vẽ': 'Drawing board', 'vẽ tay, sơ đồ': 'sketches, diagrams', 'Mở bảng': 'Open board', 'Đang mở bảng...': 'Opening board...', 'Không mở được bảng vẽ.': 'Could not open the board.', 'Bút mực': 'Ink pen', 'Bút dạ quang': 'Highlighter', 'Bút đỏ': 'Red pen', 'Bảng vẽ còn trống.': 'The board is empty.', 'Bảng vẽ còn trống. Bấm để vẽ.': 'The board is empty. Click to draw.', 'Vẽ thoải mái, nhấc bút là cả nhóm thấy.': 'Draw freely. Everyone sees it when you lift the pen.',
+  'Bảng vẽ': 'Drawing board', 'vẽ tay, sơ đồ': 'sketches, diagrams', 'Mở bảng': 'Open board', 'Đang mở bảng...': 'Opening board...', 'Không mở được bảng vẽ.': 'Could not open the board.', 'Bút dạ quang': 'Highlighter', 'Bảng vẽ còn trống.': 'The board is empty.', 'Bảng vẽ còn trống. Bấm để vẽ.': 'The board is empty. Click to draw.', 'Vẽ thoải mái, nhấc bút là cả nhóm thấy.': 'Draw freely. Everyone sees it when you lift the pen.',
   'Bảng trắng': 'Whiteboard', 'Tải ảnh PNG': 'Download PNG', 'Tải ảnh SVG': 'Download SVG', 'Bảng còn trống, chưa có gì để tải.': 'The board is empty, there is nothing to download.',
   // Markdown
   'Tải về file Markdown (.md)': 'Download as Markdown (.md)', 'Nhập file .md': 'Import .md files', 'Không đọc được: {names}.': 'Could not read: {names}.', 'Có {n} ảnh nằm ngoài file .md nên chỉ còn lại tên ảnh. Dán lại ảnh vào trang nếu cần.': '{n} images live outside the .md file, so only their names were kept. Paste them into the page if you need them.', 'Đã nhập {n} trang': '{n} pages imported',
