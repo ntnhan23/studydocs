@@ -133,7 +133,7 @@ Các bước chi tiết hơn và kịch bản chạy thử cả nhóm nằm tron
 
 ![Hộp tra cứu Ctrl+K tìm "dong nang" ra các đoạn có chữ "động năng"](docs/anh/tra-cuu.png)
 
-**Bảng trắng.** Vẽ hình, mũi tên, chữ và vẽ tay, cả nhóm cùng vẽ. Khay bút có bút bi, bút máy, bút chì, bút lông, dạ quang và bút chỉ laser. Mỗi cây nhớ màu và độ đậm riêng, chỉnh bằng thanh kéo. Tẩy xoá cả nét hoặc xoá từng đoạn. Tải về dạng PNG hoặc SVG.
+**Bảng trắng.** Vẽ hình, mũi tên, chữ và vẽ tay, cả nhóm cùng vẽ. Khay bút có bút bi, bút máy, bút chì, bút lông, dạ quang và bút chỉ laser. Mỗi cây nhớ màu và độ đậm riêng, chỉnh bằng thanh kéo. Tẩy xoá cả nét hoặc xoá từng đoạn. Rê chuột lên hình sẽ hiện 4 chấm nối, kéo từ chấm ra là có mũi tên dính vào hình, di chuyển hình thì mũi tên đi theo. Tải về dạng PNG hoặc SVG.
 
 ![Bảng trắng với hình tròn, mũi tên, chữ và bảng chỉnh nét vẽ](docs/anh/bang-ve.png)
 
@@ -215,7 +215,7 @@ If something fails, press **Copy log** in the Study room and send it to whoever 
 
 ### Features
 
-Typing together with live cursors and offline merging · margin comments with threads and @mentions · polls and author colors · page templates and Ctrl+F · pen tray with ballpoint, fountain pen, pencil, felt pen, highlighter and laser · headings, lists, tables, images and PDF attachments · LaTeX formulas · Definition, Theorem, Example and Note blocks · flashcards with a spaced Review screen · subjects, tags, pins and `[[page links]]` · Ctrl+K search that ignores Vietnamese accents · a shared whiteboard · version history · Markdown and PDF export · light and dark themes · Vietnamese and English.
+Typing together with live cursors and offline merging · margin comments with threads and @mentions · polls and author colors · page templates and Ctrl+F · pen tray with ballpoint, fountain pen, pencil, felt pen, highlighter and laser · connection dots on shapes for arrows that follow when shapes move · headings, lists, tables, images and PDF attachments · LaTeX formulas · Definition, Theorem, Example and Note blocks · flashcards with a spaced Review screen · subjects, tags, pins and `[[page links]]` · Ctrl+K search that ignores Vietnamese accents · a shared whiteboard · version history · Markdown and PDF export · light and dark themes · Vietnamese and English.
 
 ### Known limitations
 
