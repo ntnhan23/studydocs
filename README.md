@@ -29,6 +29,7 @@ Cách dùng và các giới hạn: [HUONG-DAN.md](HUONG-DAN.md).
 - Phòng có mật khẩu chưa chống phát lại. Máy nhận có thể chấp nhận lại gói xác thực hoặc lệnh cũ, kể cả từ phiên trước.
 - Ai biết mã băm của tệp có thể xin tệp đó. Ảnh nhúng trực tiếp trong tài liệu chưa được tính vào giới hạn dung lượng đĩa.
 - Chưa thử Bluetooth thật giữa hai máy. Chưa chạy thử trên macOS và Linux.
+- Chế độ chuyển tiếp mới chạy bằng giả lập 20 máy trên một máy tính: độ trễ chữ trung vị khoảng 30 ms qua 1 chặng, 125 ms qua 2 chặng, 200 ms qua 3 chặng, lúc mất gói có khi 1–3 giây. Chưa biết card Bluetooth thật có vừa nối lên vừa nhận máy con cùng lúc ổn không.
 
 ## Tự build
 
@@ -72,6 +73,7 @@ Google Docs style shared notes for a group in the same room, connected over Blue
 - Password-protected rooms lack replay protection. A device may accept old authentication messages or commands again, even from a previous session.
 - Anyone who knows a file’s hash can request it. Images embedded directly in documents do not count toward the disk quota yet.
 - Bluetooth between two real computers remains untested. The app has not been run on macOS or Linux.
+- Relay mode has only run in a 20-computer simulation on one PC: median text delay about 30 ms over 1 hop, 125 ms over 2, 200 ms over 3, sometimes 1–3 s under packet loss. Whether real Bluetooth adapters handle joining and accepting at the same time is unknown.
 
 **How it works:** documents are [Yjs](https://github.com/yjs/yjs) CRDTs, with [yrs](https://github.com/y-crdt/y-crdt) in the Rust core. The host is a BLE peripheral and everyone else connects to it. Messages are cut into small chunks, checked with CRC32, and only lost chunks are sent again.
 

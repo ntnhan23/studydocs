@@ -13,6 +13,8 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 
 **Xử lý nhanh.** Trên Mac, kiểm tra quyền Bluetooth của StudyDocs rồi mở lại app. Trên Windows, bật Bluetooth, tắt chế độ máy bay và thử Edge nếu cửa sổ app không mở. Trên Linux, kiểm tra BlueZ đang chạy và đã cài WebKitGTK 4.1. Nếu phòng đầy, nhờ một người rời phòng. Nếu card từ chối trước trần, đưa máy lại gần rồi thử giảm một kết nối.
 
+**Chế độ chuyển tiếp.** Mặc định bật: máy đã vào phòng nhận thêm tối đa 3 máy khác, nên phòng 15–20 người không dồn hết vào Mac. Máy mới tự chọn chỗ nối gần nhất còn chỗ. Máy chuyển tiếp rời thì các máy nối qua nó tự tìm chỗ khác. Tắt ở **Cài đặt → Cho máy khác nối qua máy này**. Tối nay nên thử cả hai: bật chuyển tiếp với cả nhóm, rồi tắt trên mọi máy để so. Nếu chuyển tiếp chập chờn thì tắt nó và chia thành 2–3 phòng nhỏ.
+
 ## Tonight's test run
 
 1. Copy the same release for each operating system. Turn on Bluetooth, sit close together and use test documents only.
@@ -23,6 +25,8 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 6. Record the largest working group, the Mac's Bluetooth connection count and the speed results. On failure, note the time and use **Copy log** on both computers. Paste each report into your test notes before quitting.
 
 **Quick fixes.** On Mac, check Bluetooth permission and reopen StudyDocs. On Windows, enable Bluetooth, turn off airplane mode and try Edge if the app window fails to open. On Linux, check that BlueZ is running and WebKitGTK 4.1 is installed. If the room is full, ask someone to leave. If the adapter refuses a connection below the limit, move closer and try with one fewer connection.
+
+**Relay mode.** On by default: a computer already in the room accepts up to 3 more, so a 15–20 person room does not all hang off the Mac. New computers pick the nearest spot with room. If a relay leaves, the computers behind it find another spot. Turn it off in **Settings → Let other computers connect through this one**. Tonight, try both: relay on with the whole group, then off on every computer to compare. If relay is unstable, turn it off and split into 2–3 smaller rooms.
 
 ## Mở app
 
@@ -112,6 +116,7 @@ Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồ
 - Phòng có mật khẩu chưa chống phát lại. Máy nhận có thể chấp nhận lại gói xác thực hoặc lệnh cũ, kể cả từ phiên trước.
 - Ai biết mã băm của tệp có thể xin tệp đó. Ảnh nhúng trực tiếp trong tài liệu chưa được tính vào giới hạn dung lượng đĩa.
 - Chưa thử Bluetooth thật giữa hai máy. Chưa chạy thử trên macOS và Linux.
+- Chế độ chuyển tiếp mới chạy bằng giả lập 20 máy trên một máy tính: độ trễ chữ trung vị khoảng 30 ms qua 1 chặng, 125 ms qua 2 chặng, 200 ms qua 3 chặng, lúc mất gói có khi 1–3 giây. Chưa biết card Bluetooth thật có vừa nối lên vừa nhận máy con cùng lúc ổn không.
 
 ### Known limitations
 
@@ -120,6 +125,7 @@ Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồ
 - Password-protected rooms lack replay protection. A device may accept old authentication messages or commands again, even from a previous session.
 - Anyone who knows a file’s hash can request it. Images embedded directly in documents do not count toward the disk quota yet.
 - Bluetooth between two real computers remains untested. The app has not been run on macOS or Linux.
+- Relay mode has only run in a 20-computer simulation on one PC: median text delay about 30 ms over 1 hop, 125 ms over 2, 200 ms over 3, sometimes 1–3 s under packet loss. Whether real Bluetooth adapters handle joining and accepting at the same time is unknown.
 
 ## Kiểm tra trước buổi demo trên Mac
 
