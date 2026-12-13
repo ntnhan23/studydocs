@@ -112,12 +112,18 @@ async fn drain(app: &App, most: Duration) {
 async fn fly(app: &App, mut c: Vec<u8>, ack: bool) -> Vec<u8> {
     {
         let mut free = app.air.lock().await;
-        if !app.cfg.bus_delay.is_zero() { sleep(app.cfg.bus_delay).await }
+        // Cả hai giới hạn cùng tính trên một lịch. Ngủ riêng từng mẩu trên Windows
+        // có thể biến 18 ms thành 31 ms và cộng dồn sai số suốt cả tệp.
+        let mut slot = app.cfg.bus_delay;
         if app.cfg.bus_rate > 0 {
-            // đồng hồ hệ điều hành đếm thô: cho dồn tối đa 50 ms để tốc độ trung bình vẫn đúng
+            slot = slot.max(Duration::from_secs_f64(c.len() as f64 / app.cfg.bus_rate as f64));
+        }
+        if !slot.is_zero() {
             let now = Instant::now();
-            *free = (*free).max(now.checked_sub(Duration::from_millis(50)).unwrap_or(now)) + Duration::from_secs_f64(c.len() as f64 / app.cfg.bus_rate as f64);
-            tokio::time::sleep_until((*free).into()).await;
+            // Sau khoảng nghỉ không tích luỹ thời gian để phát dồn.
+            if now.saturating_duration_since(*free) > Duration::from_millis(50) { *free = now }
+            *free += slot;
+            if *free > now { tokio::time::sleep_until((*free).into()).await }
         }
     }
     if ack && !app.cfg.bus_rtt.is_zero() { sleep(app.cfg.bus_rtt).await }

@@ -1354,10 +1354,7 @@ impl Hub {
                 }
             }
             "slow" => self.slow_down(),
-            "miss" => {
-                self.slow_down();
-                self.resend(false, sid, &m);
-            }
+            "miss" => self.resend(false, sid, &m),
             "gone" => {
                 if self.inbox.give_up(sid, m["m"].as_u64().unwrap_or(0) as u16) != Some(FILES) { self.ctrl(sid, json!({"t": "reset"})) }
             }
@@ -1548,8 +1545,14 @@ impl Hub {
                 self.send_up(0, json!({"t": "gone", "m": mid}).to_string().into_bytes());
             }
             self.link.wake.notify_one();
-        } else if !self.out.resend(id, mid, &ranges) {
-            self.ctrl(id, json!({"t": "gone", "m": mid}));
+        } else {
+            // Mất 1/40 mẩu vẫn có thể phải bù ở mọi khối 12 KB. Chỉ giãn nhịp
+            // cả phòng khi phải gửi lại ít nhất 5%, hoặc khách báo "slow".
+            match self.out.resend_loss(id, mid, &ranges) {
+                None => self.ctrl(id, json!({"t": "gone", "m": mid})),
+                Some(5..) => self.slow_down(),
+                _ => {}
+            }
         }
         self.wake.notify_one();
     }

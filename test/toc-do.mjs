@@ -3,10 +3,15 @@
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
-const [A, B, C, rate, shots] = process.argv.slice(2); const br = await chromium.launch({ channel: 'chrome' }); const errors = []
+const [A, B, C, rate, shots] = process.argv.slice(2)
+const status = async (url) => (await (await fetch(new URL('/api/info', url))).json()).status
+for (const url of [A, B, C]) {
+  const s = await status(url)
+  assert.equal(s.role, url === A ? 'host' : 'none', `${url} đang ở vai ${s.role}. Kiểm tra cổng bị chiếm trước khi khởi động ba máy thử.`)
+}
+const br = await chromium.launch({ channel: 'chrome' }); const errors = []
 const ok = (s) => console.log('OK ', s)
 const open = async (url, name) => { const p = await (await br.newContext({ viewport: { width: 1180, height: 820 }, locale: 'vi' })).newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(url); await p.fill('#name', name); await p.keyboard.press('Enter'); await p.click('nav a[href="#/room"]'); return p }
-const status = async (url) => (await (await fetch(url + '/api/info')).json()).status
 const a = await open(A, 'An'); const b = await open(B, 'Bình'); const c = await open(C, 'Chi')
 assert.ok(!await a.isVisible('#speed') && !await b.isVisible('#speed')); ok('chưa vào phòng thì không có nút đo')
 for (const p of [b, c]) { await p.click('[data-a=scan]'); await p.click('[data-join]'); await p.waitForSelector('[data-a=measure]') }

@@ -105,7 +105,7 @@ const theme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' :
 
 /// Mở bảng `id` trong phần tử `host`. Trả về hàm đóng.
 export function openBoard (host, { ydoc, provider, id }) {
-  const map = boardMap(ydoc, id); let board = null; let closed = false; let down = false; let dirty = false; let timer = 0; let marking = false
+  const map = boardMap(ydoc, id); let board = null; let closed = false; let down = false; let dirty = false; let timer = 0
   const seen = new Map() // phiên bản đã ghi hoặc đã nhận của từng hình
   const deferred = new Set() // hình người khác xoá khi mình đang sửa
   const ver = (e) => e.version + ':' + e.versionNonce
@@ -180,10 +180,38 @@ export function openBoard (host, { ydoc, provider, id }) {
   const onScroll = (x, y, zoom) => { const z = (typeof zoom === 'object' ? zoom.value : zoom) || 1; let g = 24 * z; while (g < 12) g *= 2; while (g > 60) g /= 2; host.style.setProperty('--g', g + 'px'); host.style.backgroundPosition = `${x * z}px ${y * z}px` }
   const themes = new MutationObserver(() => board?.theme(theme())); themes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 
+  // Đọc cả ba thuộc tính từ bảng, kể cả khi đổi bằng phím tắt hoặc bảng bên trái.
+  let penBox = null; let penNow = null; let lastTool = null
+  const matchingPen = (s) => PENS.find(([, v]) => v.currentItemStrokeColor === s.currentItemStrokeColor &&
+    v.currentItemStrokeWidth === s.currentItemStrokeWidth && v.currentItemOpacity === s.currentItemOpacity)?.[0]
+  const showPen = (s) => {
+    const drawing = s.activeTool.type === 'freedraw'
+    const key = drawing ? matchingPen(s) : null
+    if (penBox && key !== penNow) {
+      penNow = key
+      for (const x of penBox.children) x.setAttribute('aria-pressed', String(x.dataset.pen === key))
+    }
+    // Bảng gốc chỉ có độ đậm 1, 2, 4 và thanh trượt làm tròn 55 thành 60.
+    host.classList.toggle('pen-wide', drawing && s.currentItemStrokeWidth === 5)
+    if (s.newElement) return
+    const range = host.querySelector('.panelColumn .range-input')
+    if (range && drawing && s.currentItemOpacity % 10 === 5) {
+      if (range.step !== '5') range.step = '5'
+      if (range.valueAsNumber !== s.currentItemOpacity) range.valueAsNumber = s.currentItemOpacity
+    } else if (range?.step === '5') range.step = '10'
+  }
   const pens = (el) => {
     if (el.childElementCount) return
     el.innerHTML = PENS.map(([k]) => `<button type="button" class="pen pen-${k}" data-pen="${k}" title="${penName[k]()}" aria-label="${penName[k]()}">${icon(k === 'marker' ? 'highlight' : 'pen', 20)}</button>`).join('')
-    el.onclick = (e) => { const b = e.target.closest('[data-pen]'); if (!b) return; marking = b.dataset.pen === 'marker'; board.api.setActiveTool({ type: 'freedraw', locked: true }); board.api.updateScene({ appState: PENS.find(([k]) => k === b.dataset.pen)[1] }) }
+    penBox = el; penNow = null
+    for (const x of el.children) x.setAttribute('aria-pressed', 'false')
+    if (board) showPen(board.api.getAppState())
+    el.onclick = (e) => {
+      const button = e.target.closest('[data-pen]'); if (!button || !board) return
+      const [, appState] = PENS.find(([k]) => k === button.dataset.pen)
+      board.api.setActiveTool({ type: 'freedraw', locked: true })
+      board.api.updateScene({ appState })
+    }
   }
   ;(async () => {
     const lib = await loadPack(); if (closed) return
@@ -194,14 +222,20 @@ export function openBoard (host, { ydoc, provider, id }) {
       look: { ...PENS[0][1], currentItemFontFamily: 5, currentItemRoughness: 1, currentItemFillStyle: 'hachure', activeTool: { type: 'freedraw', customType: null, locked: true, lastActiveTool: null } },
       onChange: (_, s) => {
         dirty = true
-        // rời bút dạ quang sang hình hay chữ: trở lại mực thường
-        if (marking && s.activeTool.type !== 'freedraw' && s.activeTool.type !== 'selection') { marking = false; setTimeout(() => board?.api.updateScene({ appState: PENS[0][1] })) }
+        // Chỉ trả về mực thường khi vẽ hình/chữ. Không hẹn giờ ghi đè bút vừa chọn.
+        showPen(s)
+        if (lastTool !== s.activeTool.type) {
+          lastTool = s.activeTool.type
+          if (!['freedraw', 'selection', 'hand', 'eraser'].includes(lastTool) && matchingPen(s) === 'marker') {
+            board?.api.updateScene({ appState: PENS[0][1] })
+          }
+        }
         if (!down) soon()
       }, onPointer, onScroll
     })
     if (closed) return b.stop()
     board = b; window.board = b.api; pull(); drawPeople()
-    const s = b.api.getAppState(); onScroll(s.scrollX, s.scrollY, s.zoom)
+    const s = b.api.getAppState(); showPen(s); onScroll(s.scrollX, s.scrollY, s.zoom)
   })().catch((e) => { console.error(e); if (!closed) host.innerHTML = `<p class="board-wait bad">${t('Không mở được bảng vẽ.')}</p>` })
 
   return () => {

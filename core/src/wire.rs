@@ -263,12 +263,17 @@ impl Outbox {
 
     /// Máy `id` xin lại các đoạn bị mất. false = không còn giữ thông điệp đó nữa.
     pub fn resend(&mut self, id: u16, mid: u16, missing: &[(usize, usize)]) -> bool {
+        self.resend_loss(id, mid, missing).is_some()
+    }
+
+    /// Phần trăm thông điệp thực sự xếp hàng gửi bù, sau khi kiểm quyền và gộp đoạn trùng.
+    pub fn resend_loss(&mut self, id: u16, mid: u16, missing: &[(usize, usize)]) -> Option<u64> {
         if self.items.iter().any(|i| (i.id == id || i.id == BROADCAST) && i.bulk.as_ref().is_some_and(|b| b.mid == mid)) {
-            return true; // vẫn đang gửi, chưa cần bù
+            return Some(0); // vẫn đang gửi, chưa cần bù
         }
         // chỉ bù cho đúng máy đã được gửi, không đưa thư của máy này cho máy khác
-        let Some(s) = self.sent.iter_mut().rev().find(|s| s.mid == mid && (s.id == id || s.id == BROADCAST)) else { return false };
-        if missing.len() > 40 || s.retry.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) { return true }
+        let s = self.sent.iter_mut().rev().find(|s| s.mid == mid && (s.id == id || s.id == BROADCAST))?;
+        if missing.len() > 40 || s.retry.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) { return Some(0) }
         let mut ranges = missing.to_vec();
         ranges.sort_unstable();
         let mut todo = VecDeque::<(usize, usize)>::new();
@@ -279,14 +284,14 @@ impl Outbox {
             } else { todo.push_back((a, b)) }
         }
         let cost = todo.iter().map(|(a, b)| b - a).sum::<usize>();
-        if cost > s.budget { return false }
+        if cost > s.budget { return None }
         if cost > 0 {
             s.retry = Some(Instant::now());
             s.budget -= cost;
             let at = self.items.iter().position(|i| s.room == FILES && i.room == FILES).unwrap_or(self.items.len());
             self.items.insert(at, Item { small_mtu: false, speed: s.speed, id, room: s.room, msg: vec![], plain: false, bulk: Some(Bulk { mid, zip: s.zip, body: s.body.clone(), todo }), preparing: None, pos: 0 });
         }
-        true
+        Some(cost as u64 * 100 / s.body.len() as u64)
     }
 
     // Chữ, con trỏ, lệnh trước, rồi tài liệu nặng, tệp đính kèm sau cùng.
@@ -774,6 +779,20 @@ mod tests {
         i.drop_for(1);
         assert_eq!(i.feed(1, &chunks[1]), Got::None);
         assert!(matches!(i.feed(2, &chunks[1]), Got::Message { room: 2, .. }));
+    }
+
+    #[test]
+    fn repair_counts_only_queued_bytes() {
+        let mut o = Outbox::default();
+        o.push(3, FILES, noise(12_288));
+        drain(&mut o, 244);
+        let mid = o.next_mid;
+        assert_eq!(o.resend_loss(4, mid, &[(0, 1000)]), None);
+        assert_eq!(o.resend_loss(3, mid, &[(0, 229), (0, 229), (500, 729), (0, usize::MAX)]), Some(3));
+        assert_eq!(o.resend_loss(3, mid, &[(0, 1000)]), Some(0));
+        drain(&mut o, 244);
+        o.sent[0].retry = None;
+        assert_eq!(o.resend_loss(3, mid, &[(0, 1000)]), Some(8));
     }
 
     #[test]
