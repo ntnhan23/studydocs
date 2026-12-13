@@ -225,10 +225,12 @@ function openSettings () {
 // Ai đang mở trang nào: { id: [tên] }
 const readers = () => lib.people().reduce((m, p) => { if (p.doc) (m[p.doc] ||= []).push(p.name || t('Không tên')); return m }, {})
 const byName = (d) => d.by ? (d.by === user.name ? t('Bạn') : d.by) : ''
+const originLabel = (o) => esc(t('Từ phòng {name}', { name: o.name || t('chủ phòng') }))
 function docRow (d, live) {
   const id = esc(d.id); const title = esc(d.title || t('Chưa đặt tên')); const who = live[d.id]
   const b = (k, ic, label, on) => `<button class="icon-btn${on ? ' on' : ''}" data-${k}="${id}" aria-label="${label}: ${title}" title="${label}"${on != null ? ` aria-pressed="${on}"` : ''}>${icon(ic, 18)}</button>`
   const sub = [d.subject ? esc(d.subject) : t('Chưa xếp môn'), ...(d.tags || []).map((x) => '#' + esc(x)), who ? `<em>${esc(t('{name} đang mở', { name: who.join(', ') }))}</em>` : d.local ? t('Chỉ có trên máy này') : ''].filter(Boolean)
+  if (d.origin) sub.unshift(`<em class="origin">${originLabel(d.origin)}</em>`)
   return `<li class="doc"><i class="sheet ${lib.chalk(d.subject)}">${icon(d.kind === 'board' ? 'board' : 'doc', 18)}</i><a href="#/d/${id}"><b>${title}</b><small>${sub.map((x) => `<span>${x}</span>`).join('')}</small></a><time>${ago(d.updatedAt)}</time>
     <span class="doc-tools">${b('pin', 'pin', d.pin ? t('Bỏ ghim') : t('Ghim'), !!d.pin)}${b('label', 'label', t('Môn học và thẻ'))}${b('del', 'trash', t('Xoá'))}</span></li>`
 }
@@ -347,6 +349,7 @@ async function importPages (files, subject) {
 }
 function renderList (subject) { // null = tất cả
   let tag = null
+  let room = null
   const all = subject === null; const name = all ? t('Thư viện') : subject || t('Chưa xếp môn')
   document.title = name + ' | StudyDocs'
   view().className = 'page-list'
@@ -358,14 +361,17 @@ function renderList (subject) { // null = tất cả
     const mine = lib.docs.filter((d) => all || (d.subject || '') === subject)
     const tags = [...new Set(mine.flatMap((d) => d.tags || []))].sort((a, b) => a.localeCompare(b, 'vi'))
     if (!tags.includes(tag)) tag = null
-    const live = readers(); const shown = mine.filter((d) => (!tag || d.tags?.includes(tag)) && (!ids || ids.has(d.id)))
+    const origins = new Map(mine.filter((d) => d.origin).map((d) => [d.origin.room, d.origin]))
+    if (!origins.has(room)) room = null
+    const live = readers(); const shown = mine.filter((d) => (!room || d.origin?.room === room) && (!tag || d.tags?.includes(tag)) && (!ids || ids.has(d.id)))
     const message = note || (ids && !shown.length ? t('Không thấy') : '')
     const rows = shown.map((d) => docRow(d, live)).join('')
     const count = `<p>${t('{n} trang', { n: num(mine.length) })}</p>`
     const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${inRoom() ? t('Đưa tệp vào phòng') : t('Nhập file .md')}</button>${newButton()}</div>`
     return {
       '#banner': all ? `<div class="plain"><div><h1>${esc(name)}</h1>${count}</div>${tools}</div>` : `<div class="cover ${lib.chalk(subject)}"><div class="plate"><h1>${esc(name)}</h1>${count}</div>${tools}</div>`,
-      '#filter': tags.map((x) => `<button class="tag" data-tag="${esc(x)}" aria-pressed="${x === tag}">#${esc(x)}</button>`).join(''),
+      '#filter': [...origins.values()].map((o) => `<button class="tag" data-origin="${esc(o.room)}" aria-pressed="${o.room === room}">${originLabel(o)}</button>`).join('') +
+        tags.map((x) => `<button class="tag" data-tag="${esc(x)}" aria-pressed="${x === tag}">#${esc(x)}</button>`).join(''),
       '#list': message ? `<li role="status">${esc(message)}</li>${rows}` : rows || emptyDocs()
     }
   })
@@ -411,6 +417,7 @@ function renderList (subject) { // null = tất cả
         (el) => el.querySelectorAll('[data-c]').forEach((x) => { x.onclick = () => { closePopover(); lib.setChalk(subject, x.dataset.c); flash($('.cover')) } }))
     }
     if (b.dataset.tag != null) { tag = b.dataset.tag === tag ? null : b.dataset.tag; page.paint() }
+    if (b.dataset.origin) { room = b.dataset.origin === room ? null : b.dataset.origin; page.paint() }
   }
   const offDrop = roomDrop(view(), subject || '')
   return () => { turn++; clearTimeout(timer); offDrop(); offArm(); page.stop() }
@@ -477,6 +484,12 @@ function renderRoom () {
   view().innerHTML = `<div class="wrap narrow"><h1>${t('Phòng học')}</h1>
     <div class="two">
       <section class="card pad"><h2>${t('Kết nối')}</h2><p id="room" role="status"></p><p id="connections" hidden></p><p class="locked" id="room-lock" hidden>${icon('lock', 18)}<span>${t('Có mật khẩu, dữ liệu trên sóng được mã hoá.')}</span></p><div class="row" id="room-actions"></div><div id="scan" class="scan" hidden></div>
+      <div id="take" hidden>
+        <div class="row"><button class="btn" data-a="take">${t('Lưu cả phòng về máy này')}</button>
+        <progress hidden aria-label="${t('Lưu cả phòng về máy này')}"></progress>
+        <button class="btn" data-a="take-stop" hidden>${t('Huỷ')}</button></div>
+        <p role="status"></p>
+      </div>
       <p><button class="btn" data-a="copy-log">${t('Sao chép nhật ký')}</button> <span id="copied" role="status"></span></p>
         <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.')}</p></section>
       <section class="card pad"><h2>${t('Trong phòng')}</h2><ul id="people-list" class="folk"></ul></section>
@@ -519,6 +532,28 @@ function renderRoom () {
     }
     if (m?.state === 'run') { $('progress', speedBox).value = m.pct; $('#speed-pct').textContent = m.pct + '%' }
   }
+  const drawTake = (s) => {
+    const b = s.take
+    $('#take').hidden = !b || !s.connected || s.role !== 'client' || net.mode !== 'ws'
+    if ($('#take').hidden) return
+    const active = b.state === 'run'
+    const bar = $('#take progress')
+    bar.hidden = $('#take [data-a=take-stop]').hidden = !active
+    $('#take [data-a=take]').hidden = active
+    $('#take [data-a=take]').disabled = !b.listed || !b.marked
+    bar.max = Math.max(1, b.total + b.count)
+    bar.value = b.pages + b.files
+    const count = t('{p}/{n} trang, {f}/{m} tệp', { p: b.pages, n: b.total, f: b.files, m: b.count })
+    const note = $('#take p')
+    note.textContent = !b.marked ? t('Chủ phòng cần bản mới') : ({
+      run: count,
+      done: t('Đã lưu cả phòng') + ' (' + count + ')',
+      disk: t('Không đủ chỗ hoặc không ghi được vào đĩa. Đã dừng lưu.'),
+      conflict: t('Trang đã mất hoặc trùng mã với trang khác. Đã dừng lưu.'),
+      error: t('Không tải được trang hoặc tệp. Hãy thử lại.')
+    })[b.state] || ''
+    note.hidden = !note.textContent
+  }
   let lastKey = ''; let lastCls = ''
   const draw = () => {
     const s = net.status; const st = roomState(s); const people = lib.people()
@@ -534,6 +569,7 @@ function renderRoom () {
     const box = $('#people-list'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
     drawPicker()
     drawSpeed(s)
+    drawTake(s)
     $('#room-lock').hidden = !s.lock || (s.role === 'client' && !s.connected)
     const key = [s.role, net.mode, s.connected, s.pickHost, s.locked === 'need' || s.locked === 'wrong'].join()
     if (key === lastKey) return
@@ -567,6 +603,7 @@ function renderRoom () {
     if (a === 'scan') doScan(b)
     if (a === 'ble') run(b, t('Đang vào...'), () => net.bleConnect())
     if (a === 'measure') run(b, t('Đang đo...'), () => net.measure())
+    if (a === 'take' || a === 'take-stop') run(b, b.textContent, () => net.takeRoom(a === 'take-stop'))
     if (a === 'measure-stop') run(b, t('Huỷ'), () => net.measure(true))
     if (a === 'leave') run(b, t('Đang đóng...'), () => net.leave())
   }

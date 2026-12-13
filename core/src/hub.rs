@@ -1,6 +1,7 @@
 //! Giữ tài liệu (CRDT Yjs), lưu xuống ổ cứng và chuyển thay đổi giữa các bên:
 //! cửa sổ giao diện trên máy này (WebSocket), các máy khách Bluetooth (khi làm chủ phòng),
 //! và chủ phòng (khi làm khách).
+mod take;
 use crate::files::{self, Files};
 use crate::history::History;
 use crate::library::{self, Info, Meta};
@@ -41,6 +42,7 @@ enum Kind {
 struct Conn {
     kind: Kind,
     aw: HashSet<u64>, // các con trỏ đến từ kết nối này
+    confirmed: bool, // vector của máy cha đã bao gồm phần chữ sửa ngoài phòng
     synced: bool,     // đã nhận trọn phần còn thiếu ít nhất một lần
     hole: (u32, u8),  // phần đang thiếu, và đã hỏi mấy lần mà chưa lấp được (xem ask_vector)
 }
@@ -99,6 +101,8 @@ struct Link {
     out: Outbox,
     last_edit: Option<Instant>,
     wake: Arc<Notify>,
+    take: take::Batch,
+    listed: bool,
     mirror: HashSet<String>,
     cached: HashSet<String>, // chỉ tải nền trong phòng này, chưa từng mở trên máy
     views: Vec<String>,
@@ -125,6 +129,8 @@ struct Link {
 }
 
 pub struct Hub {
+    origins: take::Origins,
+    origin_error: bool,
     dir: PathBuf,
     rooms: HashMap<String, Room>,
     pub closing: bool,
@@ -235,6 +241,7 @@ impl Hub {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v| capacity(&v["limit"])).unwrap_or(MAX_PEOPLE);
         Ok(Self {
+            origins: take::read(&dir)?, origin_error: false,
             history: History::new(&dir),
             files: Files::new(&dir),
             shared_files: HashMap::new(), files_dirty: true,
@@ -546,12 +553,19 @@ impl Hub {
 
     /// Danh sách cho giao diện. Khi làm khách: danh sách của chủ phòng + tài liệu chỉ có trên máy này.
     pub fn list(&mut self) -> Vec<Value> {
-        let local = self.local_docs();
+        let mut local = self.local_docs();
+        for d in &mut local {
+            if let Some((room, name)) = self.origins.get(&take::key(d["id"].as_str().unwrap_or(""))) {
+                d["origin"] = json!({"room": room, "name": name});
+            }
+        }
         if self.role != Role::Client || !self.link.connected {
             return local;
         }
         self.list_wanted = Some(Instant::now());
         let mut out = self.link.docs.clone();
+        out.retain(|d| d["id"].as_str().is_some_and(|id| !self.foreign(id)));
+        for d in &mut out { if let Some(o) = d.as_object_mut() { o.remove("origin"); } }
         let remote: HashSet<String> = out.iter().filter_map(|d| d["id"].as_str().map(String::from)).collect();
         // Bản sao nền theo danh mục của chủ, không biến thành trang riêng khi chủ xoá.
         out.extend(local.into_iter().filter(|d| {
@@ -583,6 +597,7 @@ impl Hub {
         if let Some(ids) = &mut self.shared { ids.remove(id); }
         self.link.private.remove(id);
         self.link.cached.remove(id);
+        if self.origins.remove(&take::key(id)).is_some() { self.write_origins() }
         Ok(())
     }
     /// Nhờ chủ phòng làm một việc và chờ trả lời
@@ -596,7 +611,7 @@ impl Hub {
         rx
     }
     fn at_host(&self, id: &str) -> bool {
-        self.role == Role::Client && self.link.connected && self.link.docs.iter().any(|d| d["id"] == id)
+        self.role == Role::Client && self.link.connected && !self.foreign(id) && self.link.docs.iter().any(|d| d["id"] == id)
     }
     /// Các việc dưới đây trả None khi không phải việc của chủ phòng (cứ làm trên máy này)
     pub fn delete_remote(&mut self, id: &str) -> Option<oneshot::Receiver<Value>> {
@@ -920,7 +935,7 @@ impl Hub {
         let c = self.next_conn;
         self.next_conn += 1;
         let r = self.room(id);
-        r.conns.insert(c, Conn { kind, aw: HashSet::new(), synced: false, hole: (0, 0) });
+        r.conns.insert(c, Conn { kind, aw: HashSet::new(), synced: false, confirmed: false, hole: (0, 0) });
         let states: Vec<_> = r.aw.iter().map(|(k, (clock, s))| (*k, *clock, s.clone())).filter(|(_, _, s)| s != b"null").collect();
         if !states.is_empty() {
             self.send_to(id, c, awareness_msg(&states));
@@ -987,7 +1002,7 @@ impl Hub {
     fn close_if_unused(&mut self, id: &str) {
         let hash = room_hash(id);
         // Trang tạo bằng [[...]] có thể đóng trước khi chủ kịp xác nhận mở.
-        if self.role != Role::Client || self.link.mirror.contains(id) || self.link.pending.contains(id) || self.link.out.queued(self.link.sid, hash) { return }
+        if self.role != Role::Client || self.link.take.current() == Some(id) || self.link.mirror.contains(id) || self.link.pending.contains(id) || self.link.out.queued(self.link.sid, hash) { return }
         // Mất "opened" của bản sao nền: cha đã mở nhưng máy này chưa có Room.
         if !self.rooms.get(id).is_some_and(|r| r.conns.values().any(|c| !matches!(c.kind, Kind::Uplink))) {
             let up = self.uplink_of(id);
@@ -1028,6 +1043,7 @@ impl Hub {
                         Kind::Ws(_) => (false, false),
                     };
                     if !busy {
+                        if from_up { r.conns.get_mut(&c)?.confirmed = sv >= r.doc.transact().state_vector() }
                         self.send_to(id, c, sync_msg(STEP2, &diff));
                     }
                     if !from_up {
@@ -1050,10 +1066,10 @@ impl Hub {
                         self.files.write_failed = true;
                         return None;
                     }
-                    r.conns.get_mut(&c)?.synced |= kind == STEP2;
                     // Trả lời đồng bộ định kỳ thường không có gì mới: so trước/sau để khỏi lưu và phát thừa
                     let before = (kind == STEP2).then(|| r.doc.transact().snapshot());
                     r.doc.transact_mut().apply_update(u).ok()?;
+                    r.conns.get_mut(&c)?.synced |= kind == STEP2;
                     if inline { r.backup_pending = !keep_inline(&mut self.files, id, &r.doc) }
                     let mut deltas = std::mem::take(&mut *r.delta.lock().unwrap_or_else(|e| e.into_inner()));
                     if before.is_some_and(|b| b == r.doc.transact().snapshot()) {
@@ -1633,6 +1649,8 @@ impl Hub {
     }
     fn lost_room(&mut self) {
         self.speed.fail("Mất kết nối trong lúc đo. Thử lại sau.");
+        self.stop_batch();
+        self.link.listed = false;
         self.link.connected = false;
         self.stop_relay();
         self.link.delegated.clear();
@@ -1666,7 +1684,7 @@ impl Hub {
         }
     }
     fn uplink_open(&mut self, id: &str) {
-        if self.role != Role::Client || !self.link.connected || self.link.private.contains(id) || self.uplink_of(id).is_some() || self.link.clash.contains(id) {
+        if self.role != Role::Client || !self.link.connected || self.foreign(id) || self.link.private.contains(id) || self.uplink_of(id).is_some() || self.link.clash.contains(id) {
             return;
         }
         let hash = room_hash(id);
@@ -1775,6 +1793,7 @@ impl Hub {
                                 self.link.cached.insert(name.into());
                             }
                             if let Some(ids) = &mut self.shared { self.files_dirty = true; ids.insert(name.into()); }
+                            self.note_origin(name);
                             self.add_conn(name, Kind::Uplink);
                             self.send_step1(name);
                         } else {
@@ -1802,7 +1821,7 @@ impl Hub {
                             self.send_step1(&name);
                         }
                     }
-                    "list" => self.link.docs = m["docs"].as_array().cloned().unwrap_or_default(),
+                    "list" => if let Some(docs) = m["docs"].as_array() { self.receive_list(docs) },
                     "del" | "meta" | "find" => {
                         if let Some((child, n, _)) = m["n"].as_u64().and_then(|n| self.link.delegated.remove(&n)) {
                             let mut reply = m;
@@ -2014,6 +2033,7 @@ impl Hub {
         }
         if n.is_multiple_of(60) { self.files.expire() }
         self.speed_tick();
+        self.batch_tick(n);
         let mut pending = vec![];
         for (id, r) in &mut self.rooms {
             for (&c, conn) in &r.conns {
@@ -2096,7 +2116,7 @@ impl Hub {
             for id in self.rooms.keys().cloned().collect::<Vec<_>>() {
                 self.close_if_unused(&id);
                 let Some(c) = self.uplink_of(&id) else { continue };
-                if self.link.pending.contains(&id) || receiving || n.is_multiple_of(if self.path.is_empty() { 15 } else { 6 }) || !self.rooms[&id].conns[&c].synced {
+                if self.link.pending.contains(&id) || self.link.take.current() == Some(&id) || receiving || n.is_multiple_of(if self.path.is_empty() { 15 } else { 6 }) || !self.rooms[&id].conns[&c].synced {
                     self.send_step1(&id);
                 }
             }
@@ -2115,7 +2135,9 @@ impl Hub {
                 .map(|(k, _)| k).chain(&self.link.mirror).cloned().collect::<HashSet<_>>() {
                 self.uplink_open(&id);
             }
-            if !self.path.is_empty() || self.list_wanted.is_some_and(|t| t.elapsed() < Duration::from_secs(16)) {
+            if !self.link.listed {
+                self.send_up(0, json!({"t": "list", "n": 0}).to_string().into_bytes());
+            } else if !self.path.is_empty() || self.list_wanted.is_some_and(|t| t.elapsed() < Duration::from_secs(16)) {
                 let h = list_hash(&json!(self.link.docs));
                 self.send_up(0, json!({"t": "list", "n": 0, "h": h}).to_string().into_bytes());
             }
@@ -2179,7 +2201,8 @@ impl Hub {
             "rx": p(self.inbox.progress().filter(|_| !quiet)),
             "speed": speed, "measure": measure, "chunk": if self.role == Role::Client { self.link.chunk } else { 0 },
             "limitedHost": self.role == Role::Host && self.shared.is_some(),
-            "saveError": self.rooms.values().any(|r| r.save_failed || !r.savable),
+            "take": self.link.take.status(self.link.listed, !self.crew.room.is_empty()),
+            "saveError": self.origin_error || self.rooms.values().any(|r| r.save_failed || !r.savable),
             "backupError": self.rooms.values().any(|r| r.backup_pending),
             "fileError": self.files.write_failed, "files": self.files.status(), "fileRate": self.files.rate(),
         })
@@ -2856,6 +2879,91 @@ mod tests {
         assert!(t.len() > 30_000);
         assert_eq!(t, text(&mut h, "r"));
         assert_eq!(t, text(&mut b, "r"));
+    }
+
+    #[test]
+    fn take_room_stops_at_file_quota() {
+        let (mut h, mut a) = (hub("CHU"), hub("A"));
+        h.set_role(Role::Host, "on");
+        h.open_room("");
+        let hash = files::store(&h.files.root(), b"pic").unwrap();
+        attach(&mut h, &hash, 3);
+        let root = a.files.root();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(format!("{}.quota", files::hash_of(b"old"))), "[536870912,[0]]").unwrap();
+        a.files = Files::new(&a.dir);
+        join(&mut a);
+        air(&mut h, &mut [&mut a], |_| false);
+        a.start_batch();
+        for n in 1..=8 {
+            a.tick(n);
+            air(&mut h, &mut [&mut a], |_| false);
+        }
+        assert_eq!(a.status()["take"]["state"], "disk");
+        assert!(a.file("r").exists() && !a.files.has(&hash) && !a.files.wanting());
+    }
+
+    #[test]
+    fn take_room_reopens_only_on_matching_mark() {
+        let (mut h, mut a) = (hub("CHU"), hub("A"));
+        h.set_role(Role::Host, "on");
+        h.open_room("");
+        let pic = noise(35000);
+        let hash = files::store(&h.files.root(), &pic).unwrap();
+        attach(&mut h, &hash, pic.len() as u64);
+        for id in ["mot", "hai"] {
+            let u = ui(&mut h, id);
+            typed(&mut h, id, &u, id);
+            h.ws_close(id, u.conn);
+        }
+        join(&mut a);
+        air(&mut h, &mut [&mut a], |_| false);
+        a.start_batch();
+        a.tick(1);
+        a.stop_batch();
+        air(&mut h, &mut [&mut a], |_| false);
+        assert!(a.list().iter().all(|d| d.get("origin").is_none()));
+        a.start_batch();
+        for n in 1..=12 {
+            a.tick(n);
+            air(&mut h, &mut [&mut a], |_| false);
+        }
+        assert_eq!(a.status()["take"]["state"], "done");
+        assert_eq!(a.status()["take"]["files"], 1);
+        assert_eq!(std::fs::read(a.files.path(&hash).unwrap()).unwrap(), pic);
+        a.set_role(Role::None, "off");
+        let mut a = Hub::new(a.dir.clone(), "A".into()).unwrap();
+        assert_eq!(a.list().len(), 3);
+        assert!(a.list().iter().all(|d| d["origin"]["room"] == h.room_id()));
+        let u = ui(&mut a, "hai");
+        typed(&mut a, "hai", &u, "ngoài phòng");
+        a.ws_close("hai", u.conn);
+        let mut other = hub("CHU");
+        other.set_role(Role::Host, "on");
+        other.open_room("");
+        join(&mut a);
+        air(&mut other, &mut [&mut a], |_| false);
+        let u = ui(&mut a, "hai");
+        air(&mut other, &mut [&mut a], |_| false);
+        assert!(other.list().is_empty());
+        a.ws_close("hai", u.conn);
+        a.set_role(Role::None, "off");
+        join(&mut a);
+        let mut lost = false;
+        for n in 1..=24 {
+            a.tick(n);
+            // Làm rơi lần đầu gửi bản sửa ra khỏi máy khách.
+            for _ in 0..200 {
+                if let Some(chunk) = h.next_chunk() { a.link_chunk(&chunk) }
+                else if let Some(chunk) = a.next_chunk() {
+                    if !lost && chunk.windows("ngoài phòng".len()).any(|w| w == "ngoài phòng".as_bytes()) { lost = true }
+                    else { h.host_chunk(&chunk) }
+                } else { break }
+            }
+        }
+        assert!(lost);
+        assert!(text(&mut h, "hai").contains("ngoài phòng"));
+        assert_eq!((a.list().len(), h.list().len()), (3, 3));
     }
 
     #[test]

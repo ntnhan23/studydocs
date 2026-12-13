@@ -756,6 +756,7 @@ export const net = {
   join: (id, options) => post('/api/join', { id, ...options }),
   // Đo tốc độ tới máy cha; tiến độ và kết quả nằm ở status.measure, status.speed. Mở bằng file HTML thì chưa có.
   canMeasure () { return this.mode === 'ws' },
+  takeRoom: (stop = false) => post('/api/take-room', { stop }),
   measure: (stop = false) => post('/api/speed', { stop }),
   leave () { if (this.mode === 'ws') return post('/api/leave'); location.reload() },
   async bleConnect () {

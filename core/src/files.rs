@@ -331,6 +331,9 @@ impl Files {
     pub fn unask(&mut self, sid: u16, m: &Value) {
         self.serve.retain(|s| s.0 != sid || m["f"] != s.1);
     }
+    pub fn background(&self, hash: &str) -> Option<bool> {
+        self.wants.get(hash).filter(|w| !w.stopped).map(|w| !w.now)
+    }
     /// Đang chờ tệp nào không (để biết có nên nghe các mẩu phát chung)
     pub fn wanting(&self) -> bool {
         self.wants.values().any(|w| !w.idle())
