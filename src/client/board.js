@@ -2,7 +2,7 @@
 // Mỗi bảng là một Y.Map tên "board:<mã>": khoá là mã hình, giá trị là các thuộc tính khác mặc định; nét bút tự do
 // để riêng ở khoá "<mã hình>~" dưới dạng byte nén. Nhờ vậy dời một nét không phải gửi lại cả nét, và hai người sửa
 // hai hình khác nhau không bao giờ đè nhau.
-import { penTray } from './board/pens.js'
+import { penTray, isPen } from './board/pens.js'
 import * as Y from 'yjs'
 import { Node } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -63,6 +63,7 @@ function store (map, el) {
     o[k] = typeof el[k] === 'number' && ['x', 'y', 'width', 'height', 'fontSize'].includes(k) ? r2(el[k]) : el[k]
   }
   if (el.type === 'freedraw') {
+    if (isPen(el.customData?.pen)) o.customData = { pen: el.customData.pen }
     const b = packPoints(el.points, el.simulatePressure ? [] : el.pressures); const had = map.get(el.id + '~')
     if (!(had instanceof Uint8Array) || had.length !== b.length || had.some((x, i) => x !== b[i])) map.set(el.id + '~', b)
   }
@@ -73,6 +74,7 @@ function load (map, id) {
   const o = map.get(id); if (!o || typeof o !== 'object' || typeof o.type !== 'string' || ['image', 'iframe', 'embeddable'].includes(o.type)) return null
   const ink = map.get(id + '~'); const had = cache.get(o); if (had && had.ink === ink) return had.el
   const el = { ...DEF, ...o, id }
+  if (o.customData) el.customData = o.type === 'freedraw' && isPen(o.customData.pen) ? { pen: o.customData.pen } : undefined
   if (o.type === 'freedraw') { if (!(ink instanceof Uint8Array)) return null; Object.assign(el, unpackPoints(ink)) }
   cache.set(o, { ink, el }); return el
 }
@@ -187,6 +189,7 @@ export function openBoard (host, { ydoc, provider, id }) {
     const b = await lib.mount(host, {
       elements: first, theme: theme(), lang: prefs.lang === 'en' ? 'en' : 'vi-VN', hello: t('Vẽ thoải mái, nhấc bút là cả nhóm thấy.'),
       look: { ...tray.initial, currentItemFontFamily: 5, currentItemRoughness: 1, currentItemFillStyle: 'hachure', activeTool: { type: 'freedraw', customType: null, locked: true, lastActiveTool: null } },
+      pen: tray.pen,
       onChange: (_, s) => {
         dirty = true
         tray.update(s)

@@ -1,5 +1,6 @@
 // Gói riêng cho bảng vẽ (Excalidraw + React), chỉ nạp khi có bảng cần hiện. Đóng gói bởi build.mjs, nạp bởi board.js.
 // Gói này không biết gì về Yjs hay Bluetooth: nhận và trả danh sách hình.
+import { trays } from './nibs.js'
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
@@ -50,6 +51,7 @@ globalThis.StudyBoard = {
           })
         }
       }
+      trays.set(opts.onChange, opts.pen)
       root.render(h(Board, { opts, bind }))
     })
   },

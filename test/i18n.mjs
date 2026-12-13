@@ -5,7 +5,7 @@ const dict = read('src/client/prefs.js'); const VI = /[À-ỹđĐ]/
 const keys = new Set([...dict.matchAll(/'((?:[^'\\]|\\.)*)'\s*:/g)].map((m) => m[1]))
 const missing = new Set()
 const need = (s) => { if (VI.test(s) && !keys.has(s) && !keys.has(s.split(': ')[0])) missing.add(s) }
-const app = fs.readdirSync('src/client').filter((f) => f.endsWith('.js') && !/^(prefs|net)\.js$/.test(f)).map((f) => read('src/client/' + f)).join('\n').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '')
+const app = fs.readdirSync('src/client').filter((f) => f.endsWith('.js') && !/^(prefs|net)\.js$/.test(f)).map((f) => read('src/client/' + f)).concat(read('src/client/board/pens.js')).join('\n').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '')
 for (const m of app.matchAll(/\bt\('((?:[^'\\]|\\.)*)'/g)) need(m[1])
 for (const m of app.matchAll(/\bt\([\w.]+ \|\| '((?:[^'\\]|\\.)*)'/g)) need(m[1])
 for (const m of read('src/client/net.js').matchAll(/new Error\([^']*'([^']*)'/g)) need(m[1])

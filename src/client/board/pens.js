@@ -2,19 +2,31 @@ import { prefs, t } from '../prefs.js'
 import { icon } from '../icons.js'
 import { cutStrokes } from './cut.js'
 
-const palette = { ink: '#2a2470', black: '#000000', red: '#c8102e', green: '#08764b', marker: '#ffd84d', pink: '#ff80b4' }
-const colors = [...Object.values(palette), '#2176da', '#ff872b']
-const marker = key => key === 'marker' || key === 'pink'
+const defaults = {
+  ballpoint: ['#2a2470', 2, 100], fountain: ['#000000', 3.5, 100], pencil: ['#45494f', 1.5, 70],
+  felt: ['#c8102e', 6, 100], highlighter: ['#ffd84d', 20, 38]
+}
+export const isPen = key => typeof key === 'string' && Object.hasOwn(defaults, key)
+const colors = [...Object.values(defaults).map(p => p[0]), '#08764b', '#ff80b4', '#2176da', '#ff872b']
+const validColor = c => typeof c === 'string' && /^#[\da-f]{6}$/i.test(c)
+const paths = {
+  ballpoint: 'M4 20l2-6L17 3l4 4L10 18zM6 14l4 4M14 6l4 4M3 21l1-1',
+  fountain: 'M3 21l3-12 9-3 3 3-3 9zM3 21l7-7M14 5l4-4 5 5-4 4zM13 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0',
+  pencil: 'M3 21l1-7L16 2l6 6-12 12zM4 14l4 2 2 4M8 16l8-8M13 5l6 6M3 18l3 3',
+  felt: 'M6 13L16 3q1-1 2 0l4 4q1 1 0 2L12 19zM7 14l-4 4a2.1 2.1 0 0 0 3 3l4-4M10 9l6 6',
+  highlighter: 'M4 14L15 3l7 7-11 11zM5 15l-3 3v3h5l2-2M8 10l7 7',
+  eraser: 'M9 21 2 14 14 2 22 10 11 21H9M7 9l8 8M10 21h12',
+  laser: 'M2 18l9-9 4 4-9 9zM8 12l4 4M16 8l3-3M13 5V2M19 11h3M20 8l2-1M16 4l1-2'
+}
 const number = (v, max, fallback) => Number.isFinite(v) && v >= (max === 100 ? 0 : 1) && v <= max ? v : fallback
 const style = p => ({ currentItemStrokeColor: p.color, currentItemStrokeWidth: p.width, currentItemOpacity: p.opacity })
-const rubber = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 21 2 14 14 2 22 10 11 21H9M7 9l8 8M10 21h12"/></svg>'
 
 export function penTray (host) {
-  const labels = { ink: t('Bút mực'), black: t('Bút đen'), red: t('Bút đỏ'), green: t('Bút xanh lá'), marker: t('Bút dạ quang'), pink: t('Dạ quang hồng'), eraser: t('Tẩy') }
+  const labels = { ballpoint: t('Bút bi'), fountain: t('Bút máy'), pencil: t('Bút chì'), felt: t('Bút lông'), highlighter: t('Bút dạ quang'), eraser: t('Tẩy'), laser: t('Con trỏ laser') }
   const pens = {}
-  for (const [key, color] of Object.entries(palette)) {
-    const p = prefs.board[key] || {}
-    pens[key] = { color: colors.includes(p.color) ? p.color : color, width: number(p.width, 24, marker(key) ? 5 : 2), opacity: number(p.opacity, 100, marker(key) ? 55 : 100) }
+  for (const [key, [color, width, opacity]] of Object.entries(defaults)) {
+    const p = prefs.board[key] || (key === 'ballpoint' && prefs.board.ink) || {}
+    pens[key] = { color: validColor(p.color) ? p.color : color, width: number(p.width, 24, width), opacity: number(p.opacity, 100, opacity) }
   }
   const eraser = { partial: prefs.board.eraser?.partial === true, width: number(prefs.board.eraser?.width, 80, 24) }
   const abort = new AbortController()
@@ -22,13 +34,13 @@ export function penTray (host) {
   const ui = document.createElement('div')
   ui.className = 'board-tools'
   ui.innerHTML = `<div class="pens" role="group" aria-label="${t('Khay bút')}">${Object.entries(labels).map(([k, name]) =>
-    `<button type="button" class="pen pen-${k}" data-pen="${k}" title="${name}" aria-label="${name}" aria-haspopup="dialog" aria-expanded="false" aria-pressed="false">${k === 'eraser' ? rubber : icon(marker(k) ? 'highlight' : 'pen', 20)}</button>`).join('')}</div>
+    `<button type="button" class="pen pen-${k}" data-pen="${k}" title="${name}" aria-label="${name}" ${k === 'laser' ? '' : 'aria-haspopup="dialog" aria-expanded="false"'} aria-pressed="false"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg></button>`).join('')}</div>
     <div class="pen-popup" role="dialog" hidden></div>
     <button type="button" class="board-tab" hidden>${icon('side', 17)}</button><i class="pen-ring" hidden></i>`
   const [box, popup, tab, ring] = ui.children
   const buttons = Object.fromEntries([...box.children].map(b => [b.dataset.pen, b]))
   for (const k in pens) buttons[k].style.setProperty('--swatch', pens[k].color)
-  let board; let active; let lastTool; let preferred = 'ink'; let zoom = 1; let opened
+  let board; let active; let lastTool; let preferred = 'ballpoint'; let zoom = 1; let opened
   const state = () => board.api.getAppState()
   const close = (focus = false) => {
     if (!opened) return
@@ -58,6 +70,7 @@ export function penTray (host) {
   }
   const show = key => {
     const p = pens[key] || eraser
+    const swatches = p.color && !colors.includes(p.color) ? [...colors, p.color] : colors
     opened = key; popup.hidden = false
     if (pens[key]) preferred = key
     buttons[key].setAttribute('aria-expanded', 'true')
@@ -67,7 +80,7 @@ export function penTray (host) {
       (p === eraser
         ? `<label><input type="radio" name="erase" value="whole" ${!p.partial ? 'checked' : ''}> ${t('Xoá cả nét/hình')}</label>
            <label title="${tip}"><input type="radio" name="erase" value="part" title="${tip}" ${p.partial ? 'checked' : ''}> ${t('Xoá một đoạn')}</label>`
-        : `<div class="pen-colors" role="group" aria-label="${t('Màu mực')}">${colors.map(c => `<button type="button" style="background:${c}" data-color="${c}" aria-label="${t('Màu mực')} ${c}" aria-pressed="${p.color === c}"></button>`).join('')}</div>`) +
+        : `<div class="pen-colors" role="group" aria-label="${t('Màu mực')}">${swatches.map(c => `<button type="button" style="background:${c}" data-color="${c}" aria-label="${t('Màu mực')} ${c}" aria-pressed="${p.color === c}"></button>`).join('')}</div>`) +
       `<div class="pen-sliders" ${p === eraser && !p.partial ? 'hidden' : ''}><div>${widthSlider(p) + (p === eraser ? '' : slider(p, 'opacity', t('Độ đậm nhạt'), 100, '%'))}</div><i class="pen-sample"></i></div>`
     const sample = popup.querySelector('.pen-sample')
     preview(sample, p, 1)
@@ -102,10 +115,11 @@ export function penTray (host) {
   box.onclick = e => {
     const key = e.target.closest('[data-pen]')?.dataset.pen
     if (!key) return
+    if (key === active && key === 'laser') return
     if (key === active) return opened ? close(true) : show(key)
     close()
     if (pens[key]) preferred = key
-    board.api.setActiveTool({ type: pens[key] ? 'freedraw' : 'eraser', locked: true })
+    board.api.setActiveTool({ type: pens[key] ? 'freedraw' : key, locked: true })
     if (pens[key]) board.api.updateScene({ appState: style(pens[key]) })
     if (e.detail) host.querySelector('.excalidraw').focus({ preventScroll: true })
   }
@@ -130,7 +144,7 @@ export function penTray (host) {
 
   const widthControl = document.createElement('div')
   widthControl.className = 'stroke-slider'
-  widthControl.innerHTML = widthSlider(pens.ink)
+  widthControl.innerHTML = widthSlider(pens.ballpoint)
   const width = widthControl.querySelector('input')
   const selectedStrokes = s => Object.keys(s.selectedElementIds).length
     ? board.api.getSceneElements().filter(el => s.selectedElementIds[el.id] && !el.locked &&
@@ -222,22 +236,29 @@ export function penTray (host) {
       drawingNow = drawing; host.classList.toggle('board-drawing', drawing)
     }
     if (drawing && tool === lastTool && zoom === s.zoom.value) return
-    const key = tool === 'freedraw' ? matching(s) : tool === 'eraser' ? 'eraser' : null
+    // Đổi màu bằng bảng thuộc tính vẫn giữ ngòi đang dùng.
+    if (tool === 'freedraw' && active === preferred && !opened && !Object.keys(s.selectedElementIds).length &&
+        validColor(s.currentItemStrokeColor) && pens[active].color !== s.currentItemStrokeColor) {
+      changePen('color', s.currentItemStrokeColor)
+      buttons[active].style.setProperty('--swatch', s.currentItemStrokeColor)
+    }
+    const key = tool === 'freedraw' ? matching(s) : ['eraser', 'laser'].includes(tool) ? tool : null
     if (active !== key || zoom !== s.zoom.value || (tool === 'freedraw' && !key)) {
       zoom = s.zoom.value
-      if (key) preview(ring, pens[key] || eraser, zoom)
+      if (key && key !== 'laser') preview(ring, pens[key] || eraser, zoom)
       else if (tool === 'freedraw') preview(ring, { color: s.currentItemStrokeColor, width: s.currentItemStrokeWidth, opacity: s.currentItemOpacity }, zoom)
       else ring.hidden = true
-      host.classList.toggle('pen-cursor', !!key || tool === 'freedraw')
+      host.classList.toggle('pen-cursor', tool === 'eraser' || tool === 'freedraw')
       if (active !== key) {
         close(); active = key
+        if (pens[key]) preferred = key
         for (const k in buttons) buttons[k].setAttribute('aria-pressed', String(k === key))
       }
     }
     if (!s.newElement) { panel(s); syncWidth(s) }
     if (lastTool !== tool) {
       lastTool = tool
-      if (!['freedraw', 'selection', 'hand', 'eraser'].includes(tool) && marker(matching(s))) board.api.updateScene({ appState: style(pens.ink) })
+      if (!['freedraw', 'selection', 'hand', 'eraser', 'laser'].includes(tool) && matching(s) === 'highlighter') board.api.updateScene({ appState: style(pens.ballpoint) })
     }
   }
 
@@ -281,7 +302,8 @@ export function penTray (host) {
     if (list) board.edit(list)
   }
   return {
-    initial: style(pens.ink),
+    pen: () => isPen(active) ? active : null,
+    initial: style(pens.ballpoint),
     mount (b) {
       board = b; host.append(ui); update(state())
       observer.observe(host.querySelector('.excalidraw'), { childList: true, subtree: true })

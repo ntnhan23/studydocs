@@ -32,7 +32,7 @@ css += fs.readFileSync('src/client/style.css', 'utf8')
 // Bảng vẽ: Excalidraw đóng thành một gói nén riêng nằm trong trang, chỉ giải nén khi có bảng cần hiện.
 // Bỏ: phông tải từ mạng (board.js cho mượn phông của app), bộ cắt phông, Mermaid, các ngôn ngữ khác; bù chữ Việt còn thiếu.
 const merge = (a, b) => { for (const k in b) if (typeof b[k] === 'object') merge(a[k] ||= {}, b[k]); else a[k] = b[k]; return a }
-let fontLists = 0; let langs = 0
+let fontLists = 0; let langs = 0; let strokes = 0; let samples = 0; let outlines = 0
 const slim = {
   name: 'slim',
   setup (b) {
@@ -44,14 +44,27 @@ const slim = {
       contents: fs.readFileSync(a.path, 'utf8')
         .replace(/=\[\{uri:[^\]]*\]/g, () => { fontLists++; return '=[]' })
         .replace(/"vi-VN":\d+/, '"vi-VN":100') // đã bù đủ chữ ở vi.json nên cho chọn
+        // Nối đúng nơi tạo nét, lấy lực và dựng đường bao của perfect-freehand.
+        .replace('pressures:s?[]:[t.pressure]});this.scene.insertElement(c)', () => {
+          strokes++
+          return 'pressures:s?[]:[t.pressure]});studyInsertStroke(this.scene,c,this.props.onChange)'
+        })
+        .replace(/\.\.\.([\w$]+)\.pressures,r\.pressure\]/g, (_, el) => {
+          samples++
+          return '...' + el + '.pressures,' + el + '.customData?.pen ? 0 : r.pressure]'
+        })
+        .replace('last:!!e.lastCommittedPoint};return Om(vm(t,n))', () => {
+          outlines++
+          return 'last:!!e.lastCommittedPoint};return Om(studyOutline(vm,e,t,n))'
+        })
         .replace(/#1e1e1e/g, '#2a2470') // mực tím thay cho mực đen
         .replace(/document\.documentElement\.dir=[^;]*?document\.documentElement\.lang=[\w$]+\.code,/g, () => { langs++; return '' }) // ngôn ngữ của trang do app giữ
         .replace(/https:\/\/esm\.sh\//g, 'about:blank#')
     }))
   }
 }
-const bp = await build({ entryPoints: ['src/client/board/pack.js'], bundle: true, minify: true, format: 'iife', target: 'es2021', write: false, outdir: 'x', legalComments: 'none', charset: 'utf8', conditions: ['production'], define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': '""' }, loader: { '.woff2': 'empty' }, plugins: [slim] })
-if (fontLists < 5 || langs !== 1) throw new Error('Excalidraw đổi cách viết mã, xem lại build.mjs')
+const bp = await build({ entryPoints: ['src/client/board/pack.js'], bundle: true, minify: true, format: 'iife', target: 'es2021', write: false, outdir: 'x', legalComments: 'none', charset: 'utf8', conditions: ['production'], define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': '""' }, loader: { '.woff2': 'empty' }, inject: ['src/client/board/nibs.js'], plugins: [slim] })
+if (fontLists < 5 || langs !== 1 || strokes !== 1 || samples !== 2 || outlines !== 1) throw new Error('Excalidraw đổi cách viết mã, xem lại build.mjs')
 const part = (ext) => bp.outputFiles.find((f) => f.path.endsWith(ext)).text
 const pack = zlib.deflateRawSync(JSON.stringify({ js: part('.js'), css: part('.css').replace(/@font-face\s*\{[^}]*\}/g, '') }), { level: 9 }).toString('base64')
 

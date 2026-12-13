@@ -4,8 +4,8 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 
 export const styles = {
-  ink: ['#2a2470', 2, 100], black: ['#000000', 2, 100], red: ['#c8102e', 2, 100],
-  green: ['#08764b', 2, 100], marker: ['#ffd84d', 5, 55], pink: ['#ff80b4', 5, 55]
+  ballpoint: ['#2a2470', 2, 100], fountain: ['#000000', 3.5, 100], pencil: ['#45494f', 1.5, 70],
+  felt: ['#c8102e', 6, 100], highlighter: ['#ffd84d', 20, 38]
 }
 
 export async function checkTray (a, b, shots) {
@@ -61,8 +61,8 @@ export async function checkTray (a, b, shots) {
     await a.mouse.move(600, 460)
     await a.waitForFunction(expected => document.querySelector('.pen-ring').getBoundingClientRect().width === expected, expected)
   }
-  await check('ink')
-  assert.deepEqual(await a.locator('.pens button').evaluateAll(list => list.map(el => el.dataset.pen)), [...Object.keys(styles), 'eraser'])
+  await check('ballpoint')
+  assert.deepEqual(await a.locator('.pens button').evaluateAll(list => list.map(el => el.dataset.pen)), [...Object.keys(styles), 'eraser', 'laser'])
   await panel.waitFor({ state: 'hidden' })
   for (const theme of ['light', 'dark']) {
     await a.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
@@ -77,22 +77,62 @@ export async function checkTray (a, b, shots) {
     }
     await a.setViewportSize({ width: 1280, height: 820 })
     await panel.waitFor()
-    await button('ink').click(); await panel.waitFor({ state: 'hidden' })
+    await button('ballpoint').click(); await panel.waitFor({ state: 'hidden' })
+  }
+  // Năm nét cạnh nhau, nét cuối đi qua bút bi. Kiểm cả thứ tự lớp sau khi mở lại.
+  const inspect = page => page.evaluate(() => board.getSceneElements().map(e => [
+    e.customData?.pen, e.type, e.strokeColor, e.strokeWidth, e.opacity, e.simulatePressure,
+    e.simulatePressure ? !e.pressures.length : e.pressures.length === e.points.length && e.pressures.every(p => p === 0)
+  ]))
+  const expected = ['highlighter', 'ballpoint', 'fountain', 'pencil', 'felt'].map(k =>
+    [k, 'freedraw', ...styles[k], k === 'fountain', true])
+  for (const [i, k] of Object.keys(styles).entries()) {
+    if (i) await button(k).click()
+    await check(k)
+    const y = 305 + i * 65
+    await a.mouse.move(440, y); await a.mouse.down()
+    await a.mouse.move(520, y - 25, { steps: 15 })
+    await a.mouse.move(670, y + 20, { steps: 5 })
+    await a.mouse.move(820, y, { steps: 18 })
+    if (k === 'highlighter') await a.mouse.move(785, 275, { steps: 16 })
+    await a.mouse.up()
+    await same(i + 1)
+  }
+  for (const p of [a, b]) assert.deepEqual(await inspect(p), expected)
+  for (const theme of ['light', 'dark']) {
+    await a.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+    await a.waitForFunction(theme => board.getAppState().theme === theme, theme)
+    if (shots) await a.screenshot({ path: `${shots}/nam-net-${theme}.png` })
+  }
+  await b.reload(); await b.waitForSelector('.pens'); await same(5)
+  assert.deepEqual(await inspect(b), expected)
+  await b.mouse.move(510, 420); await b.mouse.move(610, 420, { steps: 24 })
+  await a.waitForFunction(() => board.getAppState().collaborators.size > 0)
+  await button('laser').click(); await pressed('laser')
+  await a.mouse.move(490, 450); await a.mouse.down()
+  await a.mouse.move(620, 490, { steps: 24 })
+  await b.waitForFunction(() => [...board.getAppState().collaborators.values()].some(c => c.pointer?.tool === 'laser' && c.button === 'down'))
+  await a.mouse.up()
+  await b.waitForFunction(() => [...board.getAppState().collaborators.values()].some(c => c.pointer?.tool === 'laser' && c.button === 'up'))
+  await same(5)
+  await button('ballpoint').click(); await check('ballpoint')
+  for (let n = 4; n >= 0; n--) {
+    await a.keyboard.press('Control+z'); await same(n)
   }
   await tab.click(); await sliders()
   await width.fill('3.5')
-  await check('ink', [styles.ink[0], 3.5, 100])
+  await check('ballpoint', [styles.ballpoint[0], 3.5, 100])
   await width.fill('2')
   for (const k in styles) {
-    if (k !== 'ink') await button(k).click()
+    if (k !== 'ballpoint') await button(k).click()
     await check(k)
   }
   await sliders()
-  const pinkWidth = await dragWidth(0.65)
-  await check('pink', [styles.pink[0], pinkWidth, 55])
-  await button('pink').press('Enter')
+  const highlightWidth = await dragWidth(0.65)
+  await check('highlighter', [styles.highlighter[0], highlightWidth, 38])
+  await button('highlighter').press('Enter')
   await popup.waitFor()
-  assert.equal(Number(await popup.locator('[name=width]').inputValue()), pinkWidth)
+  assert.equal(Number(await popup.locator('[name=width]').inputValue()), highlightWidth)
   await popup.locator('input[name=width]').fill('11')
   await popup.locator('input[name=opacity]').fill('43')
   assert.equal(await width.inputValue(), '11')
@@ -101,24 +141,24 @@ export async function checkTray (a, b, shots) {
   assert.equal((await popup.locator('.pen-sample').boundingBox()).width, 11)
   await a.keyboard.press('Escape'); await popup.waitFor({ state: 'hidden' })
   const chosen = ['#2176da', 11, 43]
-  await check('pink', chosen)
+  await check('highlighter', chosen)
   await tool('rectangle'); await panel.waitFor()
   await tab.click(); await panel.waitFor({ state: 'hidden' })
   await a.reload(); await a.waitForSelector('.pens')
   await tool('rectangle'); await panel.waitFor({ state: 'hidden' })
   await tab.click(); await panel.waitFor()
-  await button('marker').click(); await check('marker')
-  await button('pink').click(); await check('pink', chosen)
+  await button('felt').click(); await check('felt')
+  await button('highlighter').click(); await check('highlighter', chosen)
   await size(11)
   const zoom = async value => {
     await a.evaluate(value => board.updateScene({ appState: { zoom: { value } } }), value)
     await a.waitForFunction(value => board.getAppState().zoom.value === value, value)
   }
   await zoom(2); await size(22); await zoom(1)
-  await button('pink').click(); await popup.waitFor()
+  await button('highlighter').click(); await popup.waitFor()
   await line(a, 420, 430, 780, 430)
   await popup.waitFor({ state: 'hidden' })
-  await check('pink', chosen); await same(1)
+  await check('highlighter', chosen); await same(1)
   assert.deepEqual((await elements(b))[0].slice(1, 5), ['freedraw', ...chosen])
   for (const type of ['ellipse', 'diamond', 'line', 'arrow', 'rectangle']) {
     await tool(type); await sliders()
@@ -158,10 +198,10 @@ export async function checkTray (a, b, shots) {
   await a.keyboard.press('Escape')
   await line(a, 640, 365, 640, 401); await same(1)
   assert.equal((await elements(b))[0][1], 'freedraw')
-  await button('red').click(); await b.click('[data-pen=marker]')
+  await button('felt').click(); await b.click('[data-pen=highlighter]')
   await Promise.all([line(a, 420, 560, 680, 560), line(b, 500, 610, 740, 610)])
   await same(3)
-  for (const key of ['red', 'marker']) assert.ok((await elements(b)).some(e => styles[key].every((v, i) => e[i + 2] === v)))
+  for (const key of ['felt', 'highlighter']) assert.ok((await elements(b)).some(e => styles[key].every((v, i) => e[i + 2] === v)))
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
