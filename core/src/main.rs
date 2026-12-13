@@ -190,9 +190,10 @@ async fn set_meta(State(app): Ctx, Path(id): Path<String>, Json(patch): Json<Val
 }
 /// Tìm trên máy này; đang ở phòng người khác thì tìm cả kho của chủ phòng. `partial` = chủ phòng không kịp trả lời.
 async fn search(State(app): Ctx, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let subject = q.get("findSubject").map(String::as_str);
     let q = q.get("q").map(String::as_str).unwrap_or("").trim().to_string();
     if q.is_empty() { return Json(json!({"docs": [], "partial": false})) }
-    let remote = app.hub().search_remote(&q);
+    let remote = app.hub().search_remote(&q, subject);
     let (mut docs, mut partial) = (vec![], false);
     if let Some(rx) = remote {
         match from_host(rx, 6).await {
@@ -200,7 +201,12 @@ async fn search(State(app): Ctx, Query(q): Query<HashMap<String, String>>) -> Js
             Err(_) => partial = true,
         }
     }
-    for d in app.hub().search(&q) {
+    let local = app.hub().search_in(&q, false, subject);
+    if subject.is_some() {
+        docs.extend(local);
+        return Json(json!({"docs": docs, "partial": partial}))
+    }
+    for d in local {
         match docs.iter_mut().find(|x| x["id"] == d["id"]) {
             Some(x) => if d["score"].as_u64() > x["score"].as_u64() { *x = d }, // máy này có thể có thêm chữ của PDF
             None => docs.push(d),

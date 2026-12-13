@@ -161,6 +161,20 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 .cover::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 14px; background: var(--ink); }
 .cover .plate { padding: 8px 20px 10px; } .cover h1 { font-size: 36px; }
 .cover-tools { display: flex; flex-wrap: wrap; gap: 12px; }
+.subject-find { display: flex; align-items: center; gap: 8px; margin-top: 16px; color: var(--ink); }
+.subject-find input { min-width: 0; flex: 1; }
+.page-find { align-self: center; flex: none; width: min(480px, calc(100% - 16px)); margin: 0 8px 12px; padding: 5px; border: var(--line); border-radius: var(--r); box-shadow: var(--shadow); background: var(--surface); color: var(--ink); font-size: 14px; }
+.page-find > div { display: flex; align-items: center; gap: 4px; }
+.page-find > div + div { margin-top: 5px; }
+.page-find input[type=text] { flex: 1; min-width: 0; padding: 6px; }
+.page-find .btn { padding: 6px 8px; }
+.page-find .icon-btn { align-items: center; justify-content: center; width: 28px; height: 30px; padding: 0; font-size: 19px; }
+.page-find output { font-variant-numeric: tabular-nums; }
+.board-view .page-find { display: none; }
+@media screen {
+  .prose .page-hit { background: var(--marker) !important; color: var(--on-marker) !important; }
+  .prose .page-hit.current { background: #322578 !important; color: white !important; outline: 2px solid #ef9321; }
+}
 .filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; } .filter:empty { display: none; }
 .tag { display: inline-flex; border: 1.5px solid var(--ink); background: var(--surface); border-radius: var(--r); padding: 2px 11px; font-size: 14px; font-weight: 500; color: var(--text); }
 .tag:hover, .tag[aria-pressed=true] { background: var(--marker); color: var(--on-marker); }
@@ -502,7 +516,7 @@ dialog::backdrop { opacity: 0; transition: opacity .13s, overlay .13s allow-disc
 /* ---------- In / lưu PDF ---------- */
 @media print {
   [data-print-note]::after { content: attr(data-print-note); display: block; font-size: 10pt; }
-  #side, #shade, #open-side, .doc-head, .toolbar, .outline, .aside, .count, .tags, .dropdown, dialog, #backlinks, .code select { display: none !important; }
+  #side, #shade, #open-side, .doc-head, .toolbar, .page-find, .outline, .aside, .count, .tags, .dropdown, dialog, #backlinks, .code select { display: none !important; }
   html, body, #app, #view, #view.doc-view, .workspace, .canvas { height: auto; overflow: visible; display: block; background: #fff; padding: 0; border: 0; }
   .canvas > * { width: auto; }
   input.doc-title { padding: 0; margin-bottom: 12pt; }

@@ -169,6 +169,20 @@ pub fn tidy(s: &str) -> String {
 pub fn plain(s: &str) -> String {
     s.chars().map(fold).collect()
 }
+// Bìa môn chỉ cần mã trang, không lấy đoạn trích hay giới hạn 20 kết quả như Ctrl+K.
+pub fn in_subject<'a>(docs: impl Iterator<Item = (Value, &'a Info)>, subject: &str, query: &str) -> Vec<Value> {
+    let q = plain(&query.nfc().take(200).collect::<String>());
+    let words: Vec<_> = q.split_whitespace().collect();
+    docs.filter(|(_, info)| info.meta.subject == subject && !words.is_empty()).filter_map(|(d, info)| {
+        let mut missing = words.clone();
+        for text in std::iter::once(&info.meta.title).chain(info.blocks.iter().map(|b| &b.text)) {
+            let s = plain(text);
+            missing.retain(|word| !s.contains(*word));
+            if missing.is_empty() { return Some(json!({"id": d["id"]})) }
+        }
+        None
+    }).collect()
+}
 fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
@@ -316,6 +330,17 @@ pub mod tests {
         v.as_array().unwrap().iter().filter(|p| p[1] == true).map(|p| p[0].as_str().unwrap()).collect()
     }
 
+    #[test]
+    fn subject_filter_ignores_labels_and_global_limit() {
+        let mut info = info_of(&sample("Định luật", &[("paragraph", "Dòng điện")]));
+        info.meta.subject = "Vật lý".into();
+        info.meta.tags.push("thi".into());
+        let run = |subject: &str, q: &str| in_subject((0..25).map(|id| (json!({"id": id}), &info)), subject, q);
+        assert_eq!(run("Vật lý", "dinh dien").len(), 25);
+        assert!(run("Vật lý", "vat ly").is_empty());
+        assert!(run("Vật lý", "thi").is_empty());
+        assert!(run("Toán", "dien").is_empty());
+    }
     #[test]
     fn finds_text_on_a_board() {
         let d = Doc::new();

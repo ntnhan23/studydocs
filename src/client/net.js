@@ -767,9 +767,10 @@ export const net = {
     return link.call({ t: 'del', id })
   },
   // Tìm trong mọi tài liệu, có dấu hay không dấu đều được -> { docs: [{ id, title, subject, tags, titleParts, hits }], partial }
-  async search (q) {
-    if (this.mode === 'ws') return (await fetch('/api/search?q=' + encodeURIComponent(q))).json()
-    return link.connected ? link.call({ t: 'find', q }) : { docs: [] }
+  async search (q, findSubject) {
+    const args = findSubject == null ? { q } : { q, findSubject }
+    if (this.mode === 'ws') return (await fetch('/api/search?' + new URLSearchParams(args))).json()
+    return link.connected ? link.call({ t: 'find', ...args }) : { docs: [], partial: findSubject != null }
   },
   /// còn dữ liệu chưa gửi hết (chỉ khi mở bằng file HTML; app Rust thì nhận ngay)
   busy () { return this.mode === 'ble' && link.connected && (link.sending || link.queue.length > 0 || link.closing.size > 0) },
