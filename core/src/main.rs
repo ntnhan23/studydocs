@@ -200,7 +200,16 @@ async fn search(State(app): Ctx, Query(q): Query<HashMap<String, String>>) -> Js
     let (mut docs, mut partial) = (vec![], false);
     if let Some(rx) = remote {
         match from_host(rx, 6).await {
-            Ok(m) => docs = m["docs"].as_array().cloned().unwrap_or_default(),
+            Ok(m) => {
+                docs = m["docs"].as_array().cloned().unwrap_or_default();
+                // Chủ phòng bản cũ có thể trả đoạn PDF dù máy này chưa có tệp.
+                docs.retain_mut(|d| {
+                    let Some(hits) = d.get_mut("hits").and_then(Value::as_array_mut) else { return true };
+                    let n = hits.len();
+                    hits.retain(|h| h.get("page").is_none());
+                    n == 0 || !hits.is_empty() || d["titleParts"].is_array()
+                });
+            }
             Err(_) => partial = true,
         }
     }
@@ -211,7 +220,13 @@ async fn search(State(app): Ctx, Query(q): Query<HashMap<String, String>>) -> Js
     }
     for d in local {
         match docs.iter_mut().find(|x| x["id"] == d["id"]) {
-            Some(x) => if d["score"].as_u64() > x["score"].as_u64() { *x = d }, // máy này có thể có thêm chữ của PDF
+            Some(x) if d["score"].as_u64() > x["score"].as_u64() => *x = d,
+            Some(x) => {
+                // Giữ đoạn khớp của chủ phòng và bổ sung trang PDF từ máy này.
+                if let (Some(hits), Some(local)) = (x.get_mut("hits").and_then(Value::as_array_mut), d["hits"].as_array()) {
+                    hits.extend(local.iter().filter(|h| h["page"].is_number()).cloned());
+                }
+            }
             None => docs.push(d),
         }
     }
@@ -281,9 +296,21 @@ async fn stop_file(State(app): Ctx, Path(hash): Path<String>) -> Response {
     app.hub().stop_file(&hash);
     reply(Ok(json!({"ok": true})))
 }
-async fn file_text(State(app): Ctx, Path(hash): Path<String>, Json(b): Json<Value>) -> Response {
-    let pages: Vec<String> = serde_json::from_value(b["pages"].clone()).unwrap_or_default();
-    reply(app.hub().files.save_text(&hash, &pages).map(|_| json!({"ok": true})).map_err(|e| { log!("Không lưu được chữ của tệp {hash}: {e}"); "Không lưu được chữ của tệp".into() }))
+async fn file_text(State(app): Ctx, Path(hash): Path<String>, Json(mut b): Json<HashMap<String, Vec<String>>>) -> Response {
+    let Some(pages) = b.remove("pages") else { return StatusCode::BAD_REQUEST.into_response() };
+    let root = app.hub().files.root();
+    let key = hash.clone();
+    let result = tokio::task::spawn_blocking(move || files::save_text(&root, &key, pages)).await.unwrap_or_else(|e| Err(std::io::Error::other(e)));
+    match result {
+        Ok(pages) => {
+            app.hub().files.indexed(hash, pages);
+            reply(Ok(json!({"ok": true})))
+        }
+        Err(e) => { log!("Không lưu được chữ của tệp {hash}: {e}"); reply(Err("Không lưu được chữ của tệp".into())) }
+    }
+}
+async fn pending_pdfs(State(app): Ctx) -> Json<Vec<String>> {
+    Json(app.hub().pending_pdfs())
 }
 /// Dọn các tệp không còn tài liệu nào nhắc tới (xem files::sweep)
 async fn clean_files(app: Arc<App>, data: PathBuf) {
@@ -636,6 +663,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         .route("/api/docs/{id}/local", get(local_snapshot))
         .route("/api/docs/{id}/history", get(versions).post(mark_version)).route("/api/docs/{id}/history/{at}", get(version)).route("/api/search", get(search))
         .route("/api/files", post(put_file).layer(DefaultBodyLimit::max(files::MAX as usize + 1024))).route("/api/files/{hash}", get(get_file))
+        .route("/api/files/pdf-pending", get(pending_pdfs))
         .route("/api/files/{hash}/want", post(want_file).delete(stop_file)).route("/api/files/{hash}/text", post(file_text).layer(DefaultBodyLimit::max(32 << 20)))
         .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave)).route("/api/unlock", post(unlock))
         .route("/api/take-room", post(take_room))

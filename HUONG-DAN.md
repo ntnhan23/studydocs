@@ -99,6 +99,8 @@ This is a **soft lock**. There is no server enforcing access rights. Only the in
 - **Môn học:** bấm dấu cộng cạnh "Môn học" để thêm một cuốn vở. Mở cuốn vở rồi bấm **Trang mới** thì trang nằm luôn trong môn đó. Màu vở đổi được, cả nhóm cùng thấy.
 - **Thẻ và ghim:** mỗi trang gắn được nhiều thẻ (ví dụ #thi, #chương3). Trang ghim nằm ở Tổng quan. Ghim và thẻ là chung cho cả nhóm.
 - **Tra cứu:** bấm **Ctrl+K** ở bất kỳ đâu. App tìm trong tên, môn, thẻ, nội dung và công thức của mọi trang. Gõ không dấu cũng ra. Dùng phím mũi tên và Enter để mở đúng đoạn. Khi đang ở trong phòng, app tìm cả ở máy chủ phòng.
+- **Trong tệp PDF** liệt kê các đoạn khớp trong tệp đã tải xong trên máy. Chọn một đoạn để mở đúng trang và tô chữ. Chỉ mục được tạo ngầm và chỉ lưu trên máy này. Mỗi tệp được đọc tối đa 500 trang đầu hoặc 2 triệu ký tự, dừng khi một trang đạt 65.536 ký tự hoặc 10.000 mẩu chữ. Bản quét không có lớp chữ sẽ không có kết quả.
+- **In PDF files** lists matches in PDFs already on this device. Select a match to open the page and highlight the words. The background index stays on this device. It covers up to the first 500 pages or 2 million characters per file and stops if a page reaches 65,536 characters or 10,000 text items. Scans without a text layer have no matches.
 
 ## Công thức và phông chữ
 

@@ -109,14 +109,19 @@ export async function pagesText (pdf, each, alive = () => true, start = 1) {
     if (!alive()) break
     const text = textOf(items)
     left -= text.length
-    // Ctrl+K nhận một bản đầy đủ nếu vừa thân HTTP 32 MiB. Lượt tìm lại chỉ cần từng trang.
+    // Chỉ mục nền giữ phần đầu, không ảnh hưởng đến tìm tiếp trong trình xem.
+    if (!each) {
+      out.push((left < 0 ? text.slice(0, left) : text).replace(/[\uD800-\uDBFF]$/, ''))
+      if (left <= 0 || n >= 500 || out.partial) { out.partial ||= left < 0 || n < pdf.numPages; break }
+      if (n % 5 === 0) await new Promise((resolve) => setTimeout(resolve))
+      continue
+    }
     if (start === 1 && !out.more) {
       bytes += encoder.encode(JSON.stringify(text)).length + 1
       if (bytes > (32 << 20) - 1024) out.more = n
       else out.push(text)
     }
     each?.(n, items, left < 0)
-    if (!each && (out.more || out.partial)) break
     if (n % 20 === 0) await new Promise((resolve) => setTimeout(resolve))
   }
   return out
@@ -142,8 +147,8 @@ const MAX_AREA = 16e6 // một canvas không quá chừng này điểm ảnh
 let shut = null
 export const closePdf = () => shut?.()
 
-/// Mở trình xem phủ cửa sổ. page = trang cần tới, find = chữ cần tìm sẵn; onText(chữ từng trang) gọi khi đọc xong chữ
-export async function openPdf ({ blob, name, page = 1, find = '', from = null, onText, onSave }) {
+/// Mở trình xem phủ cửa sổ. page = trang cần tới, find = chữ cần tìm sẵn
+export async function openPdf ({ blob, name, page = 1, find = '', from = null, onSave }) {
   closePdf()
   const ac = new AbortController(); const on = (el, ev, f, o) => el.addEventListener(ev, f, { signal: ac.signal, ...o }); let gone = false; let doc = null; let lib = null
   const btn = (cls, ic, label) => `<button type="button" class="icon-btn ${cls}" title="${label}" aria-label="${label}">${icon(ic, 20)}</button>`
@@ -351,6 +356,5 @@ export async function openPdf ({ blob, name, page = 1, find = '', from = null, o
     partial = !!texts.partial
     if (overflow && overflowQuery !== scan) more()
     tell()
-    if (!partial && !texts.more) onText?.(texts)
   } catch (e) { if (!gone) { console.warn('PDF', e); scroll.innerHTML = `<p class="board-wait bad">${esc(e.message)}</p>` } }
 }

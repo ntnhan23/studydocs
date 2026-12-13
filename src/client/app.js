@@ -9,6 +9,7 @@ import { templates } from './templates.js'
 import { lib, newPageId, CHALKS, setMeta, askLabels, askSubject } from './lib.js'
 import { caretSwitches } from './carets.js'
 import { openFinder } from './finder.js'
+import { startPdfIndex } from './pdfindex.js'
 import { closePdf } from './pdfview.js'
 import { play, slideIn, pop, flash, shake, repaint, roll, num, openBook, openSheet, crossfade, slideSide, setMotion, holdButton } from './motion.js'
 import logo from '../../packaging/logo/vo.svg'
@@ -735,4 +736,4 @@ net.onStatus(s => {
   setTimeout(() => el.remove(), 6000)
 })
 net.onStatus(drawPill); lib.onChange(() => { drawPill(); drawSubjects(); drawDue(); drawMentions() }); onReview(drawDue); onRename(drawMe); onRename(drawMentions)
-net.start().then(() => { lib.start(); route(); window.addEventListener('hashchange', route) })
+net.start().then(() => { lib.start(); startPdfIndex(); route(); window.addEventListener('hashchange', route) })

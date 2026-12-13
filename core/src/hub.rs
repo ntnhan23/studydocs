@@ -436,7 +436,21 @@ impl Hub {
             Some((entry(id, &info.meta, *at, *n), info))
         });
         if let Some(s) = subject { return library::in_subject(docs, s, query) }
-        library::search(docs, query, &mut |h| self.files.pages(h))
+        library::search(docs, query, &mut |h| if remote { None } else { self.files.pages(h) })
+    }
+    /// Chỉ trả mã tệp đã có tại máy này, kể cả trong những trang chưa mở lại.
+    pub fn pending_pdfs(&mut self) -> Vec<String> {
+        self.scan_files();
+        let mut hashes = HashSet::new();
+        let mut collect = |info: &Info| {
+            hashes.extend(info.files.iter().filter(|f| f.pdf).map(|f| f.hash.clone()));
+        };
+        for (id, (_, _, info)) in &self.index {
+            if !self.rooms.contains_key(id) { collect(info) }
+        }
+        for r in self.rooms.values() { collect(&library::info_of(&r.doc)) }
+        let root = self.files.root();
+        hashes.into_iter().filter(|h| self.files.has(h) && !root.join(format!("{h}.chu")).is_file()).collect()
     }
     // Chỉ nút ảnh/tệp trong trang đã chia sẻ mới cấp quyền, kể cả khi trang đã đóng.
     fn refresh_files(&mut self) {

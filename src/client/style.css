@@ -446,6 +446,9 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 #found .f-doc small { margin-left: auto; padding-left: 10px; font-weight: 400; color: var(--text-soft); font-size: 13.5px; text-align: right; }
 #found .f-hit { padding-left: 38px; font-size: 14.5px; } #found .f-hit b { display: block; font-size: 13px; color: var(--text-soft); }
 #found mark { background: var(--marker); color: var(--on-marker); border-radius: 2px; padding: 0 2px; }
+#found .f-pdf { overflow-wrap: anywhere; }
+#found .f-pdf strong { display: block; padding: 8px 12px; color: var(--text); font-size: 15px; border-bottom: 2px dashed var(--rule); }
+#found .f-pdf b { color: inherit; font-size: 14px; }
 .finder footer { display: flex; flex-wrap: wrap; gap: 18px; padding: 9px 16px; border-top: 2px dashed var(--rule); color: var(--text-soft); font-size: 13px; flex: none; }
 
 @media (max-width: 1280px) { .aside { display: none; } }

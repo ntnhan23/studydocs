@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { rawPdf } from './pdf-mau.mjs'
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core')
@@ -39,6 +40,25 @@ try {
   await b.click(`.doc a:has-text("${title}")`); await b.waitForSelector(card + '[data-state=none]')
   assert.match(await b.innerText(card), /Quang hoc\.pdf/)
   console.log('OK B thấy thẻ PDF trước khi tải')
+  const pdfHits = async (p, timeout) => {
+    const res = await p.request.get(new URL('/api/search?q=quang', p.url()).href, { timeout })
+    assert.ok(res.ok(), 'HTTP ' + res.status())
+    const { docs } = await res.json()
+    return docs.flatMap(d => d.hits || []).filter(h => h.page)
+  }
+  // waitForFunction có thể coi ngay Promise là đúng dù sau đó trả về false.
+  // Chờ kết quả thật của từng lần tìm vì thẻ sẵn sàng trước khi trích chữ xong.
+  const waitForHit = async (p, interval) => {
+    const end = Date.now() + 60000
+    while (Date.now() < end) {
+      const hits = await pdfHits(p, Math.max(1, end - Date.now()))
+      if (hits.some(h => h.file === hash && h.page === 1 && h.under === 'Quang hoc.pdf')) return
+      await delay(interval)
+    }
+    assert.fail('Chưa tìm thấy trang 1 của ' + hash + ' tại ' + p.url())
+  }
+  await waitForHit(a, 300)
+  assert.ok(!(await pdfHits(b, 60000)).some(h => h.file === hash || h.under === 'Quang hoc.pdf'), 'B chưa tải thì không nhận đoạn PDF từ A')
 
   await a.focus('.prose'); await a.keyboard.press('Control+End')
   await b.click(card + ' [data-act=get]')
@@ -59,7 +79,13 @@ try {
   assert.ok(files.some((f) => f.hash === hash && f.have > 0 && f.have < f.size), 'Chữ phải tới B trước khi tải xong')
   console.log('OK Chữ từ A sang B khi PDF vẫn đang tải')
 
-  await b.click(card + ' [data-act=open]')
+  await b.waitForSelector(card + '[data-state=ready]')
+  await waitForHit(b, 500)
+  await b.keyboard.press('Control+k')
+  await b.fill('.finder input', 'quang')
+  const hit = b.locator('#found .f-pdf [data-file="' + hash + '"]')
+  assert.match(await hit.innerText(), /Quang hoc\.pdf, trang 1/)
+  await hit.click()
   await b.waitForSelector('.pdf-sheet[data-page="1"] canvas')
   await b.waitForSelector('.pdf-sheet[data-page="1"] .textLayer span:has-text("Quang hoc")')
   console.log('OK B mở được trang đầu')

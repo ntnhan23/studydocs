@@ -164,7 +164,7 @@ const web = {
     w.stopped = false; w.now ||= now; w.limit = w.now ? MAX_FILE : limit; pump(); tell()
   },
   async stop (hash) { const w = wants.get(hash); if (w) { w.stopped = true; w.now = false; w.asked.clear(); link.sendCtrl({ t: 'filestop', f: hash }); tell() } },
-  async text () {}, // tìm kiếm là việc của app
+  text: (hash, pages) => save('pdf:' + hash, pages),
   list: () => [...wants].map(([hash, w]) => { const run = !w.stopped && Date.now() - w.rx < 6000; return { hash, bad: !!w.bad, have: w.got, size: w.size, rate: run ? down.last || 0 : 0, state: w.stopped ? 'stop' : run ? 'run' : 'wait' } }),
   rate: () => down.last ?? up.last
 }
@@ -318,6 +318,14 @@ export function watchFile (hash, size, cb) {
 }
 export function stopFile (hash) { const w = watching.get(hash); if (w) w.wanted = false; return kho().stop(hash).then(() => look(hash)) }
 export const saveText = (hash, pages) => kho().text(hash, pages)
+// Đọc tại chỗ, tuyệt đối không gọi want khi lập chỉ mục.
+export const localFile = (hash) => validFile(hash) && kho().get(hash)
+export const pendingPdfs = async () => (await call('/pdf-pending', { cache: 'no-store' })).json()
+export const webIndex = (key) => memory.get(key) || store('tep', 'readonly', s => s.get(key))
+// Kiểm tra khoá thay vì đọc lại cả tệp khi gõ từng chữ.
+export const hasWebFile = async hash => validFile(hash) && !damaged.has(hash) &&
+  (memory.has(hash) || recentFiles.has(hash) || !!await store('tep', 'readonly', s => s.getKey(hash)))
+export const savePdfRefs = (id, refs) => save('refs:' + id, refs)
 export const roughTime = (bytes) => { const r = kho().rate(); return r ? bytes / r : null }
 
 const watching = new Map() // mã -> { size, cbs, last, wanted }

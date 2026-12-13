@@ -32,6 +32,7 @@ pub struct FileRef {
     pub hash: String,
     pub size: u64,
     pub name: String,         // trống với ảnh
+    pub pdf: bool,
     pub block: Option<usize>, // khối chữ đứng ngay trước nó
 }
 #[derive(Clone, Default)]
@@ -112,7 +113,8 @@ fn walk<T: ReadTxn>(t: &T, node: XmlOut, depth: usize, out: &mut Info) {
             let hash = attr(t, &e, "file");
             if crate::files::valid(&hash) {
                 let size = attr(t, &e, "size").parse::<f64>().unwrap_or(0.0) as u64;
-                out.files.push(FileRef { hash, size, name: if tag == "file" { tidy(&attr(t, &e, "name")) } else { String::new() }, block: out.blocks.len().checked_sub(1) });
+                let pdf = tag == "file" && attr(t, &e, "mime") == "application/pdf";
+                out.files.push(FileRef { hash, size, pdf, name: if tag == "file" { tidy(&attr(t, &e, "name")) } else { String::new() }, block: out.blocks.len().checked_sub(1) });
             }
         }
         kids.into_iter().for_each(|k| walk(t, k, depth + 1, out));
@@ -251,7 +253,8 @@ pub fn search<'a>(docs: impl Iterator<Item = (Value, &'a Info)>, query: &str, pa
         let (mut hits, mut under) = (vec![], "");
         // PDF: lọc nhanh bằng chữ đã bỏ dấu rồi mới chấm điểm, vì một cuốn sách có thể dài hàng nghìn trang
         let needles: Vec<String> = terms.iter().map(|t| t.plain.iter().collect()).collect();
-        let books: Vec<_> = info.files.iter().filter(|f| !f.name.is_empty()).filter_map(|f| Some((f, pages(&f.hash)?))).collect();
+        let mut seen = std::collections::HashSet::new();
+        let books: Vec<_> = info.files.iter().filter(|f| f.pdf && seen.insert(&f.hash)).filter_map(|f| Some((f, pages(&f.hash)?))).collect();
         let mut leaves = vec![];
         for (f, p) in &books {
             let mut found: Vec<(usize, usize)> = p.iter().enumerate().map(|(i, p)| (needles.iter().filter(|n| p.plain.contains(n.as_str())).count(), i)).filter(|x| x.0 > 0).collect();
@@ -284,9 +287,10 @@ pub fn search<'a>(docs: impl Iterator<Item = (Value, &'a Info)>, query: &str, pa
         d["score"] = json!(best.iter().sum::<u32>() + phrase);
         if !title_marks.is_empty() { d["titleParts"] = snippet(&info.meta.title, &title_marks) }
         let mut all: Vec<(u32, Value)> = hits.iter().take(MAX_HITS).map(|(score, n, under, b, marks, _)| (*score, json!({"block": n, "heading": b.heading, "under": under, "parts": snippet(&b.text, marks)}))).collect();
-        all.extend(leaves.into_iter().map(|(score, _, f, i, parts)| (score, json!({"block": f.block, "file": f.hash, "page": i + 1, "under": f.name, "parts": parts}))));
+        leaves.sort_by_key(|l| std::cmp::Reverse(l.0));
+        all.extend(leaves.into_iter().take(MAX_HITS).map(|(score, _, f, i, parts)| (score, json!({"block": f.block, "file": f.hash, "page": i + 1, "under": f.name, "parts": parts}))));
         all.sort_by_key(|h| std::cmp::Reverse(h.0));
-        d["hits"] = all.into_iter().take(MAX_HITS).map(|h| h.1).collect();
+        d["hits"] = all.into_iter().map(|h| h.1).collect();
         Some(d)
     }).collect();
     rank(&mut found);
@@ -469,10 +473,11 @@ pub mod tests {
             let x = f.push_back(&mut t, XmlElementPrelim::empty("file"));
             x.insert_attribute(&mut t, "file", hash.as_str());
             x.insert_attribute(&mut t, "name", "sach-giao-khoa.pdf");
+            x.insert_attribute(&mut t, "mime", "application/pdf");
             x.insert_attribute(&mut t, "size", 5e6);
         }
         let info = info_of(&d);
-        assert_eq!(info.files, [FileRef { hash: hash.clone(), size: 5_000_000, name: "sach-giao-khoa.pdf".into(), block: Some(0) }]);
+        assert_eq!(info.files, [FileRef { hash: hash.clone(), size: 5_000_000, pdf: true, name: "sach-giao-khoa.pdf".into(), block: Some(0) }]);
         let pages = std::sync::Arc::new(["Mở đầu", "Giao thoa ánh sáng qua khe Young"].map(|s| crate::files::Page { text: s.into(), plain: plain(s) }).into_iter().collect::<Vec<_>>());
         let r = search(std::iter::once((json!({}), &info)), "giao thoa anh sang", &mut |h| (h == hash).then(|| pages.clone()));
         let hit = &r[0]["hits"][0];

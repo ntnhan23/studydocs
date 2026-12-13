@@ -37,6 +37,11 @@ const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest
 // ---------- Mở app ----------
 const ctx = await br.newContext({ viewport: { width: 1240, height: 820 }, deviceScaleFactor: 2, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] })
 let probeUrl = ''; const errors = []; const p = await ctx.newPage(); p.setDefaultTimeout(30000)
+const indexedFiles = []
+p.on('request', r => {
+  const hash = /\/api\/files\/([0-9a-f]{64})\/text$/.exec(r.url())?.[1]
+  if (hash && r.method() === 'POST') indexedFiles.push(hash)
+})
 ctx.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(url) && r.url() !== probeUrl) errors.push('MẠNG ' + r.url()) }); ctx.on('page', (x) => errors.push('CỬA SỔ MỚI ' + x.url()))
 p.on('pageerror', (e) => errors.push(e.stack)); p.on('console', (m) => { if (m.type() === 'error') errors.push('CONSOLE ' + m.text()) }); p.on('dialog', (d) => { errors.push('HỘP THOẠI ' + d.message()); d.dismiss() })
 const shot = (n) => shots && p.screenshot({ path: `${shots}/pdf-${n}.png` }); const until = async (fn, arg, what) => { await p.waitForFunction(fn, arg).catch(() => { throw new Error('Hết giờ chờ: ' + what) }); ok(what) }
@@ -115,7 +120,12 @@ try {
 } finally { probeUrl = ''; probe.close() }
 
 // ---------- Ctrl+K mở đúng trang ----------
-await p.keyboard.press('Control+k'); await p.waitForSelector('.finder'); await p.keyboard.type('ma27so quang'); await p.waitForSelector('#found .f-hit'); assert.match(await p.innerText('#found .f-hit'), /Vật lý 12, tập một\.pdf, trang 27/); await p.waitForTimeout(250); await shot('ctrl-k'); await p.click('#found .f-hit')
+await p.keyboard.press('Control+k'); await p.waitForSelector('.finder'); await p.keyboard.type('ma27so quang')
+const group = p.getByRole('group', { name: 'Trong tệp PDF' })
+const result = group.locator('[data-page="27"]')
+assert.match(await result.innerText(), /Vật lý 12, tập một\.pdf, trang 27/)
+assert.ok((await result.locator('mark').allTextContents()).includes('mã27số'))
+await p.waitForTimeout(250); await shot('ctrl-k'); await result.click()
 await until(() => { const [r] = CSS.highlights.get('pdf-now') || []; return r && [...CSS.highlights.get('pdf-hit'), r].some(x => x.toString() === 'mã27số') && document.querySelector('.pdf-page input').value === '27' }, null, 'bấm kết quả Ctrl+K thì mở PDF đúng trang, đúng chỗ'); await p.keyboard.press('Escape'); await p.waitForTimeout(300); if (await p.locator('.pdf-full').count()) await p.keyboard.press('Escape'); await p.waitForSelector('.pdf-full', { state: 'detached' })
 
 // ---------- Chép dán, xuất, in ----------
@@ -137,6 +147,8 @@ const replaceCard = (hash, attrs) => p.evaluate(([hash, attrs]) => {
   await p.click(c + ' [data-act=get]'); await p.waitForSelector(c + '[data-state=wait]')
   await p.click(c + ' [data-act=stop]'); await p.waitForSelector(c + '[data-state=none]'); ok('dừng khi đang chờ tệp')
   const usb = async (f) => { const [ch] = await Promise.all([p.waitForEvent('filechooser'), p.click(c + ' [data-act=usb]')]); await ch.setFiles(f) }
+  const textPath = '/api/files/' + sha(book2) + '/text'
+  const indexed = p.waitForResponse(r => r.url().endsWith(textPath))
   await usb(book); await says(/Không phải cùng một tệp/, 'USB: tệp khác cỡ thì báo'); const twin = save('gan-giong.pdf', (() => { const b = fs.readFileSync(book2); b[b.length - 5] = 33; return b })()); await usb(twin); await says(/Không phải cùng một tệp/, 'USB: cùng cỡ mà khác nội dung thì báo'); assert.equal((await p.request.get(new URL('/api/files/' + sha(twin), url).href)).status(), 404); await usb(book2); await p.waitForSelector(c + '[data-state=ready]'); ok('USB: đúng tệp thì dùng luôn')
   const small = save('nho.pdf', Buffer.concat([scan, Buffer.from(' ')])); const c2 = await far(small, 'nhỏ.pdf', 1); await p.waitForSelector(c2 + '[data-state=wait]')
   const store = async (f) => assert.equal((await (await p.request.post(new URL('/api/files', url).href, { data: fs.readFileSync(f) })).json()).hash, sha(f))
@@ -153,12 +165,10 @@ const replaceCard = (hash, attrs) => p.evaluate(([hash, attrs]) => {
   assert.equal(await p.locator(missingCard).getAttribute('data-state'), 'none')
   assert.equal(await p.locator(missingCard + ' [data-act=open]').count(), 0)
   ok('tải xong tệp cũ không làm thẻ mới báo sẵn sàng')
-  const textPath = '/api/files/' + sha(book2) + '/text'
-  const indexed = p.waitForResponse((r) => r.url().endsWith(textPath))
+  const res = await indexed; assert.ok(res.ok())
+  const { pages } = res.request().postDataJSON(); assert.equal(pages.length, N); assert.match(pages[2], /Chương 3\. Ánh sáng và quang hợp[^]*mã3số/); ok('tự lưu chữ từng trang ngay sau khi nhận từ USB, chưa mở trình xem')
   await p.click(c + ' [data-act=open]'); await p.waitForSelector('.pdf-full')
   await replaceCard(sha(book2), missing)
-  const res = await indexed; assert.ok(res.ok())
-  const { pages } = res.request().postDataJSON(); assert.equal(pages.length, N); assert.match(pages[2], /Chương 3\. Ánh sáng và quang hợp[^]*mã3số/); ok('lưu chữ từng trang theo mã lúc mở')
   await p.click('.pdf-done'); await p.waitForSelector('.pdf-full', { state: 'detached' })
 }
 
@@ -224,5 +234,6 @@ await p.waitForTimeout(150)
 await slash([files.plain, files.scan, files.plain])
 await until((n) => document.querySelectorAll('.file-block').length === n + 3 && window.pdfWorkers.live === 0, baseline, 'đọc tuần tự khi chọn nhiều tệp')
 assert.deepEqual(await p.evaluate(() => { const s = window.pdfWorkers; s.restore(); return [s.total, s.peak] }), [3, 1])
+for (const f of [book, files.plain, files.scan]) assert.equal(indexedFiles.filter(h => h === sha(f)).length, 1, 'mỗi nội dung chỉ lập chỉ mục một lần, kể cả bản quét')
 
 assert.deepEqual([...new Set(errors)], []); await br.close(); fs.rmSync(tmp, { recursive: true, force: true }); console.log('XONG')

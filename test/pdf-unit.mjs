@@ -63,6 +63,13 @@ const long = {
     })
   })
 }
+const index = await pagesText(long)
+assert.equal(index.length, 40)
+assert.equal(index.join('').length, 2000000)
+assert.equal(index.partial, true)
+const thin = await pagesText({ ...long, numPages: 600, getPage: () => long.getPage(80) })
+assert.equal(thin.length, 500)
+assert.equal(thin.partial, true)
 const full = await pagesText(long, (n, items, extra) => { if (extra) seen.push(n) })
 assert.equal(full.length, 80)
 assert.equal(full[79], 'trang cuối')

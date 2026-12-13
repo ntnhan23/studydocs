@@ -5,6 +5,7 @@ import { icon } from './icons.js'
 import { lib } from './lib.js'
 import { esc, dropDialog } from './util.js'
 import { play } from './motion.js'
+import { webPdfHits } from './pdfindex.js'
 
 const marked = (parts) => parts.map(([s, on]) => on ? `<mark>${esc(s)}</mark>` : esc(s)).join('')
 
@@ -34,12 +35,24 @@ export function openFinder (onPick, restore) {
   const row = (d, block, html, h = {}) => `<button type="button" role="option" tabindex="-1" data-id="${esc(d.id)}"${h.page ? ` data-page="${Number(h.page)}" data-file="${esc(h.file || '')}"` : ''}${block == null ? '' : ` data-block="${Number(block)}"`} class="${block == null && !h.page ? 'f-doc' : 'f-hit'}">${html}</button>`
   const tag = (x) => [x.dataset.id, x.dataset.block, x.dataset.file, x.dataset.page].join('/')
   const run = async () => {
-    const q = input.value.trim(); const mine = ++turn; let docs; let note = ''
+    const q = input.value.trim(); const mine = ++turn; let docs; let note = ''; let pdf = []
     try {
       if (q) {
-        const r = await net.search(q); docs = r.docs
+        const r = await net.search(q).catch(e => {
+          if (net.mode !== 'ble') throw e
+          return { docs: [], partial: true }
+        })
+        if (net.mode === 'ble') {
+          const current = /^#\/d\/(.+)$/.exec(location.hash)?.[1]
+          const list = [...lib.docs]
+          if (current && !list.some(d => d.id === current)) list.push({ id: current })
+          pdf = await webPdfHits(list, q, () => mine === turn && d.open).catch(e => { console.warn('IndexedDB', e); return [] })
+        } else {
+          pdf = r.docs.flatMap(d => (d.hits || []).filter(h => h.page).map(h => [d, h]))
+        }
+        docs = r.docs.filter(d => d.titleParts || !d.hits?.length || d.hits.some(h => !h.page))
         if (r.partial) note = t('Chủ phòng chưa trả lời, mới tìm trên máy này.')
-        else if (!docs.length) note = t('Không thấy "{q}" trong tài liệu nào. Thử ít từ hơn.', { q })
+        else if (!docs.length && !pdf.length) note = t('Không thấy "{q}" trong tài liệu nào. Thử ít từ hơn.', { q })
       } else {
         docs = (await net.listDocs()).sort((a, b) => !!b.pin - !!a.pin).slice(0, 8)
         if (!docs.length) note = t('Chưa có tài liệu nào để tra cứu.')
@@ -49,13 +62,16 @@ export function openFinder (onPick, restore) {
     const had = new Set(rows().map(tag)); const mk = box.querySelector('.f-mark') || Object.assign(document.createElement('i'), { className: 'f-mark' })
     box.dataset.query = q
     box.innerHTML = docs.map((d) => row(d, null, `<i class="chip ${lib.chalk(d.subject)}"></i><span>${d.titleParts ? marked(d.titleParts) : esc(d.title || t('Chưa đặt tên'))}</span><small>${esc([d.subject, ...(d.tags || []).map((x) => '#' + x)].filter(Boolean).join(' '))}</small>`) +
-      (d.hits || []).map((h) => row(d, h.block, `${h.page ? `<b>${esc(h.name || h.under || 'PDF')}, ${t('trang {n}', { n: Number(h.page) })}</b>` : h.under ? `<b>${esc(h.under)}</b>` : ''}<span>${marked(h.parts)}</span>`, h)).join('')).join('') + (note ? `<p>${esc(note)}</p>` : '')
-    box.prepend(mk); mk.hidden = !docs.length
+      (d.hits || []).filter(h => !h.page).map(h => row(d, h.block, `${h.under ? `<b>${esc(h.under)}</b>` : ''}<span>${marked(h.parts)}</span>`)).join('')).join('') +
+      (pdf.length ? `<div class="f-pdf" role="group" aria-labelledby="pdf-label"><strong id="pdf-label">${t('Trong tệp PDF')}</strong>` +
+        pdf.map(([d, h]) => row(d, h.block, `<b>${esc(h.name || h.under || 'PDF')}, ${t('trang {n}', { n: Number(h.page) })}</b><span>${marked(h.parts)}</span>`, h)).join('') + '</div>' : '') +
+      (note ? `<p>${esc(note)}</p>` : '')
+    box.prepend(mk); mk.hidden = !docs.length && !pdf.length
     mark(Math.max(0, rows().findIndex(x => tag(x) === restore?.row)))
     restore = null
     rows().filter((x) => !had.has(tag(x))).slice(0, 10).forEach((x, i) => play(x, [{ transform: 'translateY(6px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 160, delay: i * 18 }))
   }
-  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 150) }
+  input.oninput = () => { turn++; clearTimeout(timer); timer = setTimeout(run, 150) }
   input.onkeydown = (e) => {
     if (e.isComposing) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mark(at + (e.key === 'ArrowDown' ? 1 : -1)) }

@@ -9,6 +9,7 @@ import * as Y from 'yjs'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import { icon } from './icons.js'
 import { net, docDB } from './net.js'
+import { rememberPdfs } from './pdfindex.js'
 import { prefs, profileId, t } from './prefs.js'
 import { isViewer } from './page-lock.js'
 import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover, printDocument } from './util.js'
@@ -545,7 +546,7 @@ export function renderEditor (docId, view, sendPage) {
   const doJump = async () => {
     const want = takeJump(docId); if (!want) return
     for (let i = 0; i < 75 && !ac.signal.aborted; i++, await new Promise((resolve) => setTimeout(resolve, 200))) {
-      if (!provider.synced) continue
+      if (!provider.synced && !(want.file && local?.synced)) continue
       const inFile = want.file || want.page
       let n = 0; let pos = null // thứ tự khối trùng với core/src/library.rs
       editor.state.doc.descendants((node, p) => {
@@ -581,10 +582,12 @@ export function renderEditor (docId, view, sendPage) {
     if (document.activeElement !== $('#size')) $('#size').value = curSize()
   }
   let outlineTimer
+  const remember = local && rememberPdfs(docId, editor)
   const updateOutline = () => {
     if (ac.signal.aborted) return
     clearTimeout(outlineTimer)
     outlineTimer = setTimeout(() => {
+      if (local?.synced) remember()
       const items = []
       editor.state.doc.descendants((node, pos) => {
         if (node.type.name === 'heading') items.push({ level: node.attrs.level, text: node.textContent, pos })
@@ -662,6 +665,7 @@ export function renderEditor (docId, view, sendPage) {
   return () => {
     sizing.disconnect()
     delete window.flushEditor
+    if (local?.synced) remember()
     closeBoard?.(); ac.abort(); clearTimeout(outlineTimer); clearTimeout(adoptTimer); offStatus(); offLib(); offRename(); lib.here(null)
     clearTimeout(cursorTimer); provider.awareness.off('change', repeatCursor)
     provider.awareness.off('change', renderPeople); provider.awareness.off('change', drawCarets)

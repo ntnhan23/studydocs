@@ -653,21 +653,29 @@ impl Files {
     }
 
     // ---------------------------------------------------------------- chữ trong PDF
-    pub fn save_text(&mut self, hash: &str, pages: &[String]) -> io::Result<()> {
-        if !valid(hash) || pages.len() > 10_000 { return Err(io::ErrorKind::InvalidInput.into()) }
-        put(&self.root, &format!("{hash}.chu"), json!(pages).to_string().as_bytes())?;
-        self.pages.remove(hash);
-        Ok(())
+    pub fn indexed(&mut self, hash: String, pages: Pages) {
+        if self.pages.len() > 200 { self.pages.clear() }
+        self.pages.insert(hash, Some(pages));
     }
     pub fn pages(&mut self, hash: &str) -> Option<Pages> {
-        if !valid(hash) { return None }
+        if !self.has(hash) { return None }
         if self.pages.len() > 200 { self.pages.clear() } // đừng giữ mãi chữ của mọi cuốn sách
         let file = self.root.join(format!("{hash}.chu"));
         self.pages.entry(hash.into()).or_insert_with(|| {
             let all: Vec<String> = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-            Some(Arc::new(all.into_iter().map(|s| { let text = crate::library::tidy(&s); Page { plain: crate::library::plain(&text), text } }).collect()))
+            Some(index_pages(all))
         }).clone()
     }
+}
+
+fn index_pages(all: Vec<String>) -> Pages {
+    Arc::new(all.into_iter().map(|s| { let text = crate::library::tidy(&s); Page { plain: crate::library::plain(&text), text } }).collect())
+}
+/// Bỏ dấu và ghi ổ cứng ở luồng nền, không giữ khoá phòng trong lúc xử lý sách lớn.
+pub fn save_text(root: &Path, hash: &str, pages: Vec<String>) -> io::Result<Pages> {
+    if !valid(hash) || pages.len() > 10_000 { return Err(io::ErrorKind::InvalidInput.into()) }
+    put(root, &format!("{hash}.chu"), &serde_json::to_vec(&pages)?)?;
+    Ok(index_pages(pages))
 }
 
 /// Ghi chắc chắn xuống ổ cứng: file tạm, đồng bộ, rồi đổi tên
@@ -813,10 +821,26 @@ mod tests {
     }
 
     #[test]
+    fn pdf_text_survives_restart_but_requires_local_file() {
+        let data = dir();
+        let mut f = Files::new(&data);
+        let hash = store(&f.root(), b"%PDF-test").unwrap();
+        assert!(f.pages(&hash).is_none());
+        let pages = save_text(&f.root(), &hash, vec![String::new(), "Điện trường".into()]).unwrap();
+        f.indexed(hash.clone(), pages);
+        assert_eq!(f.pages(&hash).unwrap()[1].plain, "dien truong");
+        let mut reopened = Files::new(&data);
+        assert_eq!(reopened.pages(&hash).unwrap()[1].text, "Điện trường");
+        std::fs::remove_file(f.path(&hash).unwrap()).unwrap();
+        assert!(reopened.pages(&hash).is_none());
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
     fn only_clean_names_reach_the_disk() {
         let mut f = Files::new(&dir());
         for bad in ["../../x", "", "ABCDEF", &"g".repeat(64), &"A".repeat(64), &format!("../{}", "a".repeat(61))] {
-            assert!(f.path(bad).is_none() && f.want(bad, 5, true, true).is_err() && f.save_text(bad, &[]).is_err() && f.pages(bad).is_none());
+            assert!(f.path(bad).is_none() && f.want(bad, 5, true, true).is_err() && save_text(&f.root(), bad, vec![]).is_err() && f.pages(bad).is_none());
             assert!(f.asked(1, &json!({"f": bad, "a": [0]}), true).is_none());
         }
         let h = "a".repeat(64);

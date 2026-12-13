@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import * as Y from 'yjs'
 globalThis.location = { search: '', protocol: 'file:' }
 globalThis.document = { documentElement: { dataset: {} }, head: { appendChild: x => x }, createElement: () => ({}) }
-globalThis.matchMedia = () => ({ matches: false })
+globalThis.matchMedia = () => ({ matches: false, addEventListener () {} })
+globalThis.window = globalThis
+globalThis.addEventListener = document.addEventListener = () => {}
 const interval = globalThis.setInterval
 globalThis.setInterval = (...args) => interval(...args).unref()
 const { net, link, docDB } = await import('../src/client/net.js')
@@ -180,4 +182,19 @@ try {
   const result = await Promise.all(reads)
   for (const [i, blob] of result.entries()) assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), photos[i % 3])
 } finally { Date.now = clock }
+const { savePdfRefs, saveText } = await import('../src/client/files.js')
+const { webPdfHits } = await import('../src/client/pdfindex.js')
+const docs = [{ id: 'ly' }]
+const absent = '0'.repeat(64)
+await savePdfRefs('ly', [[absent, 'Đã xoá.pdf']])
+await saveText(absent, ['Điện trường'])
+assert.deepEqual(await webPdfHits(docs, 'dien truong'), [])
+await savePdfRefs('ly', [[hash, 'Bài đọc.pdf']])
+assert.deepEqual(await webPdfHits(docs, 'dien truong'), [])
+await saveText(hash, ['', 'Một điện trường đều'])
+const [[, hit]] = await webPdfHits(docs, 'DIEN truong')
+assert.equal(hit.page, 2)
+assert.deepEqual(hit.parts.filter(([, on]) => on).map(([s]) => s), ['điện', 'trường'])
+await savePdfRefs('ly', [])
+assert.deepEqual(await webPdfHits(docs, 'dien truong'), [])
 console.log('OK kho HTML, ghim khoá, quyền đọc, huỷ tải và tải nhiều ảnh')

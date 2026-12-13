@@ -8,8 +8,9 @@ import { Fragment, Slice } from '@tiptap/pm/model'
 import { prefs, t } from './prefs.js'
 import { $, esc, dialog, notice } from './util.js'
 import { icon } from './icons.js'
-import { MAX_FILE as MAX, validFile, hashOf, putFile, getFile, watchFile, stopFile, saveText, roughTime } from './files.js'
-import { readPdf, thumbOf, pagesText, openPdf } from './pdfview.js'
+import { MAX_FILE as MAX, validFile, hashOf, putFile, getFile, watchFile, stopFile, roughTime } from './files.js'
+import { readPdf, thumbOf, openPdf } from './pdfview.js'
+import { indexPdfs } from './pdfindex.js'
 
 const ASK = 1024 * 1024; const AUTO = 200 * 1024
 const PDF = 'application/pdf'
@@ -43,11 +44,7 @@ function busy (text) {
   busyCount++; busyBox ||= document.body.appendChild(Object.assign(document.createElement('div'), { className: 'file-busy', role: 'status' })); busyBox.textContent = text
   return () => { if (!--busyCount) { busyBox.remove(); busyBox = null } }
 }
-let reading = Promise.resolve() // đọc chữ lần lượt từng tệp, không làm nghẽn máy khi thả cả chục tệp
-const keepText = (hash, pages) => {
-  if (pages.partial || pages.more) return notice(t('Tìm trong tệp (Ctrl+F)'), t('Chỉ tìm được trong một phần văn bản.'))
-  if (pages.some(Boolean)) return saveText(hash, pages)
-} // bản quét không có chữ thì thôi
+let reading = Promise.resolve()
 
 /// Đính kèm các tệp vào trang. pos = chỗ thả (trống thì chèn ở con trỏ)
 export async function attachFiles (editor, files, pos = null) {
@@ -62,7 +59,7 @@ export async function attachFiles (editor, files, pos = null) {
   editor.on('transaction', follow)
   try {
     for (const f of await files) {
-      // Chỉ xếp hàng tệp gốc. Đọc xong chữ và đóng worker rồi mới mở tệp kế.
+      // Tạo ảnh thu nhỏ lần lượt. Chỉ mục chữ có hàng đợi riêng.
       reading = reading.then(() => { if (!editor.isDestroyed) return prepareFile(f, attrs => { if (!editor.isDestroyed) put(editor, attrs, where(), moved) }) })
         .catch(async (e) => { console.warn(e); await notice(t('Chưa đính kèm được'), `${f.name}: ${t(e.message)}`) })
       await reading
@@ -85,9 +82,6 @@ export async function prepareFile (f, insert) {
     if (pdf) { doc = await readPdf(f); attrs.pages = doc.pages; attrs.thumb = await thumbOf(doc.pdf) }
     Object.assign(attrs, await putFile(f, { durable: true })); attrs.file = attrs.hash; delete attrs.hash
     insert(attrs)
-    if (doc) {
-      try { await keepText(attrs.file, await pagesText(doc.pdf)) } catch (e) { console.warn('PDF', e) }
-    }
   } finally { done(); await doc?.stop() }
 }
 function put (editor, attrs, pos, moved) {
@@ -126,7 +120,6 @@ const tidy = (a) => ({ // thẻ PDF thì tên phải có đuôi .pdf: không đ�
   mime: MIME.test(a.mime) ? a.mime : '', pages: Math.max(0, Math.min(99999, Math.floor(+a.pages) || 0)), thumb: thumbnail(a.thumb)
 })
 const tried = new Set() // tệp nhỏ đã tự tải trong phiên này; người dùng bấm dừng thì không tự tải lại
-const texted = new Set()
 
 export const File = Node.create({
   name: 'file', group: 'block', atom: true, draggable: true, selectable: true,
@@ -179,6 +172,7 @@ function card (node, editor, getPos) {
       if (id !== generation) return
       if (s.size > 0 && s.size <= MAX && s.size !== a.size) { a.size = s.size; meta() }
       now = s; draw()
+      if (s.state === 'ready' && isPdf(a)) indexPdfs(a.file)
       if (s.state !== 'ready' && s.state !== 'run' && a.size < AUTO && !tried.has(a.file)) { tried.add(a.file); get(false) }
     })
   }
@@ -221,11 +215,7 @@ function card (node, editor, getPos) {
         if (blob.size > MAX || (blob.size !== size && hashOf(new Uint8Array(await blob.arrayBuffer())) !== file) || !await pdfHeader(blob)) throw new Error(t('Tệp PDF này hỏng hoặc không đúng dạng nên không đọc được.'))
         if (id !== generation) return
         openPdf({
-          blob, name, page: p, find: q, from: $('[data-act=open]', dom), onSave: () => saveAs(blob, name),
-          onText: async (pages) => {
-            if (texted.has(file)) return
-            try { await keepText(file, pages); texted.add(file) } catch (e) { console.warn('PDF', e) }
-          }
+          blob, name, page: p, find: q, from: $('[data-act=open]', dom), onSave: () => saveAs(blob, name)
         })
       } catch (e) { if (e.name !== 'AbortError' && id === generation) fail(t('Chưa mở được'), e) }
     },
