@@ -788,7 +788,7 @@ async fn boost(app: &App, p: &Peripheral) {
         let active = {
             let hub = app.hub();
             if hub.heavy() { last_heavy = Some(Instant::now()) }
-            last_heavy.max(hub.last_edit()).is_some_and(|at| at.elapsed() < Duration::from_secs(10))
+            last_heavy.is_some_and(|at| at.elapsed() < Duration::from_secs(10))
         };
         if active {
             if held.is_none() {
