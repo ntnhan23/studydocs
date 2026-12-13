@@ -183,6 +183,12 @@ class BleLink {
     if (this.events.length >= 32) this.events.shift()
     this.events.push('[' + (performance.now() / 1000).toFixed(1) + 's] ' + event)
   }
+  startJoining () {
+    clearTimeout(this.joinTimer)
+    this.joining = true
+    this.joinSlow = false
+    this.joinTimer = setTimeout(() => { this.joinSlow = true; this.emit() }, 10000)
+  }
   async connect (bus) {
     clearTimeout(this.retryTimer)
     if (this.bus) {
@@ -195,6 +201,8 @@ class BleLink {
     this.retryTimer = null
     this.full = null
     this.bus = bus
+    if (!this.roomId) this.startJoining()
+    this.emit()
     bus.onchunk = (c) => this.onChunk(c)
     bus.ondisconnect = () => { if (this.up) this.onDisconnect() }
     try { await this.open() } catch (e) {
@@ -204,6 +212,8 @@ class BleLink {
       clearTimeout(this.retryTimer)
       if (this.roomId) this.pickHost = true
       else this.bus = null
+      clearTimeout(this.joinTimer)
+      this.joining = false
       this.record('Bluetooth connection failed')
       this.emit()
       console.error(e)
@@ -243,6 +253,7 @@ class BleLink {
     if (!password.trim() || (this.connected && this.key)) return
     if (this.connected) { this.lostRoom(); this.locked = 'open' }
     this.password = password.trim(); this.requiresEncryption = true
+    if (this.joining) this.startJoining()
     this.prove(); this.emit()
   }
   prove () {
@@ -282,6 +293,8 @@ class BleLink {
   enter () {
     if (this.connected || (this.requiresEncryption && !this.key)) return
     this.connected = true
+    clearTimeout(this.joinTimer)
+    this.joining = this.joinSlow = false
     this.record('Joined room')
     if (this.roomId) this.sendCtrl({ t: 'heirq', joined: true })
     this.locked = ''
@@ -586,6 +599,8 @@ class BleLink {
       }
       this.record('Room full')
       this.full = m.limit
+      clearTimeout(this.joinTimer)
+      this.joining = false
       this.pickHost = this.wrongRoom = false
       this.locked = ''
       this.up = false
@@ -712,7 +727,7 @@ class BleSocket {
 }
 
 // ---------- API dùng chung cho giao diện ----------
-// status: { role: 'none'|'host'|'client', ble: 'off'|'starting'|'on'|'error', error, room, peers, connected, tx, rx, alive,
+// status: { role: 'none'|'host'|'client', ble: 'off'|'starting'|'on'|'error', error, room, peers, connected, joining, joinSlow, tx, rx, alive,
 //   speed: { up, down, ping } | null (số đo gần nhất, byte/giây và ms, nhìn từ máy này), measure: { state: 'run'|'error', pct, error } | null, chunk }
 const post = async (path, body) => {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
@@ -745,6 +760,7 @@ export const net = {
     }
     link.onChange(() => setStatus({
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
+      joining: link.joining, joinSlow: link.joinSlow,
       events: link.events, full: link.full, connections: Number(link.up), via: link.connected && link.via,
       fileError: link.fileError, total: link.total, depth: link.total && link.depth, pickHost: link.pickHost, wrongRoom: link.wrongRoom, connected: link.connected, room: link.hostName || link.bus?.name, tx: link.tx, rx: link.rx, locked: link.locked, lock: !!link.key
     }))

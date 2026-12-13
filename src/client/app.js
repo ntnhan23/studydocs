@@ -40,6 +40,10 @@ export function roomState (s) {
     if (s.locked === 'need') return { cls: '', short: t('cần mật khẩu'), text: t('Phòng của {name} có khoá. Nhập mật khẩu để vào.', { name: s.room || t('chủ phòng') }) }
     if (s.locked === 'wrong') return { cls: 'bad', short: t('sai mật khẩu'), text: t('Sai mật khẩu. Hỏi lại chủ phòng rồi nhập lần nữa.') }
     if (s.locked === 'open') return { cls: 'bad', short: t('phòng mất khoá'), text: t('Phòng này vừa nãy có mật khẩu, giờ thì không. Hỏi chủ phòng xem có đúng là họ mở lại không, rồi rời phòng và vào lại.') }
+    if (s.joining && !s.error) {
+      if (s.joinSlow) return { cls: 'bad', short: t('Chưa nối được'), text: t('Chưa nối được. Hãy lại gần chủ phòng và kiểm tra Bluetooth. App vẫn đang thử nối.') }
+      return { cls: '', short: t('Đang nối…'), text: t('Đang nối tới {name}…', { name: s.room || t('chủ phòng') }) }
+    }
     return { cls: 'bad', short: t('mất kết nối'), text: t(s.error || t('Mất Bluetooth với chủ phòng. Vẫn ghi được, app đang tự nối lại.')) }
   }
   return { cls: '', short: t('chưa vào phòng'), text: t('Chưa vào phòng nào') }
@@ -465,7 +469,7 @@ async function copyLog () {
   if (s.saveError || s.fileError || s.backupError) lines.push('save error')
   if (s.measure?.state === 'error') lines.push('speed test failed')
   if (s.locked === 'wrong') lines.push('authentication failed')
-  if (s.role === 'client' && !s.connected && !s.full) lines.push('disconnected')
+  if (s.role === 'client' && !s.connected && !s.full) lines.push(s.joining ? 'joining' : 'disconnected')
   const text = lines.join('\n')
   try { await navigator.clipboard.writeText(text) } catch {
     const box = document.createElement('textarea')

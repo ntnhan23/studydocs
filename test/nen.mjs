@@ -143,7 +143,7 @@ const deadlines = []
 let closed = 0
 const stuck = { ...bus, write: () => new Promise(() => {}), close () { closed++ } }
 globalThis.setTimeout = (fn, ms, ...args) => {
-  if (ms === 10000) { deadlines.push(fn); return }
+  if (ms === 10000) { deadlines.push(fn); return fn }
   return realTimeout(fn, ms, ...args)
 }
 try {
@@ -151,11 +151,17 @@ try {
   web.sendCtrl({ t: 'ping' })
   await web.connect({ ...stuck })
   closed = 0
-  deadlines.shift()(); await tick()
+  // Hẹn báo nối chậm cũng là 10 giây, độc lập với hạn ghi của từng lượt.
+  const writes = deadlines.filter(fn => fn !== web.joinTimer)
+  assert.equal(writes.length, 2)
+  assert.ok(web.joining && !web.joinSlow && deadlines.includes(web.joinTimer))
+  writes[0](); await tick()
   assert.ok(web.up && web.sending && closed === 0)
+  web.joinTimer(); await tick()
+  assert.ok(web.joinSlow && web.up && web.sending && closed === 0)
   let failure
   console.warn = (message, error) => { failure = error }
-  deadlines.shift()(); await tick()
+  writes[1](); await tick()
   assert.equal(failure?.name, 'TimeoutError')
   assert.ok(!web.up && !web.sending && web.retryTimer && closed === 1)
   clearTimeout(web.retryTimer)

@@ -112,7 +112,7 @@ pub struct App {
     pub bus: broadcast::Sender<Vec<u8>>,
     pub air: tokio::sync::Mutex<Instant>, // bus giả lập: lúc sóng rảnh trở lại
     pub adapter: tokio::sync::Mutex<Option<btleplug::platform::Adapter>>,
-    pub found: Mutex<HashMap<String, (ble::Spot, String)>>,
+    pub found: Mutex<HashMap<String, (ble::Spot, String, String)>>,
     pub probing: tokio::sync::Mutex<()>, // loại trừ giữa quét, dò phòng và bắt đầu nối
     pub using: Mutex<Option<String>>, // máy Bluetooth đang nối tới: đừng thăm dò nó
     pub sending: AtomicBool,

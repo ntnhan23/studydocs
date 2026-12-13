@@ -110,6 +110,7 @@ struct Link {
     sid: u16,
     up: bool,        // đã có đường sóng
     connected: bool, // chủ phòng đã cho vào
+    joining: Option<Instant>, // từ lúc chọn phòng tới khi được vào lần đầu, kể cả khi đổi đường nối
     pinned: bool,
     salt: Vec<u8>,
     keyed: Vec<u8>, // khoá đang giữ được tính từ muối nào
@@ -729,7 +730,11 @@ impl Hub {
         if self.crew.host.name.is_empty() { self.host_name.clone() } else { self.crew.host.name.clone() }
     }
     pub fn room_id(&self) -> &str { &self.crew.room }
-    pub fn expect_room(&mut self, room: String) { self.crew.room = room }
+    pub fn expect_room(&mut self, room: String, name: String) {
+        self.crew.room = room;
+        self.peer_name = Some(name);
+        self.link.joining = Some(Instant::now());
+    }
     pub fn stop_relay(&mut self) {
         self.advertising = false;
         for sid in self.sessions.keys().copied().collect::<Vec<_>>() { self.drop_session(sid) }
@@ -787,6 +792,7 @@ impl Hub {
             self.lost_room();
             self.link.locked = "open";
         }
+        if let Some(start) = &mut self.link.joining { *start = Instant::now() }
         self.link.password = password.trim().into();
         self.link.pinned = true;
         self.link.keyed.clear();
@@ -870,6 +876,7 @@ impl Hub {
         self.link.last_rx = Some(Instant::now());
         self.link.locked = "";
         self.link.entered = true;
+        self.link.joining = None;
         self.lock = self.link.out.key.as_ref().map(|(k, _)| (k.clone(), self.link.salt.clone()));
         self.out.key = self.lock.as_ref().map(|(k, _)| (k.clone(), lock::DOWN));
         (self.lost, self.told, self.next) = (None, false, None);
@@ -2187,6 +2194,7 @@ impl Hub {
         let p = |v: Option<(usize, usize)>| v.map(|(done, total)| json!({"done": done, "total": total}));
         let (measure, speed) = self.speed.status();
         let quiet = self.speed.busy(); // đang đo thì đừng báo là đang gửi ảnh
+        let joining = self.link.joining.filter(|_| self.full.is_none() && self.link.locked.is_empty() && self.error.is_none());
         json!({
             "role": match self.role { Role::None => "none", Role::Host => "host", Role::Client => "client" },
             "limit": self.limit, "maxPeople": MAX_PEOPLE, "minPeople": MIN_PEOPLE, "full": self.full,
@@ -2196,6 +2204,7 @@ impl Hub {
             "total": self.population(), "depth": self.path.len(), "direct": self.members().count(),
             "node": self.me.id, "parent": self.path.last(), "host": self.room_name(), "relay": self.advertising,
             "connected": self.link.connected, "locked": self.link.locked, "lock": self.out.key.is_some() || self.link.out.key.is_some(),
+            "joining": joining.is_some(), "joinSlow": joining.is_some_and(|start| start.elapsed() >= Duration::from_secs(10)),
             "moved": (self.moved.n > 0).then(|| json!({"n": self.moved.n, "from": self.moved.from, "to": self.moved.to, "how": self.moved.how})),
             "tx": p(self.link.out.progress.or(self.out.progress).filter(|_| !quiet)),
             "rx": p(self.inbox.progress().filter(|_| !quiet)),
@@ -2298,6 +2307,25 @@ mod tests {
     fn join(h: &mut Hub) {
         h.set_role(Role::Client, "starting");
         h.link_up(Some(247));
+    }
+
+    #[test]
+    fn joining_survives_retry_but_not_admission() {
+        let mut a = hub("A");
+        a.set_role(Role::Client, "starting");
+        a.expect_room(String::new(), "B".into());
+        assert_eq!(a.status()["joining"], true);
+        assert_eq!(a.status()["joinSlow"], false);
+        a.link_up(Some(247));
+        a.link_down();
+        a.link.joining = Some(Instant::now() - Duration::from_secs(11));
+        a.link_up(Some(247));
+        assert_eq!(a.status()["joinSlow"], true);
+        a.enter();
+        assert_eq!(a.status()["joining"], false);
+        a.link_down();
+        assert_eq!(a.status()["joining"], false);
+        assert_eq!(a.status()["connected"], false);
     }
 
     #[test]

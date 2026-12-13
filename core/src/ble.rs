@@ -609,7 +609,7 @@ pub async fn scan(app: &App) -> Res<Vec<Value>> {
     let mut found = std::collections::HashMap::new();
     let mut out = vec![];
     if let Some(url) = &app.cfg.bus {
-        found.insert("bus".into(), (Spot::Bus(url.clone()), String::new()));
+        found.insert("bus".into(), (Spot::Bus(url.clone()), String::new(), "bus giả lập".into()));
         out.push(json!({"id":"bus","name":"bus giả lập"}));
     } else {
         let mut rooms = std::collections::HashSet::new();
@@ -617,7 +617,7 @@ pub async fn scan(app: &App) -> Res<Vec<Value>> {
             if (!hit.free && !hit.full) || !rooms.insert(hit.room.clone()) { continue }
             let id = match &hit.spot { Spot::Ble(p) => p.id().to_string(), Spot::Bus(u) => u.clone() };
             out.push(json!({"id":id,"name":hit.name}));
-            found.insert(id, (hit.spot, hit.room));
+            found.insert(id, (hit.spot, hit.room, hit.name));
         }
     }
     *app.found.lock().unwrap() = found;
@@ -744,9 +744,15 @@ async fn ble_once(app: &App, p: &Peripheral, stop: &mut Stop, ready: &mut Option
         Ok(Ok(v)) => v,
         e => {
             let _ = timeout(Duration::from_secs(3), p.disconnect()).await;
+            // Mất dấu máy hoặc chưa thấy dịch vụ khi quét lại không có nghĩa là card từ chối.
+            use btleplug::Error::{DeviceNotFound, NoSuchCharacteristic, NotConnected, TimedOut};
             return Err(match e {
+                Ok(Err(e @ (DeviceNotFound | NoSuchCharacteristic | NotConnected | TimedOut(_)))) => {
+                    crate::log!("Chưa nối được Bluetooth: {e}");
+                    "Chủ phòng không trả lời. Lại gần hơn rồi thử lại.".into()
+                }
                 Ok(Err(e)) => card_error(e),
-                _ => card_error("timeout (20s)"),
+                _ => "Chủ phòng không trả lời. Lại gần hơn rồi thử lại.".into(),
             });
         }
     };
@@ -948,9 +954,9 @@ pub async fn become_host(app: &Arc<App>, password: &str, limit: Option<usize>) {
 pub async fn become_client(app: &Arc<App>, id: String) -> Res<()> {
     let choice = match app.found.lock().unwrap().get(&id).cloned() {
         Some(pair) => Some(pair),
-        None => app.cfg.bus.clone().map(|url| (Spot::Bus(url), String::new())),
+        None => app.cfg.bus.clone().map(|url| (Spot::Bus(url), String::new(), "bus giả lập".into())),
     };
-    let Some((spot, room)) = choice else { return Err("Không còn thấy phòng này. Bấm \"Vào phòng\" để tìm lại.".into()) };
+    let Some((spot, room, name)) = choice else { return Err("Không còn thấy phòng này. Bấm \"Vào phòng\" để tìm lại.".into()) };
     let turn = Uuid::new_v4();
     let (ok_tx, ok_rx) = oneshot::channel();
     {
@@ -960,7 +966,7 @@ pub async fn become_client(app: &Arc<App>, id: String) -> Res<()> {
             let mut h = app.hub();
             h.can_host = app.cfg.can_host() && h.relay;
             h.set_role(Role::Client, "starting");
-            h.expect_room(room);
+            h.expect_room(room, name);
         }
         let (tx, rx) = watch::channel(false);
         *slot = Some((tx, tokio::spawn(stay(app.clone(), Next::Follow(Some(spot)), rx, Some(ok_tx))), turn));

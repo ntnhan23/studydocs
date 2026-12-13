@@ -39,7 +39,8 @@ await shot(b, '1c-phong-hoc'); await b.click('.brand'); await until(b, () => doc
 await b.evaluate((h) => { location.hash = h }, hash); await b.waitForSelector('.prose')
 await until(b, () => document.querySelector('.prose').textContent.includes('Đường Bluetooth chậm') && document.querySelector('#title').value === 'Ôn tập chương 3', null, 'B thấy chữ và tên tài liệu của A')
 await b.click('.prose'); await b.keyboard.press('Control+End'); await b.keyboard.type('Bình gõ ở đây')
-await until(a, () => document.querySelector('.prose').textContent.includes('Bình gõ ở đây'), null, 'A thấy chữ của B')
+// textContent còn chứa nhãn tên ngay giữa câu, kể cả khi CSS ẩn con trỏ.
+await until(a, () => editor.getText().includes('Bình gõ ở đây'), null, 'A thấy chữ của B')
 await until(a, () => document.querySelectorAll('#people .avatar').length === 2 && document.querySelector('.collaboration-carets__label')?.textContent === 'Trần Bình', null, 'A thấy con trỏ và tên của B')
 
 // Hai lựa chọn độc lập, chỉ tác động tới phần hiển thị.
@@ -84,19 +85,29 @@ assert.match(warnings[1], /Mất Bluetooth/)
 await a.waitForSelector('#status', { state: 'hidden' })
 ok('tắt trạng thái vẫn báo lỗi lưu và mất kết nối')
 await b.keyboard.type('!')
-await until(a, () => document.querySelector('.prose').textContent.includes('ở đây!'), null, 'vẫn đồng bộ khi ẩn cả hai')
+await until(a, () => editor.getText().endsWith('ở đây!'), null, 'vẫn đồng bộ khi ẩn cả hai')
 await b.keyboard.press('Backspace')
-await until(a, () => !document.querySelector('.prose').textContent.includes('ở đây!'), null, 'vẫn nhận thao tác xoá')
+await until(a, () => editor.getText().endsWith('ở đây'), null, 'vẫn nhận thao tác xoá')
 await togglePage('status')
 assert.ok(await a.isVisible('#status') && !await a.isVisible('#people'))
 await togglePage('avatars')
 await a.waitForSelector('#people .avatar')
 await a.waitForSelector('.collaboration-carets__label')
 // bật/tắt con trỏ: từng người, rồi tất cả
-const seen = () => a.evaluate(() => getComputedStyle(document.querySelector('.collaboration-carets__caret')).display !== 'none')
+// Chữ và vị trí con trỏ đến riêng. Chờ đúng phần tử của Bình kể cả khi CSS đang ẩn nó.
+const seen = async (suffix = '') => {
+  const display = await a.waitForFunction(suffix => {
+    const caret = document.querySelector('.collaboration-carets__caret[data-user="Trần Bình"]')
+    if (!caret || (suffix && !caret.previousSibling?.textContent.endsWith(suffix))) return false
+    return getComputedStyle(caret).display
+  }, suffix, { timeout: 30000 })
+  return (await display.jsonValue()) !== 'none'
+}
 assert.equal(await seen(), true)
 await a.click('#carets'); await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), false); await shot(a, '1b-con-tro')
-await b.keyboard.type('!'); await until(a, () => document.querySelector('.prose').textContent.includes('ở đây!'), null, 'ẩn con trỏ của B vẫn thấy chữ của B'); assert.equal(await seen(), false)
+await b.keyboard.type('!')
+await until(a, () => editor.getText().endsWith('ở đây!'), null, 'ẩn con trỏ của B vẫn thấy chữ của B')
+assert.equal(await seen('!'), false)
 await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), true)
 await a.click('.switch:has([data-k=all])'); assert.equal(await seen(), false); assert.equal(await a.isDisabled('[data-k="0"]'), true)
 assert.equal(await a.evaluate(() => JSON.parse(localStorage['studydocs-carets']).on), false)

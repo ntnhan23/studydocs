@@ -258,6 +258,20 @@ export function renderEditor (docId, view, sendPage) {
   $('#people').onclick = (e) => { if (e.target.closest('[data-me]')) rename() }
   provider.awareness.on('change', renderPeople); renderPeople()
 
+  // Gói vị trí cuối có thể rơi dù chữ đã được đồng bộ lại. Gửi nhắc một lần
+  // khi ngừng gõ, kể cả khi vừa rời vùng soạn thảo (cursor = null).
+  let cursorTimer
+  const repeatCursor = (_, origin) => {
+    if (origin !== 'local') return
+    clearTimeout(cursorTimer)
+    cursorTimer = setTimeout(() => {
+      const state = provider.awareness.getLocalState()
+      // Cùng trạng thái chỉ tăng đồng hồ và phát update, không lặp lại change.
+      if (state && 'cursor' in state) provider.awareness.setLocalState(state)
+    }, 1000)
+  }
+  provider.awareness.on('change', repeatCursor)
+
   // ----- Bật/tắt con trỏ của người khác -----
   const readersHere = () => [...new Map([...provider.awareness.getStates()].filter(([id, s]) => s.user && id !== ydoc.clientID).map(([, s]) => [s.user.name || '', { name: s.user.name || '', color: s.user.color }])).values()]
   const drawCarets = () => {
@@ -586,6 +600,7 @@ export function renderEditor (docId, view, sendPage) {
     sizing.disconnect()
     delete window.flushEditor
     closeBoard?.(); ac.abort(); clearTimeout(outlineTimer); clearTimeout(adoptTimer); offStatus(); offLib(); offRename(); lib.here(null)
+    clearTimeout(cursorTimer); provider.awareness.off('change', repeatCursor)
     provider.awareness.off('change', renderPeople); provider.awareness.off('change', drawCarets)
     editor.destroy(); provider.destroy(); local?.destroy(); ydoc.destroy()
   }

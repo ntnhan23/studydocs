@@ -20,7 +20,10 @@ room_test 4580 --host --debug-bus --max-people 3
 for i in 4581 4582 4583; do room_test "$i" --bus ws://127.0.0.1:4580/busdebug; done
 room_test 4584 --host --debug-bus --bus-refuse
 room_test 4585 --bus ws://127.0.0.1:4584/busdebug
+room_test 4586 --host --debug-bus --peers ws://127.0.0.1:4587/busdebug
+room_test 4587 --bus ws://127.0.0.1:4586/busdebug --bus-delay 4000
 sleep 2
+node test/dang-noi.mjs || fail=1
 node test/gioi-han.mjs || fail=1
 kill "${pids[@]}"; sleep 1
 run "sóng tốt" P=4350
