@@ -32,7 +32,7 @@ try {
   await p.evaluate(() => { location.hash = '#/' })
   await wait('#pill', 'Đang nối…')
   await p.evaluate(() => { location.hash = '#/d/thu-noi' })
-  await wait('#status', connecting)
+  await p.locator('#status').filter({ hasText: connecting }).waitFor({ state: 'attached', timeout: 9000 })
   await p.evaluate(() => { location.hash = '#/room' })
   await p.waitForSelector('#room.ok', { timeout: 10000 })
   assert.equal(await p.evaluate(() => {

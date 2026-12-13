@@ -50,7 +50,7 @@ try {
   await room(web, 'This room is full (3/3). Ask someone to leave or open another room.')
   for (const p of [a, b]) {
     await p.evaluate(() => { location.hash = '#/d/thu-tran' })
-    await p.waitForSelector('#status.ok')
+    await p.waitForSelector('#status.ok', { state: 'attached' })
   }
   for (const [from, to, word] of [[a, b, 'alpha'], [b, a, 'beta']]) {
     await from.click('.prose'); await from.keyboard.type(word)

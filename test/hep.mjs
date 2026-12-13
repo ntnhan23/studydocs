@@ -84,7 +84,7 @@ async function run (width, theme, lang) {
   await p.keyboard.press('Escape')
   await p.click('#new')
   await p.waitForSelector('.prose')
-  await p.waitForSelector('#status.ok')
+  await p.waitForSelector('#status.ok', { state: 'attached' })
   await p.fill('#title', 'Điện trường và từ trường')
   await p.keyboard.press('Enter')
   await p.keyboard.type('Bài tập chương 3')

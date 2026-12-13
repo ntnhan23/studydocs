@@ -347,8 +347,9 @@ export const prefs = {
   showCaret (name, on) { this.carets.off = this.carets.off.filter((n) => n !== name); if (!on) this.carets.off.push(name); this.saveCarets() },
   saveCarets () { write('studydocs-carets', JSON.stringify(this.carets)); applyCarets() },
   // viên trạng thái Bluetooth trên thanh trên, bật/tắt ở trang Phòng học
-  status: read('studydocs-status') !== 'off',
-  avatars: read('studydocs-avatars') !== 'off',
+  // Mặc định ẩn dòng trạng thái lưu và hình đại diện; lỗi lưu hay mất kết nối vẫn hiện.
+  status: read('studydocs-status') === 'on',
+  avatars: read('studydocs-avatars') === 'on',
   showOnPage (key, on) { this[key] = on; write('studydocs-' + key, on ? 'on' : 'off'); apply() },
   relay: read('studydocs-relay') !== 'off',
   children: Math.max(1, Math.min(23, parseInt(read('studydocs-children'), 10) || 3)),

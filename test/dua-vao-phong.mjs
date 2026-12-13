@@ -44,7 +44,7 @@ try {
     buffer: Buffer.from('---\nsubject: "' + subject + '"\ntags: [thi]\n---\nNội dung ' + i + ' **đậm** $x^2$')
   })))
   await b.click('.doc a:has-text("' + titles[0] + '")')
-  await b.waitForSelector('#status.ok')
+  await b.waitForSelector('#status.ok', { state: 'attached' })
   await b.evaluate(([png, pdf]) => {
     const dataTransfer = new DataTransfer()
     for (const [base64, name, type] of [[png, 'hinh.png', 'image/png'], [pdf, 'bai.pdf', 'application/pdf']]) {
@@ -96,7 +96,7 @@ try {
   await a.waitForFunction(() => editor.getText().includes('Bài thả vào'))
   const second = (await docs(B)).find(d => d.local && d.title === titles[1])
   await b.evaluate(id => { location.hash = '#/d/' + id }, second.id)
-  await b.waitForSelector('#status.ok')
+  await b.waitForSelector('#status.ok', { state: 'attached' })
   await b.click('[data-menu=file]')
   await b.click('.dd-item:has-text("Đưa vào phòng")')
   await until(async () => (await docs(A)).some(d => d.title === titles[1] + ' (2)'))

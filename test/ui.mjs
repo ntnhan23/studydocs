@@ -51,12 +51,14 @@ const togglePage = async id => {
   await a.click(`dialog[open] label:has(#${id}-switch)`)
   await a.keyboard.press('Escape')
 }
-await a.waitForSelector('#status.ok')
-assert.ok(await a.isVisible('#people'))
+await a.waitForSelector('#status.ok', { state: 'attached' })
+assert.ok(!await a.isVisible('#status') && !await a.isVisible('#people'), 'mặc định ẩn trạng thái và hình đại diện')
 await togglePage('status')
-assert.ok(!await a.isVisible('#status') && await a.isVisible('#people'))
+assert.ok(await a.isVisible('#status') && !await a.isVisible('#people'))
 await togglePage('avatars')
-assert.ok(!await a.isVisible('#people'))
+assert.ok(await a.isVisible('#people'))
+await togglePage('status'); await togglePage('avatars')
+assert.ok(!await a.isVisible('#status') && !await a.isVisible('#people'))
 await a.addInitScript(() => {
   window.WebSocket = class extends WebSocket {
     constructor (...args) {

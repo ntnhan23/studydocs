@@ -84,10 +84,10 @@ const paste = (p) => p.evaluate(async () => {
 
 try {
   const a = await open(A, 'An'); const b = await open(B, 'Bình')
-  await a.click('#new'); await a.waitForSelector('.prose'); await a.waitForSelector('#status.ok')
+  await a.click('#new'); await a.waitForSelector('.prose'); await a.waitForSelector('#status.ok', { state: 'attached' })
   const title = 'Đo độ trễ ' + Date.now()
   await a.fill('#title', title); await a.keyboard.press('Enter')
-  await b.click(`.doc a:has-text("${title}")`); await b.waitForSelector('.prose'); await b.waitForSelector('#status.ok')
+  await b.click(`.doc a:has-text("${title}")`); await b.waitForSelector('.prose'); await b.waitForSelector('#status.ok', { state: 'attached' })
   await watch(b); ok('hai máy cùng mở trang mới')
   await measure(a, b, 'a', 'A → B khi rảnh')
 

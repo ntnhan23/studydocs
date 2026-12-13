@@ -28,7 +28,7 @@ async function open (url, name) {
 try {
   const a = await open(A, 'An'); const b = await open(B, 'Bình')
   const title = 'Quang học ' + hash.slice(0, 8)
-  await a.click('#new'); await a.waitForSelector('#status.ok'); await a.fill('#title', title); await a.keyboard.press('Enter')
+  await a.click('#new'); await a.waitForSelector('#status.ok', { state: 'attached' }); await a.fill('#title', title); await a.keyboard.press('Enter')
   // Cho Playwright bật bắt hộp chọn tệp trước khi Enter mở nó ngay trong keydown.
   const [chooser] = await Promise.all([a.waitForEvent('filechooser'), (async () => {
     await a.keyboard.type('/tep pdf')

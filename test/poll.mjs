@@ -30,7 +30,7 @@ async function fillPoll (p, question, anonymous) {
 try {
   const a = await open(A, 'An'); const b = await open(B, 'Bình')
   const title = 'Lịch học ' + Date.now()
-  await a.click('#new'); await a.waitForSelector('#status.ok'); await a.fill('#title', title); await a.keyboard.press('Enter')
+  await a.click('#new'); await a.waitForSelector('#status.ok', { state: 'attached' }); await a.fill('#title', title); await a.keyboard.press('Enter')
   await a.keyboard.type('/binh chon')
   await a.waitForSelector('.suggest [aria-selected=true]:has-text("Bình chọn")')
   await a.keyboard.press('Enter'); await fillPoll(a, 'Học lúc nào?', false)

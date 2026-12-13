@@ -25,7 +25,7 @@ try {
   const b = await open(B, 'Bình')
   const title = 'Trang khoá ' + Date.now()
   await a.click('#new')
-  await a.waitForSelector('#status.ok')
+  await a.waitForSelector('#status.ok', { state: 'attached' })
   await a.fill('#title', title)
   await a.keyboard.press('Enter')
   await a.keyboard.type('abc')
@@ -55,7 +55,7 @@ try {
   // Người tạo là khách, vẫn có nút sau khi mở lại.
   await b.click('nav a[href="#/all"]')
   await b.click('#new')
-  await b.waitForSelector('#status.ok')
+  await b.waitForSelector('#status.ok', { state: 'attached' })
   await b.fill('#title', title + ' B')
   await b.waitForSelector('#page-lock')
   await b.reload()
