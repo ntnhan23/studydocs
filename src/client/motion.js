@@ -41,11 +41,11 @@ function ghost (node, r, frames, opt) {
 
 /// Mở vở: khối bìa và nội dung trượt nhẹ lên rồi hiện dần. from = { r, node }
 export function openBook (from, cover) {
-  play(cover, [{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 200 })
+  play(cover, [{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 180 })
 }
 /// Mở trang: tờ giấy soạn thảo trượt nhẹ lên rồi hiện dần
 export function openSheet (from, paper) {
-  play(paper, [{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 200 })
+  play(paper, [{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 180 })
 }
 
 /// Thay ruột của `el` bằng `html`: mục cũ trượt tới chỗ mới, mục mới bật vào, mục bị bỏ thu nhỏ rồi biến mất, số đổi thì lăn
