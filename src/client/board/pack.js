@@ -36,6 +36,12 @@ globalThis.StudyBoard = {
           resolve({
             api,
             deleted: (el) => newElementWith(el, { isDeleted: true }),
+            strokeWidth: (strokeWidth, selected) => api.updateScene({
+              appState: { currentItemStrokeWidth: strokeWidth },
+              elements: selected.size ? api.getSceneElementsIncludingDeleted().map(el =>
+                selected.has(el.id) ? newElementWith(el, { strokeWidth }) : el) : undefined,
+              captureUpdate: selected.size ? CaptureUpdateAction.IMMEDIATELY : CaptureUpdateAction.EVENTUALLY
+            }),
             edit: (elements) => api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY }),
             set: (elements) => api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER }),
             people: (map) => api.updateScene({ collaborators: map }),
