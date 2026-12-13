@@ -63,13 +63,13 @@ export async function attachFiles (editor, files, pos = null) {
   try {
     for (const f of await files) {
       // Chỉ xếp hàng tệp gốc. Đọc xong chữ và đóng worker rồi mới mở tệp kế.
-      reading = reading.then(() => { if (!editor.isDestroyed) return attach(editor, f, where, moved) })
+      reading = reading.then(() => { if (!editor.isDestroyed) return attach(editor, f, attrs => put(editor, attrs, where(), moved)) })
         .catch(async (e) => { console.warn(e); await notice(t('Chưa đính kèm được'), `${f.name}: ${t(e.message)}`) })
       await reading
     }
   } finally { editor.off('transaction', follow) }
 }
-async function attach (editor, f, where, moved) {
+async function attach (editor, f, insert) {
   const name = cleanName(f.name.normalize('NFC'))
   if (!f.size) throw new Error(t('Tệp trống, không có gì để đính kèm.'))
   if (f.size > MAX) throw new Error(t('Tệp nặng {size}, quá mức 64 MB.', { size: sizeText(f.size) }))
@@ -85,7 +85,7 @@ async function attach (editor, f, where, moved) {
     if (pdf) { doc = await readPdf(f); attrs.pages = doc.pages; attrs.thumb = await thumbOf(doc.pdf) }
     Object.assign(attrs, await putFile(f, { durable: true })); attrs.file = attrs.hash; delete attrs.hash
     if (editor.isDestroyed) return
-    put(editor, attrs, where(), moved)
+    insert(attrs)
     if (doc) {
       try { await keepText(attrs.file, await pagesText(doc.pdf)) } catch (e) { console.warn('PDF', e) }
     }
@@ -135,7 +135,7 @@ export const File = Node.create({
   parseHTML () { return [{ tag: 'div[data-type=file]' }] },
   renderHTML ({ node, HTMLAttributes }) { return ['div', { ...HTMLAttributes, 'data-type': 'file' }, fileLine(node.attrs)] },
   renderText ({ node }) { return fileLine(node.attrs) },
-  addNodeView () { return ({ node }) => card(node) },
+  addNodeView () { return ({ node, editor, getPos }) => card(node, editor, getPos) },
   addProseMirrorPlugins () {
     const take = (get) => (view, e) => {
       const dt = get(e); const files = others(dt); if (!files.length || dt.getData('text/html')) return false
@@ -146,10 +146,11 @@ export const File = Node.create({
   }
 })
 
-function card (node) {
+function card (node, editor, getPos) {
   let generation = 0; let a = tidy(node.attrs); let now = null; let shown = ''; let page = 1; let find = ''; let off = () => {}
   const dom = document.createElement('div'); dom.className = 'file-block'; dom.contentEditable = 'false'
   const B = (act, ic, label, cls = '') => `<button type="button" class="btn ${cls}" data-act="${act}">${icon(ic, 17)} ${label}</button>`
+  const edit = () => B('replace', 'clip', t('Thay tệp')) + B('delete', 'trash', t('Xoá'))
   const meta = () => {
     dom.dataset.file = a.file; dom.classList.toggle('plain-file', !isPdf(a))
     dom.innerHTML = `<button type="button" class="file-pic" data-act="main" tabindex="-1" aria-hidden="true">${a.thumb ? `<img src="${a.thumb}" alt="" draggable="false">` : icon(isPdf(a) ? 'doc' : 'clip', 34)}</button>
@@ -160,20 +161,21 @@ function card (node) {
   const draw = () => {
     const s = now; if (!s) return
     const have = Math.min(a.size, s.have || 0); const usb = B('usb', 'clip', t('Lấy từ USB'))
-    const [key, text, acts] = s.state === 'ready' ? ['ready', '', (isPdf(a) ? B('open', 'doc', t('Mở'), 'primary') : '') + B('save', 'download', t('Lưu ra máy'))]
+    const [key, text, acts] = s.bad ? ['broken', t('Tệp bị lỗi'), B('get', 'download', t('Thử tải lại')) + usb]
+      : s.state === 'ready' ? ['ready', '', (isPdf(a) ? B('open', 'doc', t('Mở'), 'primary') : '') + B('save', 'download', t('Lưu ra máy'))]
       : s.state === 'run' ? ['run', t('Đã tải {have} trong {size}.', { have: sizeText(have), size: sizeText(a.size) }) + ' ' + (s.eta == null ? t('Đang đo tốc độ...') : t('Còn khoảng {time}.', { time: timeText(s.eta) })), B('stop', 'close', t('Dừng'))]
         : s.state === 'wait' ? ['wait', t('Đang chờ một máy có tệp này gửi sang.'), B('stop', 'close', t('Dừng')) + usb]
           : have ? ['part', t('Tạm dừng ở {have} trong {size}.', { have: sizeText(have), size: sizeText(a.size) }) + ' ' + guess(a.size - have), B('get', 'download', t('Tiếp tục'), 'primary') + usb]
             : ['none', t('Chưa có trên máy này.') + ' ' + guess(a.size), B('get', 'download', t('Tải'), 'primary') + usb]
     $('.file-state', dom).textContent = text
     const bar = $('progress', dom); bar.hidden = key === 'ready' || key === 'none'; bar.value = a.size ? have / a.size * 100 : 0
-    if (shown !== key) { const focus = dom.contains(document.activeElement) && document.activeElement.closest('.file-acts'); shown = key; dom.dataset.state = key; $('.file-acts', dom).innerHTML = acts; if (focus) $('.file-acts button', dom)?.focus() }
+    if (shown !== key) { const focus = dom.contains(document.activeElement) && document.activeElement.closest('.file-acts'); shown = key; dom.dataset.state = key; $('.file-acts', dom).innerHTML = acts + (key === 'ready' ? '' : edit()); if (focus) $('.file-acts button', dom)?.focus() }
   }
   let request = new AbortController()
   const cancel = () => { request.abort(); request = new AbortController() }
   const watch = () => {
     cancel()
-    const id = ++generation; off(); now = null; page = 1; find = ''; delete dom.dataset.state; meta(); if (!a.file || !a.size) { $('.file-state', dom).textContent = t('Thẻ tệp này bị hỏng.'); return }
+    const id = ++generation; off(); now = null; page = 1; find = ''; delete dom.dataset.state; meta(); if (!a.file || !a.size) { $('.file-state', dom).textContent = t('Thẻ tệp này bị hỏng.'); $('.file-acts', dom).innerHTML = edit(); return }
     off = watchFile(a.file, a.size, (s) => {
       if (id !== generation) return
       if (s.size > 0 && s.size <= MAX && s.size !== a.size) { a.size = s.size; meta() }
@@ -184,11 +186,32 @@ function card (node) {
   const get = async (hurry) => {
     const id = generation
     cancel()
-    try { await getFile(a.file, a.size, { now: hurry, limit: hurry ? MAX : AUTO - 1, signal: request.signal }) } catch (e) { if (e.name !== 'AbortError' && id === generation) fail(t('Chưa tải được'), e) }
+    try {
+      await getFile(a.file, a.size, { now: hurry, limit: hurry ? MAX : AUTO - 1, signal: request.signal })
+    } catch (e) {
+      if (e.name === 'AbortError' || id !== generation) return
+      console.warn('file', e)
+      now = { ...now, bad: true }; draw()
+    }
   }
   const fail = (title, e) => { console.warn(e); return notice(title, t(e?.message || t('Thử lại sau.'))) }
   const save = async () => { const { file, size, name } = a; try { saveAs(await getFile(file, size, { signal: request.signal }), name) } catch (e) { if (e.name !== 'AbortError') fail(t('Chưa lưu được'), e) } }
   const acts = {
+    delete () {
+      const pos = getPos()
+      if (pos !== undefined) editor.chain().focus().deleteRange({ from: pos, to: pos + 1 }).run()
+    },
+    async replace () {
+      const id = generation; const [f] = await pick()
+      if (!f || id !== generation) return
+      try {
+        await attach(editor, f, attrs => {
+          if (id !== generation) return
+          const pos = getPos()
+          if (pos !== undefined) editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, null, attrs))
+        })
+      } catch (e) { fail(t('Chưa đính kèm được'), e) }
+    },
     get: () => get(true), stop: () => { cancel(); tried.add(a.file); stopFile(a.file).catch((e) => fail(t('Chưa dừng được'), e)) }, save,
     async open () {
       const { file, size, name } = a; const id = generation

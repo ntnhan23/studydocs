@@ -72,6 +72,18 @@ Mở file `StudyDocs.html` bằng Chrome hoặc Edge, vào **Phòng học** rồ
 - **Nên đặt mật khẩu khi tạo phòng,** từ 8 ký tự trở lên và đừng dùng thứ dễ đoán. Khi có mật khẩu, dữ liệu trên sóng được mã hoá. Bỏ trống thì ai ở gần và có app đều vào phòng được, xem, sửa và xoá được mọi tài liệu trong danh sách của chủ phòng. Đừng ghi mật khẩu hay chuyện riêng tư.
 - Một số card Bluetooth cũ vào phòng được nhưng không làm chủ phòng được. App sẽ báo, lúc đó để máy khác tạo phòng.
 
+- Cả nhóm dùng chung khoá nên thành viên có thể giả làm chủ phòng. Người ghi lại tín hiệu có thể dò mật khẩu yếu khi không có mạng. Hãy dùng mật khẩu dài, khó đoán.
+- Phòng có mật khẩu chưa chống phát lại. Máy nhận có thể chấp nhận lại gói xác thực hoặc lệnh cũ, kể cả từ phiên trước.
+- Ai biết mã băm của tệp có thể xin tệp đó. Ảnh nhúng trực tiếp trong tài liệu chưa được tính vào giới hạn dung lượng đĩa.
+- Chưa thử Bluetooth thật giữa hai máy. Chưa chạy thử trên macOS và Linux.
+
+### Known limitations
+
+- The group shares a key, so a member can impersonate the host. Anyone who records the signal can try to guess a weak password offline. Use a long, hard-to-guess password.
+- Password-protected rooms lack replay protection. A device may accept old authentication messages or commands again, even from a previous session.
+- Anyone who knows a file’s hash can request it. Images embedded directly in documents do not count toward the disk quota yet.
+- Bluetooth between two real computers remains untested. The app has not been run on macOS or Linux.
+
 ## Tài liệu nằm ở đâu
 
 Trong thư mục `StudyDocs` ở thư mục cá nhân, ví dụ `C:\Users\<tên bạn>\StudyDocs`. Mỗi tài liệu là một file `.ydoc`. Thư mục con `.app` giữ nhật ký chạy (`studydocs.log`) và cài đặt của cửa sổ. Muốn giữ bản dự phòng thì chép cả thư mục.

@@ -28,8 +28,12 @@ try {
   const a = await open(A, 'An'); const b = await open(B, 'Bình')
   const title = 'Quang học ' + hash.slice(0, 8)
   await a.click('#new'); await a.waitForSelector('#status.ok'); await a.fill('#title', title); await a.keyboard.press('Enter')
-  await a.keyboard.type('/tep pdf'); await a.waitForSelector('.suggest .dd-item')
-  const [chooser] = await Promise.all([a.waitForEvent('filechooser'), a.keyboard.press('Enter')])
+  // Cho Playwright bật bắt hộp chọn tệp trước khi Enter mở nó ngay trong keydown.
+  const [chooser] = await Promise.all([a.waitForEvent('filechooser'), (async () => {
+    await a.keyboard.type('/tep pdf')
+    await a.waitForSelector('.suggest .dd-item[aria-selected=true]:has-text("Tệp PDF")')
+    await a.keyboard.press('Enter')
+  })()])
   await chooser.setFiles({ name: 'Quang hoc.pdf', mimeType: 'application/pdf', buffer })
   await a.waitForSelector(card + '[data-state=ready]')
   await b.click(`.doc a:has-text("${title}")`); await b.waitForSelector(card + '[data-state=none]')

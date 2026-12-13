@@ -127,10 +127,69 @@ try {
   await until(a, () => [...document.querySelectorAll('.img-wait button')].some((x) => !x.hidden), null, 'ảnh không ai có: hiện nút Tải lại'); await shot(a, '2-khong-co')
   await a.click('[data-menu=file]'); await a.click('.dd-item:has-text("HTML")'); await a.waitForSelector('dialog:has-text("1 ảnh chưa tải xong")'); await shot(a, '3-hoi-xuat'); const [d] = await Promise.all([a.waitForEvent('download'), a.click('dialog .btn.primary')]); const part = fs.readFileSync(await d.path(), 'utf8'); assert.ok(part.includes(b64) && part.includes(pic.thumb) && part.includes('chưa tải xong ảnh thật')); ok('xuất với ảnh nhỏ thì ghi rõ')
 
+  // ----- Nút lỗi không giữ bàn phím, không chặn các cập nhật khác -----
+  await a.evaluate(() => { location.hash = '#/all' }); await a.click('#new'); await a.waitForSelector('.prose'); await synced(a)
+  await b.evaluate((h) => { location.hash = h }, await a.evaluate(() => location.hash))
+  await b.waitForSelector('.prose'); await synced(b)
+  const broken = sha(Buffer.from('bản đúng'))
+  fs.writeFileSync(`${T}/b/.app/tep/${broken}`, 'bản hỏng')
+  const slow = Buffer.concat([fs.readFileSync(`${T}/a/.app/tep/${pic.file}`), big])
+  const upload = await (await fetch(A + 'api/files', { method: 'POST', body: slow })).json()
+  for (const [tag, attrs, label] of [
+    ['inline', { src: 'data:image/png;base64,!!!' }, 'Ảnh bị lỗi'],
+    ['decode', { src: 'data:image/png;base64,YWJj' }, 'Ảnh bị lỗi'],
+    ['hash', { file: broken, size: 12 }, 'Ảnh bị lỗi'],
+    ['absent', { file: sha(Buffer.from('missing')), size: 100 }, 'Ảnh chưa tải được'],
+    ['resume', { file: upload.hash, size: upload.size }, 'Ảnh chưa tải được']
+  ]) {
+    await a.evaluate(([tag, attrs]) => {
+      const img = { type: 'image', attrs: { ...attrs, alt: tag, w: 360, h: 240 } }
+      const p = { type: 'paragraph' }
+      editor.commands.insertContentAt(editor.state.doc.content.size, [p, img, p, img, p, img, p])
+    }, [tag, attrs])
+    const frames = b.locator(`.prose [data-node=image]:has(img[alt="${tag}"]) .img-wait:not(.done)`)
+    await frames.nth(2).getByText(label, { exact: true }).waitFor()
+    assert.equal(await frames.nth(2).getByRole('status').textContent(), label)
+    if (tag === 'resume') {
+      await b.waitForFunction(async h => (await (await fetch('/api/info')).json()).status.files.some(f => f.hash === h && f.have > 0 && f.have < f.size), upload.hash)
+      assert.ok((await post(B + 'api/leave', {})).ok)
+    }
+    for (const side of ['before', 'after']) {
+      await b.evaluate(([tag, side]) => {
+        let at
+        editor.state.doc.descendants((n, pos) => { if (at == null && n.attrs.alt === tag) at = pos })
+        editor.commands.setTextSelection(side === 'before' ? at - 1 : at + 2)
+        editor.view.focus()
+      }, [tag, side])
+      await b.keyboard.type(side + tag)
+    }
+    const oldFrame = await frames.first().elementHandle()
+    await frames.first().getByRole('button', { name: 'Thử tải lại' }).click()
+    assert.ok(await oldFrame.evaluate(el => !el.isConnected))
+    await frames.first().getByText(label, { exact: true }).waitFor()
+    const [chooser] = await Promise.all([b.waitForEvent('filechooser'), frames.first().getByRole('button', { name: 'Thay ảnh' }).click()])
+    await chooser.setFiles({ name: 'thay.png', mimeType: 'image/png', buffer: raw })
+    await b.waitForFunction(tag => document.querySelector(`.prose img[alt="${tag}"]`)?.src.startsWith('blob:'), tag)
+    await frames.first().getByRole('button', { name: 'Xoá' }).click()
+    if (tag === 'resume') {
+      await join()
+      await b.waitForSelector(`.prose img[data-file="${upload.hash}"][src^="blob:"]:not(.img-small)`)
+    } else {
+      await frames.last().getByText(label, { exact: true }).click()
+      await b.keyboard.press(tag === 'inline' ? 'Backspace' : 'Delete')
+    }
+    await until(a, tag => {
+      const text = editor.getText(); let count = 0
+      editor.state.doc.descendants(n => { if (n.attrs.alt === tag) count++ })
+      return text.includes('before' + tag) && text.includes('after' + tag) && count === (tag === 'resume' ? 2 : 1)
+    }, tag, tag + ' sửa hai phía, thay và xoá đúng ảnh, máy kia nhận đủ')
+  }
+
   // ----- File HTML mở thẳng làm khách: nhận ảnh, rồi gửi ảnh của mình -----
   const c = await open(pathToFileURL('dist/StudyDocs.html') + '?bus=' + BUS, 'Chi'); await c.click('nav a[href="#/room"]'); await c.click('[data-a=ble]'); await c.waitForSelector('[data-a=leave]')
   await c.evaluate((h) => { location.hash = h }, hash); await until(c, real, 4, 'file HTML mở thẳng tải đủ ảnh')
   await c.click('.prose p'); await c.keyboard.press('Control+End'); await c.keyboard.press('Enter'); await paste(c, 11); await until(c, real, 5, 'C chèn ảnh'); const mine = (await pics(c)).at(-1)
+  await c.evaluate(() => { location.hash = '#/all' }); await c.waitForSelector('.prose', { state: 'detached' })
   await b.evaluate((h) => { location.hash = h }, hash); await until(b, real, 5, 'B nhận ảnh của C qua chủ phòng'); assert.equal(sha(fs.readFileSync(`${T}/a/.app/tep/${mine.file}`)), mine.file); await shot(b, '4-du-anh')
   await c.reload(); await c.evaluate((h) => { location.hash = h }, hash); await until(c, real, 5, 'mở lại file HTML, chưa vào phòng, ảnh vẫn còn trong trình duyệt')
 

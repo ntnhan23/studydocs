@@ -159,6 +159,8 @@ class BleLink {
     this.connected = false // chủ phòng đã cho vào
     this.requiresEncryption = false
     this.password = ''; this.salt = ''; this.key = null; this.locked = ''
+    this.staged = new Set() // vừa ghi kho, chỉ cấp quyền khi đã chèn vào trang chia sẻ
+    this.uploads = new Map() // mã -> trang, chờ chủ xác nhận kể cả khi đã đóng trang
     this.refs = new Map() // trang đã đồng bộ trong phòng này -> mã tệp đang được nhắc tới
     this.sockets = new Map() // roomHash -> BleSocket
     this.queue = []
@@ -286,27 +288,34 @@ class BleLink {
 
   sharedFile (hash) {
     if (!this.connected) return false
+    if (this.uploads.has(hash)) return true
     for (const refs of this.refs.values()) if (refs.has(hash)) return true
     return false
   }
-  trackFiles (id, doc) {
+  trimFiles () {
+    const keep = (q) => q.room !== FILES || this.sharedFile(q.file)
+    this.sent = this.sent.filter(keep)
+    this.queue = this.queue.filter(keep)
+  }
+  trackFiles (id, doc, closed = false) {
     if (id.startsWith('_')) return
     const refs = new Set()
     for (const node of doc?.getXmlFragment('content').createTreeWalker((x) => x instanceof Y.XmlElement && ['image', 'file'].includes(x.nodeName)) || []) {
       const hash = node.getAttribute('file')
       if (typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash)) refs.add(hash)
     }
+    for (const hash of refs) if (this.staged.delete(hash)) this.uploads.set(hash, id)
     const previous = this.refs.get(id)
+    if (!closed) {
+      for (const [hash, page] of this.uploads) if (page === id && (!doc || (previous?.has(hash) && !refs.has(hash)))) this.uploads.delete(hash)
+    }
     if (refs.size) this.refs.set(id, refs)
     else this.refs.delete(id)
-    if (previous && [...previous].some((h) => !refs.has(h))) {
-      this.sent = this.sent.filter((q) => q.room !== FILES)
-      this.queue = this.queue.filter((q) => q.room !== FILES)
-    }
+    if (!doc || (previous && [...previous].some((h) => !refs.has(h)))) this.trimFiles()
   }
 
   // gửi 1 thông điệp tới máy chủ (room 0 = điều khiển)
-  send (room, msg) {
+  send (room, msg, file) {
     if (!this.connected || (this.requiresEncryption && !this.key)) return
     const last = this.queue[this.queue.length - 1]
     if (last && last.room === room && room !== FILES && !last.body && !last.preparing && !last.plain) {
@@ -314,7 +323,7 @@ class BleLink {
       const a = last.msg.length < BULK_MIN && msg.length < BULK_MIN && parseUpdate(last.msg); const b = a && parseUpdate(msg)
       if (a && b) { last.msg = buildUpdate(Y.mergeUpdates([a, b])); return } // gộp các lần gõ đang chờ
     }
-    this.queue.push({ room, msg, generation: this.sockets.get(room)?.generation, body: null, pos: 0 })
+    this.queue.push({ room, msg, file, generation: this.sockets.get(room)?.generation, body: null, pos: 0 })
     this.pump()
   }
   sendCtrl (obj) { this.send(0, new TextEncoder().encode(JSON.stringify(obj))) }
@@ -410,7 +419,7 @@ class BleLink {
         for (const [h, room] of this.closing) {
           if (this.queue.some((q) => q.room === h)) continue
           this.closing.delete(h)
-          this.sent = this.sent.filter((s) => s.room !== h)
+          // Đã ghi hết nhưng chủ có thể còn xin bù. Để nextChunk dọn theo hạn như các bản khác.
           this.sendCtrl({ t: 'close', room })
         }
         if (!this.queue.length) break
@@ -620,12 +629,11 @@ class BleSocket {
     this.readyState = 3
     if (link.sockets.get(this.hash) === this) {
       link.sockets.delete(this.hash)
-      link.trackFiles(this.room, null)
+      link.trackFiles(this.room, null, true)
       if (link.partial?.room === this.hash) link.partial = null
       for (const [mid, b] of link.bulk) if (b.room === this.hash) { link.bulk.delete(mid); link.rx = null }
       if (!link.closing.has(this.hash)) {
         link.queue = link.queue.filter((q) => q.room !== this.hash)
-        link.sent = link.sent.filter((q) => q.room !== this.hash)
       }
     }
     setTimeout(() => this.onclose && this.onclose({ code: 1006 }), 0)

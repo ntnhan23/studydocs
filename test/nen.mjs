@@ -126,6 +126,14 @@ assert.ok(net.busy())
 lastWrite.resolve()
 await tick()
 assert.equal(JSON.parse(new TextDecoder().decode(key.open(UP, 0, out.at(-1).slice(5, -4)))).t, 'close')
+const tail = out.find(c => c[4] & 4)
+const lastMid = (tail[5] << 8) | tail[6]
+out = []
+link.onCtrl({ t: 'miss', m: lastMid, r: [[0, 9]] })
+await tick()
+assert.deepEqual(out[0].slice(15), tail.slice(15, 24))
+assert.equal(out[0].length, 24)
+ok('chủ vẫn xin bù được sau lệnh đóng')
 provider.destroy(); doc.destroy()
 ok('đóng sau khi nén và ghi xong cập nhật cuối')
 

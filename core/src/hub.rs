@@ -69,6 +69,7 @@ struct Session {
     seen: Instant,
     chunk: usize,
     rooms: HashMap<u16, (String, u64)>,
+    closing: HashSet<u16>, // đã nhận close nhưng còn mẩu đang xin bù
     peer: Option<String>,
     known: bool, // đã chứng minh biết mật khẩu
     measured: Option<Instant>, // lần đo tốc độ gần nhất
@@ -79,7 +80,7 @@ struct Session {
 
 impl Session {
     fn new() -> Self {
-        Self { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), peer: None, known: false, measured: None, joined: 0, heir: None, refused: HashSet::new() }
+        Self { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), closing: HashSet::new(), peer: None, known: false, measured: None, joined: 0, heir: None, refused: HashSet::new() }
     }
 }
 
@@ -193,7 +194,7 @@ fn keep_inline(files: &mut Files, id: &str, doc: &Doc) -> bool {
                     return false;
                 }
             }
-        } else { return false }
+        } // Không giải mã được thì không có nội dung để cất.
     }
     true
 }
@@ -1027,6 +1028,7 @@ impl Hub {
             "open" => {
                 let Some(id) = m["room"].as_str().filter(|r| valid_id(r)).map(String::from) else { return };
                 let hash = room_hash(&id);
+                self.sessions.get_mut(&sid).unwrap().closing.remove(&hash);
                 // Khách hỏi lại khi lời xác nhận bị rơi. Giữ nguyên lượt mở và các mẩu đang đi.
                 if self.sessions[&sid].rooms.get(&hash).is_some_and(|(name, _)| name == &id) {
                     if let Some(g) = self.out.generations.get(&hash) {
@@ -1059,6 +1061,10 @@ impl Hub {
                 let Some(name) = m["room"].as_str().filter(|s| valid_id(s)) else { return };
                 let h = room_hash(name);
                 if self.sessions[&sid].rooms.get(&h).is_none_or(|(id, _)| id != name) { return }
+                if self.inbox.receiving(sid, h) {
+                    self.sessions.get_mut(&sid).unwrap().closing.insert(h);
+                    return
+                }
                 if let Some((id, c)) = self.sessions.get_mut(&sid).and_then(|s| s.rooms.remove(&h)) {
                     self.remove_conn(&id, c);
                 }
@@ -1686,6 +1692,16 @@ impl Hub {
             self.ctrl(to, m);
         }
         if self.role == Role::Host {
+            // Khi đã ghép đủ hoặc hết hạn, mới gỡ kết nối và thế hệ của trang.
+            let mut closed = vec![];
+            for (&sid, s) in &mut self.sessions {
+                s.closing.retain(|&h| {
+                    if self.inbox.receiving(sid, h) { return true }
+                    if let Some(conn) = s.rooms.remove(&h) { closed.push(conn) }
+                    false
+                });
+            }
+            for (id, c) in closed { self.remove_conn(&id, c) }
             for sid in self.sessions.iter().filter(|(_, s)| s.seen.elapsed() > SESSION_TIMEOUT).map(|(k, _)| *k).collect::<Vec<_>>() {
                 self.drop_session(sid);
             }
@@ -2174,6 +2190,27 @@ mod tests {
         b.tick(3); // tự thử lại
         air(&mut h, &mut [&mut a, &mut b], |_| false);
         assert!(b.link.connected);
+    }
+
+    #[test]
+    fn close_waits_for_missing_chunk() {
+        let mut h = opened("H", "");
+        let mut a = joins("A", &mut h, "");
+        let u = ui(&mut a, "r");
+        air(&mut h, &mut [&mut a], |_| false);
+        let content = (0..6000).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+        typed(&mut a, "r", &u, &content);
+        let mut lost = false;
+        while let Some(c) = a.next_chunk() {
+            if !lost && is_bulk(&c) { lost = true } else { h.host_chunk(&c) }
+        }
+        assert!(lost && h.inbox.receiving(a.link.sid, room_hash("r")));
+        h.host_ctrl(a.link.sid, json!({"t":"close","room":"r"}));
+        h.tick(1);
+        air(&mut h, &mut [&mut a], |_| false);
+        assert_eq!(text(&mut h, "r"), content);
+        h.tick(2);
+        assert_eq!(h.online("r"), 0);
     }
 
     #[test]
@@ -2904,6 +2941,31 @@ mod tests {
         h.file_ctrl(1, &json!({"t":"fileget","f":hash,"a":[0]}));
         assert!(!h.files.serving());
         assert!(h.files.known(&json!({"f":[hash]}), &h.shared_files).is_none());
+    }
+
+    #[test]
+    fn invalid_inline_does_not_block_edits_or_delete() {
+        use yrs::{types::xml::{Xml, XmlFragment}, XmlElementPrelim};
+        let mut h = hub("H");
+        let d = Doc::new();
+        let f = d.get_or_insert_xml_fragment("content");
+        for src in ["data:image/png;base64,!!!", "data:text/plain;base64,YQ=="] {
+            let mut txn = d.transact_mut();
+            f.push_back(&mut txn, XmlElementPrelim::empty("image")).insert_attribute(&mut txn, "src", src);
+        }
+        std::fs::write(h.file("cu"), d.transact().encode_state_as_update_v1(&StateVector::default())).unwrap();
+        std::fs::create_dir_all(h.files.root().parent().unwrap()).unwrap();
+        std::fs::write(h.files.root(), b"blocked").unwrap();
+        let c = h.add_conn("cu", Kind::Uplink);
+        assert!(!h.room("cu").backup_pending);
+        let sv = d.transact().state_vector();
+        f.remove_range(&mut d.transact_mut(), 0, 2);
+        library::set_meta(&d, &json!({"subject":"ok"}));
+        h.handle("cu", c, &sync_msg(UPDATE, &d.transact().encode_state_as_update_v1(&sv)));
+        h.save_all();
+        let saved = load(&std::fs::read(h.file("cu")).unwrap()).unwrap();
+        assert!(library::inline_images(&saved).is_empty());
+        assert_eq!(library::meta_of(&saved).subject, "ok");
     }
 
     #[test]

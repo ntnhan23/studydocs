@@ -3,6 +3,9 @@
 fail=0; run() { echo "== $1"; shift; out=$(env "$@" bash test/multi.sh 2>&1); c=$?; echo "$out" | grep -c '^OK' ; [ $c = 0 ] && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }; }
 node test/i18n.mjs || fail=1
 node test/nen.mjs || fail=1
+node test/tep-unit.mjs || fail=1
+echo "== ảnh, tệp và khung giữ chỗ, hai máy"
+out=$(node test/tep.mjs 4510 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 run "sóng tốt" P=4350
 run "sóng chậm 30 ms mỗi mẩu" P=4360 DELAY=30
 run "mất 1/20 mẩu" P=4370 DROP=20

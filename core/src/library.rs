@@ -124,7 +124,7 @@ pub fn inline_images(doc: &Doc) -> Vec<String> {
         let XmlOut::Element(e) = n else { return };
         if e.tag().as_ref() == "image" {
             let src = attr(t, &e, "src");
-            if src.starts_with("data:") { out.push(src) }
+            if src.starts_with("data:image/") { out.push(src) }
         } else if depth < 64 {
             e.children(t).for_each(|k| go(t, k, depth + 1, out));
         }

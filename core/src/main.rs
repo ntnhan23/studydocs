@@ -203,7 +203,27 @@ async fn put_file(State(app): Ctx, body: Bytes) -> Response {
 /// `?co`: chưa có thì trả 204 thay cho 404, để trang hỏi dò mà không bị trình duyệt ghi lỗi
 async fn get_file(State(app): Ctx, Path(hash): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
     let path = app.hub().files.path(&hash);
-    let Some(b) = path.and_then(|p| std::fs::read(p).ok()) else { return if q.contains_key("co") { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }.into_response() };
+    // Kiểm cả kho cũ, ngoài khoá của phòng. Giữ nguyên bản lỗi tới khi có bản đúng thay thế.
+    let expected = hash.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        let p = path?;
+        if std::fs::metadata(&p).ok()?.len() > files::MAX { return Some(Err(())) }
+        let b = std::fs::read(p).ok()?;
+        Some(if !b.is_empty() && files::hash_of(&b) == expected { Ok(b) } else { Err(()) })
+    }).await;
+    let b = match read {
+        Ok(Some(Ok(b))) => {
+            let mut h = app.hub();
+            if h.files.damaged.contains(&hash) { h.files.stored(&hash) }
+            b
+        }
+        Ok(Some(Err(()))) => {
+            app.hub().files.damaged.insert(hash);
+            let status = if q.contains_key("co") { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND };
+            return (status, [("x-file-damaged", "1")]).into_response()
+        }
+        _ => return if q.contains_key("co") { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }.into_response(),
+    };
     // nội dung do máy khác gửi: không bao giờ được chạy như một trang web của app
     ([(header::CONTENT_TYPE, "application/octet-stream"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::CONTENT_DISPOSITION, "attachment"), (header::CONTENT_SECURITY_POLICY, "sandbox")], b).into_response()
 }

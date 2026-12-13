@@ -8,7 +8,7 @@
 //! Phải khớp với `src/client/files.js`.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -120,6 +120,7 @@ type Pages = Arc<Vec<Page>>;
 type Reservations = HashMap<String, (u64, Vec<u64>)>;
 
 pub struct Files {
+    pub damaged: HashSet<String>,
     root: PathBuf,
     wants: HashMap<String, Want>,
     retry: HashMap<String, Instant>,
@@ -176,7 +177,7 @@ impl Files {
         if let Err(e) = &result { crate::log!("Không đọc được hạn mức tệp: {e}") }
         let reserved = result.unwrap_or_default();
         Self {
-            quota_unreadable,
+            damaged: HashSet::new(), quota_unreadable,
             root, reserved, retry: HashMap::new(), peers: HashMap::new(), paused: HashMap::new(),
             wants: HashMap::new(),
             serve: VecDeque::new(),
@@ -196,6 +197,7 @@ impl Files {
         self.root.clone()
     }
     pub fn size(&self, hash: &str) -> Option<u64> {
+        if self.damaged.contains(hash) { return None }
         std::fs::metadata(self.path(hash)?).ok().filter(|m| m.is_file() && (1..=MAX).contains(&m.len())).map(|m| m.len())
     }
     pub fn has(&self, hash: &str) -> bool {
@@ -262,6 +264,7 @@ impl Files {
     }
     /// Máy này vừa có thêm một tệp bằng đường khác (người dùng chèn): thôi tải
     pub fn stored(&mut self, hash: &str) {
+        self.damaged.remove(hash);
         self.write_failed = false;
         let paused = self.paused.remove(hash).is_some();
         if self.wants.remove(hash).is_some() || paused {
@@ -425,6 +428,7 @@ impl Files {
         match done {
             Ok(true) => {
                 self.wants.remove(&hash);
+                self.damaged.remove(&hash);
                 self.write_failed = false;
                 return Some(hash);
             }
@@ -634,7 +638,7 @@ impl Files {
         l.sort_by_key(|(h, w)| (!w.now, w.part.got == 0, *h));
         l.into_iter().take(200).map(|(h, w)| {
             let run = !w.stopped && w.rx.is_some_and(|t| t.elapsed() < Duration::from_secs(6));
-            json!({"hash": h, "have": w.part.got, "size": w.size, "rate": if run { self.down.last.unwrap_or(0) } else { 0 }, "state": if run { "run" } else if w.stopped { "stop" } else { "wait" }})
+            json!({"hash": h, "bad": w.bad > 0 || self.damaged.contains(h), "have": w.part.got, "size": w.size, "rate": if run { self.down.last.unwrap_or(0) } else { 0 }, "state": if run { "run" } else if w.stopped { "stop" } else { "wait" }})
         }).chain(self.paused.iter().map(|(hash, (have, size))| {
             json!({"hash":hash, "size":size, "have":have, "rate":0, "state":"stop"})
         })).take(200).collect()
@@ -688,15 +692,16 @@ fn touch(path: &Path) -> bool {
 pub fn from_data_url(s: &str) -> Option<Vec<u8>> {
     let (head, body) = s.strip_prefix("data:")?.split_once(',')?;
     if body.len() as u64 > MAX.div_ceil(3) * 4 || !head.ends_with(";base64") { return None }
+    let raw = body.trim_end_matches('=');
+    if raw.len() % 4 == 1 || body.len() - raw.len() > 2 || (body != raw && !body.len().is_multiple_of(4)) { return None }
     let (mut out, mut acc, mut bits) = (Vec::with_capacity(body.len() / 4 * 3), 0u32, 0);
-    for c in body.bytes() {
+    for c in raw.bytes() {
         let v = match c {
             b'A'..=b'Z' => c - b'A',
             b'a'..=b'z' => c - b'a' + 26,
             b'0'..=b'9' => c - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
-            b'=' => break,
             _ => return None,
         };
         (acc, bits) = (acc << 6 | v as u32, bits + 6);
@@ -841,6 +846,22 @@ mod tests {
     }
 
     #[test]
+    fn damaged_copy_can_be_replaced_by_verified_pieces() {
+        let mut f = Files::new(&dir());
+        let b = noise(5000);
+        let hash = store(&f.root(), &b).unwrap();
+        std::fs::write(f.path(&hash).unwrap(), b"wrong").unwrap();
+        f.damaged.insert(hash.clone());
+        assert!(!f.has(&hash));
+        f.want(&hash, 5000, true, true).unwrap();
+        assert_eq!(f.status()[0]["bad"], true);
+        assert!(!f.asks(None).is_empty());
+        assert_eq!(f.on_piece(0, &piece(&b, 0)), Some(hash.clone()));
+        assert!(f.has(&hash));
+        assert_eq!(std::fs::read(f.path(&hash).unwrap()).unwrap(), b);
+    }
+
+    #[test]
     fn a_source_that_keeps_lying_is_given_up() {
         let (b, mut f) = (noise(5000), Files::new(&dir()));
         let h = hash_of(&b);
@@ -849,6 +870,7 @@ mod tests {
         wrong[60] ^= 1;
         for _ in 0..3 { f.asks(None); f.on_piece(0, &wrong); }
         assert_eq!(f.status()[0]["state"], "stop");
+        assert_eq!(f.status()[0]["bad"], true);
         assert!(f.asks(None).is_empty());
         f.want(&h, 5000, true, true).unwrap(); // bấm tải lại
         assert!(!f.asks(None).is_empty());
@@ -1052,7 +1074,7 @@ mod tests {
     fn reads_data_urls() {
         assert_eq!(from_data_url("data:image/png;base64,aGVsbG8=").unwrap(), b"hello");
         assert_eq!(from_data_url("data:;base64,aGVsbG8h").unwrap(), b"hello!");
-        for bad in ["data:image/png,abc", "http://x", "data:a;base64,", "data:a;base64,a b"] { assert!(from_data_url(bad).is_none()) }
+        for bad in ["data:image/png,abc", "http://x", "data:a;base64,", "data:a;base64,a b", "data:image/png;base64,YQ==x", "data:image/png;base64,abcde"] { assert!(from_data_url(bad).is_none()) }
     }
 
     #[test]

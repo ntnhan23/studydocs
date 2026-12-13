@@ -30,10 +30,17 @@ function meter () {
 // ---------------------------------------------------------------- mở bằng app
 const call = async (path, opt) => { const r = await fetch('/api/files' + path, opt); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || t('Ứng dụng không trả lời')); return r }
 const json = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+const damaged = new Set()
+async function probe (hash, method) {
+  const r = await call(`/${hash}?co`, { method })
+  if (r.headers.has('x-file-damaged')) damaged.add(hash)
+  else if (r.status === 200) damaged.delete(hash)
+  return r
+}
 const app = {
   async put (blob) { const { hash, size } = await (await call('', { method: 'POST', body: blob })).json(); return { hash, size } },
-  async get (hash) { const r = await call(`/${hash}?co`); return r.status === 200 ? r.blob() : null },
-  has: async (hash) => (await call(`/${hash}?co`, { method: 'HEAD' })).status === 200,
+  async get (hash) { const r = await probe(hash, 'GET'); return r.status === 200 ? r.blob() : null },
+  has: async (hash) => (await probe(hash, 'HEAD')).status === 200,
   want: (hash, size, now, limit) => call(`/${hash}/want`, json({ size, now, limit })),
   stop: (hash) => call(`/${hash}/want`, { method: 'DELETE' }),
   text: (hash, pages) => call(`/${hash}/text`, json({ pages })),
@@ -115,13 +122,28 @@ const pieces = (hash) => IDBKeyRange.bound(hash + '/', hash + '0') // '0' đứn
 const wants = new Map() // mã -> { size, now, stopped, parts: Map(vị trí -> bytes), got, asked: Map(vị trí -> lúc xin), tried, rx }
 const down = meter(); const up = meter(); let air = 0; const sent = new Map(); const changed = new Set()
 const tell = () => { if (!tell.timer) tell.timer = setTimeout(() => { tell.timer = 0; changed.forEach((f) => f()) }, 100) }
+// Giữ Blob bất biến của lần đọc gần nhất để không băm lại cả tệp lớn với mỗi mẩu 12 KB.
+let checked
 const web = {
   async put (blob, durable) {
     const bytes = new Uint8Array(await blob.arrayBuffer()); const hash = hashOf(bytes)
     await save(hash, new Blob([bytes]), durable); wants.delete(hash); tell()
     return { hash, size: bytes.length }
   },
-  get: async (hash) => memory.get(hash) || await store('tep', 'readonly', (s) => s.get(hash)) || legacy(hash),
+  async get (hash) {
+    const cached = memory.get(hash) || recentFiles.get(hash)?.blob
+    if (cached) return cached
+    if (checked?.hash === hash) return checked.blob
+    const b = await store('tep', 'readonly', (s) => s.get(hash))
+    if (!b) return legacy(hash)
+    if (!(b instanceof Blob) || !b.size || b.size > MAX_FILE || hex(new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))) !== hash) {
+      damaged.add(hash)
+      return null
+    }
+    damaged.delete(hash)
+    checked = { hash, blob: b }
+    return b
+  },
   has: async (hash) => !!await web.get(hash),
   async want (hash, size, now, limit, signal) {
     if (await web.has(hash)) return
@@ -138,11 +160,12 @@ const web = {
     signal?.throwIfAborted()
     // Ảnh vừa lọt vào màn hình chỉ cần lên đầu hàng, không xin lại mẩu đang đi.
     if (w.stopped || (now && !w.rx)) w.tried = 0
+    if (w.stopped) w.bad = 0
     w.stopped = false; w.now ||= now; w.limit = w.now ? MAX_FILE : limit; pump(); tell()
   },
   async stop (hash) { const w = wants.get(hash); if (w) { w.stopped = true; w.now = false; w.asked.clear(); link.sendCtrl({ t: 'filestop', f: hash }); tell() } },
   async text () {}, // tìm kiếm là việc của app
-  list: () => [...wants].map(([hash, w]) => { const run = !w.stopped && Date.now() - w.rx < 6000; return { hash, have: w.got, size: w.size, rate: run ? down.last || 0 : 0, state: w.stopped ? 'stop' : run ? 'run' : 'wait' } }),
+  list: () => [...wants].map(([hash, w]) => { const run = !w.stopped && Date.now() - w.rx < 6000; return { hash, bad: !!w.bad, have: w.got, size: w.size, rate: run ? down.last || 0 : 0, state: w.stopped ? 'stop' : run ? 'run' : 'wait' } }),
   rate: () => down.last ?? up.last
 }
 /// Xin các mẩu còn thiếu: xem `asks` trong files.rs
@@ -192,10 +215,10 @@ async function onPiece (msg) {
   if (w.got < size) return pump()
   const all = new Uint8Array(size); w.parts.forEach((d, at) => all.set(d, at))
   if (hashOf(all) === hash) {
-    await save(hash, new Blob([all])); wants.delete(hash)
+    await save(hash, new Blob([all])); damaged.delete(hash); wants.delete(hash)
   } else {
     console.warn('sha256', hash); w.parts.clear(); w.got = 0; w.bad = (w.bad || 0) + 1
-    if (w.bad >= 3) { w.stopped = true; w.bad = 0 }
+    if (w.bad >= 3) { w.stopped = true }
   }
   if (!memory.has(hash)) await clearParts(hash)
   pump(); tell()
@@ -213,7 +236,7 @@ async function serve (m) {
     const data = new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer()); const msg = new Uint8Array(HEAD + data.length)
     msg.set(unhex(m.f)); new DataView(msg.buffer).setUint32(32, blob.size); new DataView(msg.buffer).setUint32(36, at); msg.set(data, HEAD)
     if (session !== link.joined || !link.sharedFile(m.f)) return
-    link.send(FILES, msg)
+    link.send(FILES, msg, m.f)
   }
 }
 link.files = {
@@ -222,6 +245,10 @@ link.files = {
   piece: (msg) => { onPiece(msg).catch((e) => console.error(e)) },
   async ctrl (m) {
     if (m.t === 'fileget') return serve(m)
+    if (m.t === 'filehave' && Array.isArray(m.f)) {
+      for (const h of m.f.slice(0, 32)) link.uploads.delete(h)
+      link.trimFiles()
+    }
     if (m.t === 'filewho' && Array.isArray(m.f)) {
       const session = link.joined; const have = []
       for (const h of m.f.slice(0, 32)) if (validFile(h) && link.sharedFile(h) && await web.has(h)) have.push(h)
@@ -231,6 +258,13 @@ link.files = {
     if (m.t === 'fileno') { const w = wants.get(m.f); if (w && Date.now() - w.rx > COLD) { w.absent = true; pump() } }
   }
 }
+// filewho chỉ nhận filehave nếu chủ đã ghép và kiểm mã xong. Hỏi luân phiên để chịu được mất lời đáp.
+setInterval(() => {
+  if (!link.connected || !link.uploads.size) return
+  const f = [...link.uploads.keys()].slice(0, 32)
+  for (const h of f) { const id = link.uploads.get(h); link.uploads.delete(h); link.uploads.set(h, id) }
+  link.sendCtrl({ t: 'filewho', f })
+}, AGAIN)
 let joined = false
 link.onChange(() => { if (link.connected === joined) return; joined = link.connected; for (const w of wants.values()) { w.asked.clear(); w.tried = w.rx = 0 } sent.clear(); pump(); tell() })
 setInterval(() => { if (wants.size) { pump(); tell() } }, 1000)
@@ -249,6 +283,8 @@ export const readyURL = (hash) => recentFiles.get(hash)?.url || null
 export async function putFile (blob, { durable = true } = {}) {
   if (!blob.size || blob.size > MAX_FILE) throw new Error(t('Tệp rỗng hoặc lớn quá 64 MB'))
   const r = await kho().put(blob, durable)
+  if (net.mode === 'ble' && (link.connected || link.roomId)) link.staged.add(r.hash)
+  damaged.delete(r.hash)
   remember(r.hash, await typed(blob)); look(r.hash)
   return r
 }
@@ -303,6 +339,7 @@ async function look (hash) {
       s = { state: w.wanted ? 'wait' : 'stop', have: 0, size: w.size, rate: 0, eta: null }
     }
   }
+  if (s.state !== 'ready' && (f?.bad || damaged.has(hash))) s.bad = true
   const face = JSON.stringify(s); if (face === w.last) return
   w.last = face; for (const cb of [...w.cbs]) cb(s)
 }

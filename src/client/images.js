@@ -77,7 +77,7 @@ export function adoptImages (ydoc) {
         again = false
         for (const el of [...ydoc.getXmlFragment('content').createTreeWalker((x) => x instanceof Y.XmlElement && x.nodeName === 'image')]) {
           const src = el.getAttribute('src'); if (!isInline(src) || el.getAttribute('file') || bad.has(src)) continue
-          let a; try { a = await fromURL(src) } catch (e) { console.warn('adoptImages', e.message); if (!bad.size) notice(t('Chưa chèn được ảnh'), t(e.message)); bad.add(src); setTimeout(() => bad.delete(src), 60000); continue }
+          let a; try { a = await fromURL(src) } catch (e) { console.warn('adoptImages', e.message); bad.add(src); setTimeout(() => bad.delete(src), 60000); continue }
           if (ydoc.isDestroyed || !el.doc || el.getAttribute('src') !== src) continue // trong lúc chờ, ảnh đã bị xoá hoặc máy khác đổi rồi
           ydoc.transact(() => { for (const [k, v] of Object.entries(a)) if (v != null) el.setAttribute(k, v); el.removeAttribute('src') }, 'tep')
         }
@@ -88,7 +88,13 @@ export function adoptImages (ydoc) {
 }
 /// Như trên cho một trang chưa vào Yjs (nhập từ file .md)
 export async function adoptDoc (doc) {
-  const walk = async (n) => { if (n.type === 'image' && isInline(n.attrs?.src)) Object.assign(n.attrs, await fromURL(n.attrs.src)); for (const c of n.content || []) await walk(c); return n }
+  const walk = async (n) => {
+    if (n.type === 'image' && isInline(n.attrs?.src)) {
+      try { Object.assign(n.attrs, await fromURL(n.attrs.src)) } catch (e) { console.warn('adoptDoc', e) }
+    }
+    for (const c of n.content || []) await walk(c)
+    return n
+  }
   return doc.type.schema.nodeFromJSON(await walk(doc.toJSON()))
 }
 /// Khối viết lại sao cho cùng một ảnh, lưu kiểu cũ hay mới, đều ra một chuỗi (để so hai phiên bản)
@@ -103,6 +109,8 @@ export function sameKey (node) {
 // ---------- Hiện ảnh ----------
 function frame (img, a) { // giữ đúng khung từ đầu để trang không nhảy khi ảnh về
   const w = num(a.width) || num(a.w); const r = num(a.width) && num(a.height) ? [num(a.width), num(a.height)] : num(a.w) && num(a.h) ? [num(a.w), num(a.h)] : null
+  img.classList.toggle('img-auto-width', !w)
+  img.classList.toggle('img-auto-height', !r)
   img.style.width = w ? w + 'px' : ''; img.style.height = ''; img.style.aspectRatio = r ? r.join(' / ') : ''
 }
 const small = (img, a) => { img.src = safeThumb(a.thumb); img.classList.add('img-small') }
@@ -125,7 +133,7 @@ export const Picture = Image.extend({
   addNodeView () {
     const { directions, minWidth, minHeight } = this.options.resize
     return ({ node, getPos, editor }) => {
-      const img = document.createElement('img'); let hash; let turn = 0; let off = () => {}
+      const img = document.createElement('img'); let current; let turn = 0; let off = () => {}
       const view = new ResizableNodeView({
         element: img, editor, node, getPos,
         onResize: (w, h) => { img.style.width = w + 'px'; img.style.height = h + 'px' },
@@ -133,21 +141,75 @@ export const Picture = Image.extend({
         onUpdate: (n) => { if (n.type !== node.type) return false; paint(n); return true },
         options: { directions, min: { width: minWidth, height: minHeight }, preserveAspectRatio: true }
       })
-      const load = (a) => {
-        const mine = ++turn; off(); seen.delete(img); eyes.unobserve(img)
-        const url = readyURL(a.file); if (url) return real(img, url)
-        small(img, a)
-        const again = () => { getFile(a.file, a.size, { now: true }).catch(() => {}) }
-        const bar = imageProgress(view.wrapper, again)
-        const wait = setTimeout(() => { if (mine === turn) stop = watchFile(a.file, a.size, bar) }, 250); let stop = () => {} // có sẵn trên máy thì khỏi hiện thanh
-        off = () => { clearTimeout(wait); stop(); bar(null) }
-        seen.set(img, again); eyes.observe(img)
-        getFile(a.file, a.size).then((b) => { if (mine === turn) { real(img, readyURL(a.file) || URL.createObjectURL(b)); eyes.unobserve(img) } }, () => {})
+      view.stopEvent = (e) => !!e.target.closest?.('.img-wait')
+      const select = () => {
+        const pos = getPos()
+        if (pos !== undefined) editor.chain().focus().setNodeSelection(pos).run()
+      }
+      const replace = () => {
+        const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*'
+        const mine = turn
+        input.onchange = async () => {
+          if (!input.files[0]) return
+          try {
+            const attrs = await storeImage(input.files[0])
+            if (mine !== turn || editor.isDestroyed) return
+            const pos = getPos(); const n = pos == null ? null : editor.state.doc.nodeAt(pos)
+            if (n?.type === node.type) editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, null, { ...n.attrs, ...attrs }))
+          } catch (e) { notice(t('Chưa chèn được ảnh'), t(e.message)) }
+        }
+        input.click()
+      }
+      const load = async (a, now = false) => {
+        const mine = ++turn; off()
+        const ac = new AbortController(); const { signal } = ac
+        const retry = () => load(current, true)
+        const bar = imageProgress(view.wrapper, {
+          retry, replace, select,
+          delete: () => { const pos = getPos(); if (pos !== undefined) editor.chain().focus().deleteRange({ from: pos, to: pos + 1 }).run() }
+        })
+        let stop = () => {}; let own; let waiting = false
+        const unwatch = () => { stop(); seen.delete(img); eyes.unobserve(img) }
+        off = () => { ac.abort(); unwatch(); bar(null); if (own) URL.revokeObjectURL(own) }
+        small(img, a); bar({})
+        try {
+          let url
+          if (validFile(a.file)) {
+            url = readyURL(a.file)
+            if (!url) {
+              waiting = true
+              stop = watchFile(a.file, a.size, (p) => bar(p))
+              if (!now) {
+                seen.set(img, () => getFile(a.file, a.size, { now: true, signal }).catch((e) => { if (!signal.aborted) console.warn(e) }))
+                eyes.observe(img)
+              }
+              const b = await getFile(a.file, a.size, { now, signal })
+              if (mine !== turn) return
+              url = readyURL(a.file) || (own = URL.createObjectURL(b))
+            }
+          } else {
+            if (!isInline(a.src) || (a.src.includes(';base64,') && !bytesOf(a.src)?.length)) return bar({ bad: true })
+            url = a.src
+          }
+          waiting = false
+          unwatch()
+          const decoded = new window.Image(); decoded.src = url; await decoded.decode()
+          if (mine === turn) { real(img, url); bar({ state: 'decoded' }) }
+        } catch (e) {
+          if (mine !== turn) return
+          unwatch(); bar({ bad: true }); console.warn('image', e)
+          // Mất kết nối với app lúc xin tệp: giữ theo dõi để tự hiện khi kho có bản đủ.
+          if (waiting) stop = watchFile(a.file, a.size, (p) => {
+            if (p.state === 'ready' && mine === turn) retry()
+          })
+        }
       }
       const paint = (n) => {
         const a = n.attrs; frame(img, a); for (const k of ['alt', 'title']) if (a[k]) img.setAttribute(k, a[k]); else img.removeAttribute(k)
-        const now = validFile(a.file) ? a.file : null; if (now) img.dataset.file = now; else delete img.dataset.file; if (now && now === hash) return
-        hash = now; if (now) load(a); else { turn++; off(); off = () => {}; if (a.src) real(img, a.src); else small(img, a) }
+        if (validFile(a.file)) img.dataset.file = a.file; else delete img.dataset.file
+        const same = current && ['file', 'src', 'size'].every((k) => current[k] === a[k])
+        current = a
+        if (!same) load(a)
       }
       paint(node)
       const destroy = view.destroy.bind(view); view.destroy = () => { turn++; off(); eyes.unobserve(img); destroy() }

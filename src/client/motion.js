@@ -2,6 +2,7 @@
 // khi người dùng tắt trong Cài đặt hoặc hệ điều hành yêu cầu giảm chuyển động thì chỉ còn mờ dần.
 // Phần CSS tương ứng nằm ở cuối style.css, theo thuộc tính data-motion trên thẻ html.
 import { prefs, t } from './prefs.js'
+import { icon } from './icons.js'
 
 export const EASE = 'cubic-bezier(.2,.8,.2,1)'
 export const BOUNCE = 'cubic-bezier(.3,1.6,.5,1)'
@@ -140,27 +141,28 @@ export function glideCarets (page) {
   return () => { frame ||= requestAnimationFrame(look) }
 }
 
-/// Ảnh đang tải về: phủ mờ, thanh gạch chéo chạy theo lượng đã nhận, xong thì có dấu tick. Lớp phủ nằm trong khung ảnh `box`.
-/// Trả về hàm nhận trạng thái từ watchFile, hoặc null để gỡ. again() = người dùng bấm tải lại
-export function imageProgress (box, again) {
-  let el = null; let quiet = 0
-  const end = () => { clearInterval(quiet); const b = el; el = null; return b }
-  const ask = () => { if (el) { el.querySelector('button').hidden = false; el.querySelector('span').textContent = t('Chưa máy nào gửi ảnh này.') } }
+/// Khung nằm trên ảnh nhỏ, chỉ gỡ sau khi trình duyệt giải mã được ảnh thật.
+export function imageProgress (box, actions) {
+  const el = document.createElement('div'); el.className = 'img-wait'; el.contentEditable = 'false'
+  el.innerHTML = `${icon('image', 24)}<span role="status"></span>
+    <div class="img-actions"><button type="button" class="btn" data-act="retry">${t('Thử tải lại')}</button>
+    <button type="button" class="btn" data-act="replace">${t('Thay ảnh')}</button>
+    <button type="button" class="btn" data-act="delete">${t('Xoá')}</button></div><div class="img-bar"><i></i></div>`
+  el.onclick = (e) => actions[e.target.closest('button')?.dataset.act || 'select']()
+  const note = el.querySelector('span'); const bar = el.querySelector('.img-bar')
+  const start = performance.now()
+  box.append(el)
   return (p) => {
-    if (!p) return end()?.remove()
-    if (p.state === 'ready') {
-      const b = end(); if (!b) return
-      b.classList.add('done'); b.innerHTML = TICK.replace('width="16" height="16"', 'width="52" height="52"')
-      return after(play(b, [{ opacity: 1 }, { offset: 0.6, opacity: 1 }, { opacity: 0 }], { duration: 900, fill: 'forwards' }), () => b.remove())
+    if (!p) return el.remove()
+    if (p.state === 'decoded') {
+      if (performance.now() - start < 250) return el.remove()
+      el.onclick = null; el.classList.add('done')
+      el.innerHTML = TICK.replace('width="16" height="16"', 'width="52" height="52"')
+      return after(play(el, [{ opacity: 1 }, { offset: 0.6, opacity: 1 }, { opacity: 0 }], { duration: 900, fill: 'forwards' }), () => el.remove())
     }
-    if (!el) {
-      el = document.createElement('div'); el.className = 'img-wait'; el.contentEditable = 'false'
-      el.innerHTML = `<span></span><button class="btn" type="button" hidden>${t('Tải lại')}</button><div class="img-bar"><i></i></div>`
-      el.querySelector('button').onclick = () => { el.querySelector('button').hidden = true; el.querySelector('span').textContent = t('Đang tìm ảnh...'); clearTimeout(quiet); quiet = setTimeout(ask, 8000); again() }
-      box.append(el)
-    }
-    clearTimeout(quiet); const note = el.querySelector('span'); const b = el.querySelector('button')
-    el.querySelector('i').style.transform = `scaleX(${Math.min(1, p.have / Math.max(1, p.size))})`
-    if (p.state === 'run') { b.hidden = true; note.textContent = p.eta >= 2 ? t('Còn khoảng {n} giây', { n: Math.ceil(p.eta) }) : '' } else if (p.state === 'stop') { b.hidden = false; note.textContent = t('Đã dừng tải.') } else quiet = setTimeout(ask, 5000)
+    const text = p.bad ? t('Ảnh bị lỗi') : t('Ảnh chưa tải được')
+    if (note.textContent !== text) note.textContent = text
+    bar.hidden = !p.have || p.bad
+    bar.firstChild.style.transform = `scaleX(${Math.min(1, p.have / Math.max(1, p.size)) || 0})`
   }
 }

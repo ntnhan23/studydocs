@@ -534,6 +534,9 @@ impl Inbox {
     pub fn give_up(&mut self, from: u16, mid: u16) -> Option<u16> {
         self.bulk.remove(&(from, mid)).map(|b| b.room)
     }
+    pub fn receiving(&self, from: u16, room: u16) -> bool {
+        self.bulk.iter().any(|(&(sid, _), b)| sid == from && b.room == room)
+    }
     pub fn has_bulk(&self) -> bool { !self.bulk.is_empty() }
     pub fn progress(&self) -> Option<(usize, usize)> {
         self.bulk.values().find(|b| b.room != FILES).map(|b| (b.have.iter().map(|(a, b)| b - a).sum(), b.buf.len()))

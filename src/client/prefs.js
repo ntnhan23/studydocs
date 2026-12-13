@@ -2,6 +2,8 @@
 // Tiếng Việt là bản gốc viết ngay trong mã; từ điển này dịch sang tiếng Anh. test/i18n.mjs kiểm tra đủ câu.
 const EN = {
   // chung
+  'Ảnh chưa tải được': 'Image not loaded yet', 'Ảnh bị lỗi': 'Image is broken',
+  'Thử tải lại': 'Retry', 'Thay ảnh': 'Replace', 'Thay tệp': 'Replace', 'Tệp bị lỗi': 'File is broken',
   'Xong': 'Done', 'Huỷ': 'Cancel', 'Xoá': 'Delete', 'Chưa đặt tên': 'Untitled', 'Không tên': 'No name',
   'Tên của bạn': 'Your name', 'Mọi người thấy tên này cạnh con trỏ của bạn.': 'Others see this name next to your cursor.',
   'Họ và tên': 'Full name', 'Lưu tên': 'Save name',
