@@ -64,7 +64,8 @@ fn sending(app: &App, up: bool) -> &std::sync::atomic::AtomicBool {
 }
 /// Phát liên tục. Mẩu làn nặng được gối đầu: tới WINDOW lần gửi cùng lúc, khỏi chờ từng cái xong; lệch thứ tự hay
 /// mất mẩu thì bên nhận tự xếp lại và xin bù. Mẩu thường (trừ vị trí một mẩu đi lên), mẩu cuối của thông điệp nặng, và cứ MARK mẩu thì một mẩu,
-/// là mốc: gửi chắc chắn (`send(mẩu, true)`) và phải xong mới gửi tiếp, nên không bao giờ có quá MARK mẩu lửng lơ.
+/// là mốc: gửi chắc chắn (`send(mẩu, true)`). Riêng mốc nặng đi lên cho gửi tiếp tối đa MARK mẩu
+/// sau mốc cũ nhất chưa xong. Tính cả đoạn kết thúc ở mốc đó thì nhiều nhất 2 × MARK mẩu lửng lơ.
 /// Dừng đường nối ngay khi gửi lỗi để bắt tay lại, tránh mất mẩu chữ mà vẫn báo thành công.
 const WINDOW: usize = 4;
 const MARK: usize = 16;
@@ -72,11 +73,15 @@ async fn pump<F: Future<Output = Res<()>>>(app: &App, up: bool, send: impl Fn(Ve
     sending(app, up).store(false, Relaxed);
     let mut flying = FuturesUnordered::new();
     let (mut since, mut hold) = (0, false);
+    let mut seq = 0u64;
+    let mut pending = Vec::new();
     let mut next_send = Instant::now();
     loop {
         tokio::select! {
-            Some((firm, r)) = flying.next() => {
+            Some((id, firm, r)) = flying.next() => {
                 if flying.is_empty() { sending(app, up).store(false, Relaxed) }
+                // Phản hồi có thể về trái thứ tự. Chỉ gỡ đúng mốc vừa xong.
+                if !pending.is_empty() { pending.retain(|&n| n != id) }
                 if firm { hold = false }
                 if let Err(e) = r {
                     crate::log!("Lỗi gửi: {e}");
@@ -88,15 +93,19 @@ async fn pump<F: Future<Output = Res<()>>>(app: &App, up: bool, send: impl Fn(Ve
             (c, position) = async {
                 if next_send > Instant::now() { tokio::time::sleep_until(next_send.into()).await }
                 next_chunk(app, up, || usize::MAX).await
-            }, if !hold && flying.len() < WINDOW => {
+            }, if !hold && flying.len() < WINDOW && pending.first().is_none_or(|&n| seq - n < MARK as u64) => {
+                seq += 1;
+                let id = seq;
                 since += 1;
                 // Vị trí một mẩu vẫn ghi tuần tự nhưng không cần phản hồi,
                 // trừ khi đến mốc bảo vệ luồng tệp đang gửi xen kẽ.
                 let ack = since >= MARK || is_bulk_end(&c) || (!is_bulk(&c) && !(up && position));
-                hold = ack || position;
+                let overlap = up && ack && is_bulk(&c);
+                if overlap { pending.push(id) }
+                hold = (ack && !overlap) || position;
                 if ack { since = 0 }
                 let (firm, sent) = (hold, send(c, ack));
-                flying.push(async move { (firm, timeout(Duration::from_secs(10), sent).await.unwrap_or_else(|_| Err("Chủ phòng không nhận dữ liệu".into()))) });
+                flying.push(async move { (id, firm, timeout(Duration::from_secs(10), sent).await.unwrap_or_else(|_| Err("Chủ phòng không nhận dữ liệu".into()))) });
                 let hub = app.hub();
                 if !up { next_send = Instant::now() + hub.gap }
             }
