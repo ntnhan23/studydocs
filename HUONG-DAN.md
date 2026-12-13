@@ -2,6 +2,8 @@
 
 StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối với nhau bằng Bluetooth, không cần wifi, mạng LAN hay dây cáp.
 
+**Tải app:** [trang Releases](https://github.com/ntnhan23/studydocs/releases/latest) có bản macOS, Windows và Linux, không cần đăng nhập GitHub. Mọi máy trong phòng phải dùng cùng một bản. / **Download:** the [Releases page](https://github.com/ntnhan23/studydocs/releases/latest) has macOS, Windows and Linux builds, no sign-in needed. Every computer in a room must use the same release.
+
 ## Chạy thử tối nay
 
 1. Chép cùng một bản StudyDocs cho từng máy, đúng hệ điều hành. Bật Bluetooth, ngồi gần nhau và chỉ dùng tài liệu thử.

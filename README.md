@@ -6,6 +6,8 @@
 
 Ghi chép chung kiểu Google Docs cho nhóm ngồi cùng phòng, nối với nhau bằng Bluetooth LE. Không cần wifi, mạng LAN, tài khoản hay máy chủ.
 
+**Tải app:** [trang Releases](https://github.com/ntnhan23/studydocs/releases/latest) có bản macOS, Windows và Linux, không cần đăng nhập. Mọi máy trong phòng dùng cùng một bản.
+
 - Nhiều người gõ cùng lúc, thấy con trỏ của nhau, mất sóng vẫn ghi được rồi tự gộp lại
 - Xếp trang theo môn học và thẻ, ghim trang hay dùng
 - Tra cứu toàn bộ bằng Ctrl+K, gõ không dấu vẫn ra, mở đúng đoạn tìm thấy
@@ -49,6 +51,8 @@ Chạy test: `cargo test` trong `core/`. Test giao diện bằng đường truy�
 ## English
 
 Google Docs style shared notes for a group in the same room, connected over Bluetooth LE. No wifi, LAN, account or server.
+
+**Download:** the [Releases page](https://github.com/ntnhan23/studydocs/releases/latest) has macOS, Windows and Linux builds, no sign-in needed. Every computer in a room must use the same release.
 
 - Several people type at once and see each other's cursors. Lose the signal, keep writing, and it merges later
 - Pages sorted by subject and tag, with pins
