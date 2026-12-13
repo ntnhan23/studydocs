@@ -148,7 +148,10 @@ export async function openPdf ({ blob, name, page = 1, find = '', from = null, o
   const ac = new AbortController(); const on = (el, ev, f, o) => el.addEventListener(ev, f, { signal: ac.signal, ...o }); let gone = false; let doc = null; let lib = null
   const btn = (cls, ic, label) => `<button type="button" class="icon-btn ${cls}" title="${label}" aria-label="${label}">${icon(ic, 20)}</button>`
   const box = document.createElement('div'); box.className = 'pdf-full'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', name)
-  box.innerHTML = `<header><h2 title="${esc(name)}">${esc(name)}</h2>
+  const result = !!find && !!history.state?.search
+  const label = result ? t('Kết quả tìm') : $('#title')?.value || t('Bài ghi')
+  const back = esc(t('Quay lại {name}', { name: label }))
+  box.innerHTML = `<header><button class="btn go-back" title="${back}" aria-label="${back}">${icon('back')}<span>${esc(label)}</span></button><h2 title="${esc(name)}">${esc(name)}</h2>
       <div class="pdf-tools" hidden><label class="pdf-page"><span>${t('Trang')}</span><input inputmode="numeric" autocomplete="off" aria-label="${t('Số trang')}"><span class="pdf-of"></span></label><i class="sep"></i>
         ${btn('pdf-out', 'minus', t('Thu nhỏ (Ctrl -)'))}<button type="button" class="pdf-zoom" title="${t('Mức phóng')}" aria-label="${t('Mức phóng')}"></button>${btn('pdf-in', 'plus', t('Phóng to (Ctrl +)'))}${btn('pdf-fit', 'fit', t('Vừa bề ngang (Ctrl 0)'))}<i class="sep"></i>${btn('pdf-look', 'search', t('Tìm trong tệp (Ctrl+F)'))}</div>
       <div class="pdf-ends">${onSave ? btn('pdf-save', 'download', t('Lưu ra máy')) : ''}<button type="button" class="btn primary pdf-done">${t('Xong')}</button></div></header>
@@ -156,8 +159,11 @@ export async function openPdf ({ blob, name, page = 1, find = '', from = null, o
     <div class="pdf-scroll" tabindex="0"><p class="board-wait">${t('Đang mở tệp...')}</p></div>`
   const scroll = $('.pdf-scroll', box); const list = document.createElement('div'); list.className = 'pdf-pages'
   document.body.append(box); $('#app').inert = true; play(box, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 200 }); scroll.focus({ preventScroll: true })
+  // PDF mở từ bài có một bước riêng để nút Back của trình duyệt chỉ đóng tệp.
+  if (!result) history.pushState({ ...history.state, pdf: true }, '')
   const close = async () => {
     if (gone) return; gone = true; if (shut === close) shut = null
+    if (!result && history.state?.pdf) history.back()
     ac.abort(); sized.disconnect(); cancelAnimationFrame(frame); clearTimeout(typing); task?.cancel(); for (const i of [...live.keys()]) drop(i)
     globalThis.CSS?.highlights?.delete('pdf-hit'); CSS.highlights?.delete('pdf-now'); doc?.stop()
     $('#app').inert = false; box.classList.add('closing'); from?.focus?.({ preventScroll: true })
@@ -285,6 +291,8 @@ export async function openPdf ({ blob, name, page = 1, find = '', from = null, o
 
   // ----- nút, phím, chuột -----
   on($('.pdf-done', box), 'click', close); if (onSave) on($('.pdf-save', box), 'click', onSave)
+  on($('.go-back', box), 'click', () => history.back())
+  on(window, 'popstate', close)
   on(window, 'hashchange', close); on(window, 'studydocs-jump', close)
   const num = $('.pdf-page input', box); const turn = () => { const n = parseInt(num.value, 10); if (n) goto(n); num.value = Math.max(1, Math.min(sheets.length, n || shown)) }
   on(num, 'focus', () => num.select()); on(num, 'change', turn); on(num, 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); turn(); scroll.focus({ preventScroll: true }) } })

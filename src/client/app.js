@@ -3,10 +3,11 @@
 import { icon } from './icons.js'
 import { net, docDB } from './net.js'
 import { prefs, t } from './prefs.js'
-import { $, esc, hex, user, saveUser, onRename, dialog, notice, askName, popover, closePopover, ago, initial, dropDialog } from './util.js'
+import { $, esc, hex, randomId, user, saveUser, onRename, dialog, notice, askName, popover, closePopover, ago, initial, dropDialog } from './util.js'
 import { lib, newPageId, CHALKS, setMeta, askLabels, askSubject } from './lib.js'
 import { caretSwitches } from './carets.js'
 import { openFinder } from './finder.js'
+import { closePdf } from './pdfview.js'
 import { play, slideIn, pop, flash, shake, repaint, roll, num, openBook, openSheet, crossfade, slideSide, setMotion, holdButton } from './motion.js'
 import logo from '../../packaging/logo/vo.svg'
 import { mountReview, dueCards, allCards, onReview } from './review.js'
@@ -52,12 +53,69 @@ export function transferText (s) {
 // ---------- Tra cứu và mở tài liệu ----------
 let jump = null // { id, block } hoặc { id, page, file, find }: mở xong thì cuộn tới khối chữ này, hoặc mở PDF ở trang này
 export const takeJump = (id) => { const j = jump?.id === id ? jump : null; if (j) jump = null; return j }
-async function openDoc (id, block = null, inFile = null) {
+async function openDoc (id, block = null, inFile = null, search = null) {
   if (!user.name && !await askName()) return
   jump = inFile ? { id, ...inFile } : block == null ? null : { id, block }
-  if (location.hash === '#/d/' + id) window.dispatchEvent(new Event('studydocs-jump')); else location.hash = '#/d/' + id
+  const hash = '#/d/' + id
+  if (search) {
+    const next = { id: randomId(), hash, previous: visit.id, origin: visit.hash, search }
+    if (history.state?.pdf) history.replaceState(next, '', hash)
+    else history.pushState(next, '', hash)
+    closePdf()
+    const same = visit.hash === hash
+    visit = next
+    if (!same) return route(true)
+    drawBack()
+  }
+  if (location.hash === hash) window.dispatchEvent(new Event('studydocs-jump')); else location.hash = hash
 }
 const find = () => openFinder(openDoc)
+
+// Mỗi lần mở trang có một mã riêng, kể cả khi tra cứu ngay trong trang đang đọc.
+let visit = history.state?.hash === location.hash ? history.state : { id: randomId(), hash: location.hash }
+delete visit.pdf
+history.replaceState(visit, '')
+window.addEventListener('popstate', e => {
+  if (!e.state?.id || e.state.id === visit.id) return
+  const last = visit
+  visit = e.state
+  if (last.hash === visit.hash) drawBack()
+  if (last.previous === visit.id && last.search) openFinder(openDoc, last.search)
+})
+function originName (hash) {
+  if (hash === '' || hash === '#/') return t('Tổng quan')
+  if (hash === '#/all') return t('Thư viện')
+  if (hash === '#/on-tap') return t('Ôn tập')
+  if (hash?.startsWith('#/room')) return t('Phòng học')
+  if (hash?.startsWith('#/d/')) return lib.docs.find(d => d.id === hash.slice(4))?.title || t('Bài ghi')
+  if (hash?.startsWith('#/m/')) {
+    try { return decodeURIComponent(hash.slice(4)) || t('Chưa xếp môn') } catch { return t('Thư viện') }
+  }
+}
+export function drawBack () {
+  const btn = $('#doc-back'); if (!btn) return
+  const crumb = $('#crumb a')
+  const name = visit.search ? t('Kết quả tìm') : originName(visit.origin) || crumb?.textContent || t('Thư viện')
+  $('span', btn).textContent = name
+  btn.title = t('Quay lại {name}', { name })
+  btn.setAttribute('aria-label', btn.title)
+  btn.onclick = () => {
+    if (visit.previous) history.back()
+    else location.hash = crumb?.hash || '#/all'
+  }
+}
+function goBack (e) {
+  if ($('dialog[open]')) return
+  const btn = $('.pdf-full:not(.closing) .go-back') || (!$('#app').inert && $('#doc-back'))
+  if (!btn) return
+  e.preventDefault(); e.stopPropagation()
+  if (!e.repeat) btn.click()
+}
+window.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.shiftKey) return
+  if ((e.altKey && !e.metaKey && e.key === 'ArrowLeft') || (e.metaKey && !e.altKey && e.key === '[')) goBack(e)
+}, true)
+window.addEventListener('mouseup', e => { if (e.button === 3) goBack(e) }, true)
 let fresh = null // trang vừa tạo ở máy này: { id, subject }
 export const takeFresh = (id) => { const f = fresh?.id === id ? fresh : null; if (f) fresh = null; return f }
 async function newDoc (subject = '', kind = '') {
@@ -84,7 +142,16 @@ export function toggleSide () {
   else slideSide($('#side'), view(), () => { prefs.foldSide(!prefs.folded); foldSide() })
 }
 // Chỉ thu gọn khi đang soạn thảo; các trang khác luôn có thanh bên
-const foldSide = () => $('#app').classList.toggle('folded', prefs.folded && inDoc())
+function foldSide () {
+  $('#app').classList.toggle('folded', prefs.folded && inDoc())
+  const btn = $('#fold'); if (!btn) return
+  const closed = narrow.matches || prefs.folded
+  btn.title = closed ? t('Mở thanh bên') : t('Đóng thanh bên')
+  btn.setAttribute('aria-label', btn.title)
+  btn.classList.toggle('expand', closed)
+  btn.innerHTML = closed ? icon('expand', 22) + '<span>' + t('Thanh bên') + '</span>' : icon('side')
+}
+narrow.addEventListener('change', foldSide)
 
 function drawSide () {
   const h = location.hash; const here = h.startsWith('#/room') ? 'room' : h === '#/all' ? 'all' : h === '#/on-tap' ? 'review' : h.startsWith('#/m/') || inDoc() ? '' : 'home'
@@ -494,6 +561,10 @@ function arrive (navAt) {
 }
 let routeId = 0
 async function route (e) {
+  if (visit.hash !== location.hash) {
+    visit = { id: randomId(), hash: location.hash, previous: visit.id, origin: visit.hash }
+    history.replaceState(visit, '')
+  }
   const current = ++routeId
   const h = location.hash; const doc = h.match(/^#\/d\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$/)
   let cached = false
@@ -506,7 +577,7 @@ async function route (e) {
   cleanup?.(); cleanup = null; closePopover()
   $('#app').classList.remove('side-open'); $('#open-side').title = t('Mở thanh bên'); $('#open-side').setAttribute('aria-label', t('Mở thanh bên'))
   drawSide(); view().onclick = view().onsubmit = null; view().scrollTop = 0
-  if (doc && (net.mode === 'ws' || net.status.role === 'client' || cached)) cleanup = renderEditor(doc[1], view())
+  if (doc && (net.mode === 'ws' || net.status.role === 'client' || cached)) { cleanup = renderEditor(doc[1], view()); foldSide() }
   else if (h.startsWith('#/m/')) { let s = ''; try { s = decodeURIComponent(h.slice(4)) } catch {} cleanup = renderList(s) }
   else if (h === '#/all') cleanup = renderList(null)
   else if (h === '#/on-tap') cleanup = renderReview()
@@ -514,7 +585,7 @@ async function route (e) {
   else cleanup = renderHome()
   if (e) arrive(navAt)
 }
-$('#app').innerHTML = `<aside id="side"></aside><div id="shade"></div><main id="view" tabindex="-1"></main><button class="icon-btn" id="open-side">${icon('side')}</button>`
+$('#app').innerHTML = `<aside id="side"></aside><div id="shade"></div><main id="view" tabindex="-1"></main><button class="icon-btn" id="open-side">${icon('expand', 22)}</button>`
 $('#open-side').onclick = toggleSide
 $('#shade').onclick = () => $('#app').classList.remove('side-open')
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#app').classList.remove('side-open') })
