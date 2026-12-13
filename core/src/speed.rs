@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 pub const SIZE: usize = 200_000;
 const PIECE: usize = 8_000;
 pub const PINGS: usize = 5;
+pub const SAMPLES: usize = 30;
 const COUNT: usize = SIZE / PIECE;
 pub const QUIET: Duration = Duration::from_secs(15); // im lặng quá lâu = hỏng
 pub const REST: Duration = Duration::from_secs(8); // mỗi khách nghỉ chừng này giữa hai lần đo
@@ -90,6 +91,7 @@ fn must_receive_every_piece() {
 pub enum Step {
     Ask,
     Ping,
+    Typing,
     Move, // đang gửi lên rồi nhận xuống
 }
 /// Phía khách
@@ -97,6 +99,8 @@ pub struct Run {
     pub started: Instant,
     pub step: Step,
     pub rtt: Vec<f64>,
+    pub probes: Vec<Option<Instant>>,
+    pub samples: Vec<f64>,
     pub asked: Instant, // lần hỏi gần nhất
     pub heard: Instant, // lần cuối có tiến triển
     pub feed: Option<Feed>,
@@ -105,17 +109,50 @@ pub struct Run {
 impl Run {
     pub fn new() -> Self {
         let now = Instant::now();
-        Self { started: now, step: Step::Ask, rtt: vec![], asked: now, heard: now, feed: None, meter: Meter::new(uuid::Uuid::new_v4().as_u128() as u32) }
+        Self { started: now, step: Step::Ask, rtt: vec![], probes: vec![], samples: vec![], asked: now, heard: now, feed: None, meter: Meter::new(uuid::Uuid::new_v4().as_u128() as u32) }
     }
     pub fn pct(&self) -> usize {
         let sent = self.feed.as_ref().map_or(0, |f| SIZE - f.left);
-        (self.rtt.len() + (sent + self.meter.bytes) * 95 / (2 * SIZE)).min(99)
+        (self.rtt.len() + self.probes.len() / 3 + (sent + self.meter.bytes) * 85 / (2 * SIZE)).min(99)
+    }
+    pub fn echo(&mut self, run: u32, now: Instant) {
+        let i = run.wrapping_sub(self.meter.run).wrapping_sub(1) as usize;
+        if let Some(at) = self.probes.get_mut(i).and_then(Option::take) {
+            self.samples.push(now.duration_since(at).as_secs_f64() * 1000.0);
+            self.heard = now;
+        }
+    }
+    pub fn typing(&mut self) -> Option<(f64, f64)> {
+        let n = self.samples.len();
+        if n < 10 { return None }
+        self.samples.sort_by(f64::total_cmp);
+        let median = (self.samples[(n - 1) / 2] + self.samples[n / 2]) / 2.0;
+        let p90 = self.samples[(9 * n).div_ceil(10) - 1];
+        Some(((median * 10.0).round() / 10.0, (p90 * 10.0).round() / 10.0))
     }
     pub fn ping(&mut self) -> f64 {
         self.rtt.sort_by(f64::total_cmp);
         self.rtt.get(self.rtt.len() / 2).map_or(0.0, |ms| (ms * 10.0).round() / 10.0)
     }
 }
+#[test]
+fn typing_echo_matches_only_once_even_across_wraparound() {
+    let mut r = Run::new();
+    r.meter.run = u32::MAX - 2;
+    let at = Instant::now();
+    r.probes = vec![Some(at); SAMPLES];
+    r.echo(r.meter.run, at);
+    r.echo(r.meter.run.wrapping_add(31), at);
+    assert!(r.samples.is_empty());
+    for n in (1..=30).rev() {
+        let id = r.meter.run.wrapping_add(n);
+        r.echo(id, at + Duration::from_millis(n.into()));
+        r.echo(id, at);
+    }
+    assert_eq!(r.samples.len(), SAMPLES);
+    assert_eq!(r.typing(), Some((15.5, 27.0)));
+}
+
 /// Phía chủ phòng: mỗi lúc chỉ phục vụ một khách
 pub struct Serve {
     pub sid: u16,
@@ -139,6 +176,7 @@ pub struct Speed {
     pub reserved: Option<Instant>,
     pub error: Option<&'static str>,
     pub last: Option<(u32, u32, f64)>, // (gửi đi, nhận về) byte/giây, độ trễ ms; nhìn từ máy này
+    pub typing: Option<(f64, f64)>,
 }
 impl Speed {
     pub fn fail(&mut self, e: &'static str) {
@@ -150,7 +188,8 @@ impl Speed {
             (None, Some(e)) => json!({"state": "error", "error": e}),
             _ => Value::Null,
         };
-        (m, self.last.map_or(Value::Null, |(up, down, ping)| json!({"up": up, "down": down, "ping": ping})))
+        let typing = self.typing.map(|(median, p90)| json!({"median":median, "p90":p90}));
+        (m, self.last.map_or(Value::Null, |(up, down, ping)| json!({"up": up, "down": down, "ping": ping, "typing":typing})))
     }
     pub fn busy(&self) -> bool {
         self.run.is_some() || self.serve.is_some()

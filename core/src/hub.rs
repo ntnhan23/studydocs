@@ -98,6 +98,8 @@ impl Session {
 
 #[derive(Default)]
 struct Link {
+    radio: Value,
+    typing_ready: Arc<Notify>,
     out: Outbox,
     last_edit: Option<Instant>,
     wake: Arc<Notify>,
@@ -1634,6 +1636,15 @@ impl Hub {
     }
 
     // ---------------------------------------------------------------- vai khách
+    /// Chỉ ghi nhật ký khi thông số đường nối trực tiếp thay đổi.
+    pub fn radio(&mut self, mtu: Option<u16>, interval: Option<f64>, latency: Option<u16>, tx: Option<&str>, rx: Option<&str>, boost: Option<bool>) {
+        let info = json!({"mtu":mtu, "intervalMs":interval, "latency":latency, "txPhy":tx, "rxPhy":rx, "boost":boost});
+        if !self.link.up || self.link.radio == info { return }
+        let show = |key: &str| if info[key].is_null() { String::from("không rõ") } else { info[key].to_string() };
+        crate::log!("Bluetooth: nhịp (ms) {}, độ trễ cho phép (nhịp) {}, PHY gửi/nhận {}/{}, MTU {}, boost {}",
+            show("intervalMs"), show("latency"), tx.unwrap_or("không rõ"), rx.unwrap_or("không rõ"), show("mtu"), show("boost"));
+        self.link.radio = info;
+    }
     /// Vừa nối được Bluetooth tới chủ phòng
     pub fn link_up(&mut self, mtu: Option<u16>) {
         self.link.out.clear();
@@ -1642,6 +1653,8 @@ impl Hub {
         self.full = None;
         self.link.up = true;
         self.link.last_edit = None;
+        self.link.radio = Value::Null;
+        self.radio(mtu, None, None, None, None, None);
         self.branch_limit = 64;
         self.link.connected = false;
         self.files.cut();
@@ -1662,6 +1675,7 @@ impl Hub {
     pub fn link_down(&mut self) {
         if std::mem::take(&mut self.link.entered) { self.lost = Some(Instant::now()) }
         self.link.up = false;
+        self.link.radio = Value::Null;
         self.lost_room();
     }
     fn lost_room(&mut self) {
@@ -1958,13 +1972,19 @@ impl Hub {
                     self.out.drop_speed(sid, run);
                     let up = self.speed.serve.take().map_or(0, |s| s.up);
                     let down = m["down"].as_u64().unwrap_or(0).min(100_000_000) as u32;
-                    if up > 0 && down > 0 { self.speed.last = Some((down, up, m["ping"].as_f64().unwrap_or(0.0).clamp(0.0, 60_000.0))) }
+                    if up > 0 && down > 0 {
+                        self.speed.typing = None;
+                        self.speed.last = Some((down, up, m["ping"].as_f64().unwrap_or(0.0).clamp(0.0, 60_000.0)))
+                    }
                 }
                 _ => {}
             }
             return;
         }
         let Some(r) = &mut self.speed.run else { return };
+        if r.step == Step::Typing && t == "speedno" {
+            return r.echo(run, now)
+        }
         if r.meter.run != run { return }
         match t {
             "speedgo" if r.step == Step::Ask => r.step = Step::Ping,
@@ -1981,9 +2001,26 @@ impl Hub {
         if r.rtt.len() < speed::PINGS {
             self.speed_ping();
         } else {
-            (r.step, r.feed) = (Step::Move, Some(Feed::new(run, 0)));
-            self.link.wake.notify_one();
+            r.step = Step::Typing;
+            self.link.typing_ready.notify_one();
         }
+    }
+    pub fn typing_ready(&self) -> Arc<Notify> { self.link.typing_ready.clone() }
+    // v0.2.0 chỉ cho 5 speedping. Khi đã giữ lượt đo, mỗi yêu cầu speed khác
+    // được trả speedno kèm đúng mã, kể cả khi còn nhiều mẫu đang trên đường.
+    pub fn typing_tick(&mut self) -> bool {
+        let Some(r) = self.speed.run.as_mut().filter(|r| r.step == Step::Typing) else { return false };
+        if r.probes.len() < speed::SAMPLES {
+            r.asked = Instant::now();
+            r.probes.push(Some(r.asked));
+            let run = r.meter.run.wrapping_add(r.probes.len() as u32);
+            self.send_up(0, json!({"t":"speed", "size":speed::SIZE, "run":run}).to_string().into_bytes());
+        } else if r.samples.len() == speed::SAMPLES || r.asked.elapsed() >= Duration::from_secs(1) {
+            (r.step, r.feed) = (Step::Move, Some(Feed::new(r.meter.run, 0)));
+            self.link.wake.notify_one();
+            return false
+        }
+        true
     }
     fn speed_ping(&mut self) {
         let Some(r) = &mut self.speed.run else { return };
@@ -2023,6 +2060,7 @@ impl Hub {
         if let Some(down) = down {
             let run = r.meter.run;
             let (up, ping) = (r.meter.up.unwrap_or_default(), r.ping());
+            self.speed.typing = r.typing();
             self.link.out.drop_speed(self.link.sid, run);
             self.speed.run = None;
             self.speed.last = Some((up, down, ping));
@@ -2039,7 +2077,7 @@ impl Hub {
             match r.step {
                 Step::Ask => { let run = r.meter.run; r.asked = Instant::now(); self.send_up(0, json!({"t": "speed", "size": speed::SIZE, "run":run}).to_string().into_bytes()) }
                 Step::Ping => self.speed_ping(),
-                Step::Move => {}
+                Step::Typing | Step::Move => {}
             }
         }
     }
@@ -2191,9 +2229,7 @@ impl Hub {
         self.noted = Default::default();
         self.lock = None;
         self.out.key = None;
-        let last = self.speed.last;
-        self.speed = Speed::default();
-        self.speed.last = last;
+        self.speed = Speed { last: self.speed.last, typing: self.speed.typing, ..Speed::default() };
         self.gap = self.base_gap;
         self.full = None;
         self.limit = self.saved_limit;
@@ -2259,7 +2295,7 @@ impl Hub {
             "moved": (self.moved.n > 0).then(|| json!({"n": self.moved.n, "from": self.moved.from, "to": self.moved.to, "how": self.moved.how})),
             "tx": p(self.link.out.progress.or(self.out.progress).filter(|_| !quiet)),
             "rx": p(self.inbox.progress().filter(|_| !quiet)),
-            "speed": speed, "measure": measure, "chunk": if self.role == Role::Client { self.link.chunk } else { 0 },
+            "radio": self.link.radio, "speed": speed, "measure": measure, "chunk": if self.role == Role::Client { self.link.chunk } else { 0 },
             "limitedHost": self.role == Role::Host && self.shared.is_some(),
             "take": self.link.take.status(self.link.listed, !self.crew.room.is_empty()),
             "saveError": self.origin_error || self.rooms.values().any(|r| r.save_failed || !r.savable),
@@ -3413,6 +3449,18 @@ mod tests {
     }
 
     #[test]
+    fn radio_tracks_the_current_link() {
+        let mut a = hub("A");
+        join(&mut a);
+        assert_eq!(a.status()["radio"]["mtu"], 247);
+        assert!(a.status()["radio"]["boost"].is_null());
+        a.radio(Some(527), Some(11.25), Some(0), Some("2M"), Some("1M"), Some(true));
+        assert_eq!(a.status()["radio"], json!({"mtu":527, "intervalMs":11.25, "latency":0, "txPhy":"2M", "rxPhy":"1M", "boost":true}));
+        a.link_down();
+        assert!(a.status()["radio"].is_null());
+    }
+
+    #[test]
     fn speed_stop_discards_pending_chunks_and_retries() {
         let mut a = hub("A");
         let sid = a.link.sid;
@@ -3451,8 +3499,13 @@ mod tests {
             air(&mut h, &mut [&mut a, &mut b], |_| false);
             if !pass.is_empty() { for k in [&mut a, &mut b] { k.unlock(pass) } air(&mut h, &mut [&mut a, &mut b], |_| false) }
             a.speed_start().unwrap();
-            for _ in 0..60 { if let Some(c) = a.next_chunk() { h.host_chunk(&c) } if let Some(c) = h.next_chunk() { a.link_chunk(&c); b.link_chunk(&c) } }
+            for _ in 0..60 {
+                a.typing_tick();
+                if let Some(c) = a.next_chunk() { h.host_chunk(&c) }
+                if let Some(c) = h.next_chunk() { a.link_chunk(&c); b.link_chunk(&c) }
+            }
             assert_eq!(a.status()["measure"]["state"], "run");
+            assert!(a.speed.run.as_ref().is_some_and(|r| r.step == Step::Move));
             assert!(a.status()["tx"].is_null() && a.link.out.waiting(a.link.sid, 0) <= 2);
             // đang đo mà gõ: chữ đi ngay mẩu sau
             typed(&mut a, "r", &ua, "chen ngang");
@@ -3467,6 +3520,8 @@ mod tests {
             air(&mut h, &mut [&mut a, &mut b], |_| false);
             assert_eq!(b.status()["measure"]["state"], "error");
             let s = a.status();
+            let typing = &s["speed"]["typing"];
+            assert!(typing["p90"].as_f64().unwrap() >= typing["median"].as_f64().unwrap());
             assert!(s["measure"].is_null() && s["speed"]["up"].as_u64() > Some(0) && s["speed"]["down"].as_u64() > Some(0), "{s}");
             assert_eq!((&h.status()["speed"]["up"], &h.status()["speed"]["down"]), (&s["speed"]["down"], &s["speed"]["up"]));
             assert!(h.speed.serve.is_none() && !a.heavy() && !h.heavy());
@@ -3554,6 +3609,11 @@ mod tests {
         a.speed_start().unwrap();
         for _ in 0..8 {
             air(&mut h, &mut [&mut a], |n| n % 23 == 0);
+            for _ in 0..=speed::SAMPLES {
+                if !a.speed.run.as_ref().is_some_and(|r| r.step == Step::Typing) { break }
+                a.typing_tick();
+                air(&mut h, &mut [&mut a], |n| n % 23 == 0);
+            }
             if a.speed.run.is_none() { break }
             std::thread::sleep(Duration::from_millis(1600));
             a.tick(1);

@@ -474,6 +474,8 @@ async function copyLog () {
     'role=' + s.role + ' id=' + id(s.machine) + ' via=' + (s.connected ? 'host ' + id(s.via) : '-'),
     'BLE=' + (s.connections ?? 0) + (s.role === 'host' ? ' people=' + s.people + '/' + s.limit : ''),
     'speed=' + (v ? `up ${v.up} B/s, down ${v.down} B/s, ping ${v.ping} ms` : '-'),
+    ...(s.radio ? ['radio=' + JSON.stringify(s.radio)] : []),
+    ...(v?.typing ? [`typing median ${v.typing.median} ms, p90 ${v.typing.p90} ms`] : []),
     ...events
   ]
   if (s.ble === 'error') lines.push('Bluetooth error')
@@ -542,10 +544,21 @@ function renderRoom () {
         ? `<div class="row"><progress max="100"></progress><span id="speed-pct"></span><button class="btn" data-a="measure-stop">${t('Huỷ')}</button></div>`
         : (m?.error ? `<p class="bad" role="alert">${esc(t(m.error))}</p>` : '') +
           (v ? `<dl>${row(t('Gửi đi'), kb(v.up))}${row(t('Nhận về'), kb(v.down))}${row(t('Độ trễ'), t('{n} ms', { n: n(v.ping) }))}${guest ? row(t('Cỡ mẩu'), t('{n} byte', { n: s.chunk })) : ''}</dl>
+            ${guest ? `<p id="typing-delay">${v.typing ? t('Độ trễ khi gõ (khứ hồi) — trung vị {a} ms, p90 {b} ms', { a: n(v.typing.median), b: n(v.typing.p90) }) : t('Độ trễ khi gõ — chưa đủ phản hồi')}</p>` : ''}
             <p>${t('Với tốc độ này, một ảnh 150 KB mất khoảng {a} giây để gửi đi và {b} giây để nhận về.', { a: secs(v.up), b: secs(v.down) })}</p>` : '') +
           (guest ? `<div class="row"><button class="btn" data-a="measure">${v ? t('Đo lại') : t('Đo tốc độ')}</button></div>` : '')) +
+        (guest ? '<p class="hint" id="radio-info"></p>' : '') +
         `<p class="hint">${guest ? t('App gửi thử 200 KB tới máy nối trực tiếp rồi nhận ngược lại, mất từ vài giây đến nửa phút. Trong lúc đo vẫn ghi bình thường.') : t('Do một máy trong phòng đo gần đây nhất.')}</p>`
       speedKey = key
+    }
+    if (guest) {
+      const r = s.radio || {}; const unknown = t('không rõ')
+      const phy = r.txPhy === r.rxPhy ? r.txPhy ?? unknown : t('gửi {a}, nhận {b}', { a: r.txPhy ?? unknown, b: r.rxPhy ?? unknown })
+      $('#radio-info').textContent = t('Nhịp sóng {interval}, độ trễ cho phép {latency}, PHY {phy}, MTU {mtu}, tăng tốc {boost}', {
+        interval: r.intervalMs == null ? unknown : t('{n} ms', { n: r.intervalMs.toLocaleString(prefs.locale) }),
+        latency: r.latency == null ? unknown : t('{n} nhịp', { n: r.latency }),
+        phy, mtu: r.mtu ?? unknown, boost: r.boost == null ? unknown : r.boost ? t('đã cấp') : t('chưa cấp')
+      })
     }
     if (m?.state === 'run') { $('progress', speedBox).value = m.pct; $('#speed-pct').textContent = m.pct + '%' }
   }

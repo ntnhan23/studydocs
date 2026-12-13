@@ -782,33 +782,58 @@ async fn boost(app: &App, p: &Peripheral) {
     use windows::Devices::Bluetooth::{BluetoothLEDevice, BluetoothLEPreferredConnectionParameters as Params, BluetoothLEPreferredConnectionParametersRequest as Request, BluetoothLEPreferredConnectionParametersRequestStatus as Status};
     struct Held(Request);
     impl Drop for Held { fn drop(&mut self) { let _ = self.0.Close(); } }
-    let ready = async { Ok::<_, windows::core::Error>((Params::ThroughputOptimized()?, BluetoothLEDevice::FromBluetoothAddressAsync(p.address().into())?.await?)) };
-    let (want, device) = match ready.await {
-        Ok(v) => v,
-        Err(e) => { crate::log!("Không xin được khoảng kết nối ngắn (cần Windows 11): {}", e.code()); return std::future::pending().await }
+    fn phy(info: windows::core::Result<windows::Devices::Bluetooth::BluetoothLEConnectionPhyInfo>) -> Option<&'static str> {
+        let p = info.ok()?;
+        if p.IsUncoded2MPhy() == Ok(true) { Some("2M") }
+        else if p.IsUncoded1MPhy() == Ok(true) { Some("1M") }
+        else if p.IsCodedPhy() == Ok(true) { Some("Coded") }
+        else { None }
+    }
+    let ready = async { BluetoothLEDevice::FromBluetoothAddressAsync(p.address().into())?.await };
+    let device = match ready.await {
+        Ok(v) => Some(v),
+        Err(e) => { crate::log!("Không đọc được thiết bị Bluetooth: {}", e.code()); None }
+    };
+    let mut want = match Params::ThroughputOptimized() {
+        Ok(v) => Some(v),
+        Err(e) => { crate::log!("Không xin được khoảng kết nối ngắn (cần Windows 11): {}", e.code()); None }
     };
     let mut held: Option<Held> = None;
     let mut last_heavy = None;
     loop {
-        sleep(Duration::from_millis(250)).await;
-        let active = {
-            let hub = app.hub();
-            if hub.heavy() { last_heavy = Some(Instant::now()) }
-            last_heavy.is_some_and(|at| at.elapsed() < Duration::from_secs(10))
-        };
-        if active {
-            if held.is_none() {
-                match device.RequestPreferredConnectionParameters(&want) {
-                    Ok(r) => { crate::log!("Xin khoảng kết nối ngắn: {}", if r.Status() == Ok(Status::Success) { "được" } else { "không được" }); held = Some(Held(r)) }
-                    Err(e) => { crate::log!("Không xin được khoảng kết nối ngắn: {}", e.code()); return std::future::pending().await }
+        if let Some(d) = &device {
+            if app.hub().heavy() {
+                last_heavy = Some(Instant::now());
+                if let Some(params) = want.as_ref().filter(|_| held.is_none()) {
+                    match d.RequestPreferredConnectionParameters(params) {
+                        Ok(r) => { crate::log!("Xin kho?ng k?t n?i ng?n: {}", if r.Status() == Ok(Status::Success) { "???c" } else { "kh?ng ???c" }); held = Some(Held(r)) }
+                        Err(e) => { crate::log!("Không xin được khoảng kết nối ngắn: {}", e.code()); want = None }
+                    }
                 }
-            }
-        } else { held = None }
+            } else if last_heavy.is_some_and(|at| at.elapsed() >= Duration::from_secs(10)) { held = None }
+            let granted = match &held {
+                Some(r) => r.0.Status().ok().map(|s| s == Status::Success),
+                None => Some(false),
+            };
+            let params = d.GetConnectionParameters().ok();
+            let interval = params.as_ref().and_then(|v| v.ConnectionInterval().ok()).filter(|v| (6..=3200).contains(v)).map(|v| f64::from(v) * 1.25);
+            let latency = params.and_then(|v| v.ConnectionLatency().ok());
+            let mode = d.GetConnectionPhy().ok();
+            let tx = mode.as_ref().and_then(|v| phy(v.TransmitInfo()));
+            let rx = mode.and_then(|v| phy(v.ReceiveInfo()));
+            app.hub().radio(Some(p.mtu()), interval, latency, tx, rx, granted);
+        } else {
+            app.hub().radio(Some(p.mtu()), None, None, None, None, None);
+        }
+        sleep(Duration::from_millis(250)).await;
     }
 }
 #[cfg(not(windows))]
-async fn boost(_: &App, _: &Peripheral) {
-    std::future::pending().await
+async fn boost(app: &App, p: &Peripheral) {
+    loop {
+        sleep(Duration::from_secs(1)).await;
+        app.hub().radio(Some(p.mtu()), None, None, None, None, None);
+    }
 }
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -887,6 +912,18 @@ where
         "Chủ phòng đã ngắt kết nối".to_string()
     };
     let writer = pump(app, true, &write);
+    let typing = async {
+        let ready = app.hub().typing_ready();
+        loop {
+            ready.notified().await;
+            let mut timer = tokio::time::interval(Duration::from_millis(100));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                timer.tick().await;
+                if !app.hub().typing_tick() { break }
+            }
+        }
+    };
     let watchdog = async {
         loop {
             sleep(Duration::from_secs(1)).await;
@@ -901,6 +938,7 @@ where
     let result = tokio::select! {
         _ = async { (&mut downstream).await; std::future::pending::<()>().await } => unreachable!(),
         e = reader => Err(e),
+        _ = typing => unreachable!(),
         e = writer => Err(e),
         e = watchdog => Err(e),
         // rời phòng: chữ vừa gõ còn trong hàng đợi phải tới nơi đã, rồi mới chào để chủ phòng xoá con trỏ của mình ngay

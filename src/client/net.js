@@ -739,7 +739,9 @@ class BleSocket {
 
 // ---------- API dùng chung cho giao diện ----------
 // status: { role: 'none'|'host'|'client', ble: 'off'|'starting'|'on'|'error', error, room, peers, connected, joining, joinSlow, tx, rx, alive,
-//   speed: { up, down, ping } | null (số đo gần nhất, byte/giây và ms, nhìn từ máy này), measure: { state: 'run'|'error', pct, error } | null, chunk }
+//   radio: { mtu, intervalMs, latency, txPhy, rxPhy, boost } | null (latency tính theo nhịp, null nếu không rõ),
+//   speed: { up, down, ping, typing: { median, p90 } | null } | null (byte/giây và ms, nhìn từ máy này),
+//   measure: { state: 'run'|'error', pct, error } | null, chunk }
 const post = async (path, body) => {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
   const j = await r.json().catch(() => ({}))

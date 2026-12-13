@@ -102,6 +102,10 @@ const EN = {
   'Chưa làm được': 'That did not work', 'Ứng dụng không trả lời': 'The app did not respond',
   // đo tốc độ
   'Tốc độ Bluetooth': 'Bluetooth speed', 'Đo tốc độ': 'Measure speed', 'Đo lại': 'Measure again', 'Đang đo...': 'Measuring...',
+  'Độ trễ khi gõ (khứ hồi) — trung vị {a} ms, p90 {b} ms': 'Typing latency (round trip) — median {a} ms, p90 {b} ms',
+  'Độ trễ khi gõ — chưa đủ phản hồi': 'Typing latency — too few replies',
+  'Nhịp sóng {interval}, độ trễ cho phép {latency}, PHY {phy}, MTU {mtu}, tăng tốc {boost}': 'Connection interval {interval}, peripheral latency {latency}, PHY {phy}, MTU {mtu}, boost {boost}',
+  'gửi {a}, nhận {b}': 'TX {a}, RX {b}', '{n} nhịp': '{n} intervals', 'không rõ': 'unknown', 'đã cấp': 'granted', 'chưa cấp': 'inactive',
   'Gửi đi': 'Sending', 'Nhận về': 'Receiving', 'Độ trễ': 'Delay', 'Cỡ mẩu': 'Chunk size', '{n} KB/giây': '{n} KB/s', '{n} ms': '{n} ms', '{n} byte': '{n} bytes',
   'Với tốc độ này, một ảnh 150 KB mất khoảng {a} giây để gửi đi và {b} giây để nhận về.': 'At this speed, a 150 KB image takes about {a} seconds to send and {b} seconds to receive.',
   'App gửi thử 200 KB tới máy nối trực tiếp rồi nhận ngược lại, mất từ vài giây đến nửa phút. Trong lúc đo vẫn ghi bình thường.': 'The app sends 200 KB to the directly connected computer and receives the same back, which takes from a few seconds to half a minute. You can keep writing meanwhile.',

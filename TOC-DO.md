@@ -4,6 +4,12 @@ Mở ứng dụng trên hai máy. Trong Phòng học, một máy mở phòng, m�
 
 Mỗi lượt có 5 ping và 25 khối ngẫu nhiên 8.000 byte mỗi chiều. Bên nhận tính tốc độ từ khối đầu tiên nhận đủ đến khi nhận đủ cả 25 khối, không đếm trùng khối bù. 1 KB = 1.000 byte. Hết 60 giây hoặc mất tiến triển 15 giây thì lượt đo thất bại. Chủ phòng chỉ nhận một lượt mỗi lần và cách nhau ít nhất 8 giây.
 
+### Độ trễ khi gõ
+
+Sau 5 ping, máy khách gửi 30 yêu cầu nhỏ trên làn thường, cách nhau 100 ms, trước khi gửi các khối lớn. Chủ phòng đang giữ lượt đo nên trả lời từng yêu cầu khác bằng `speedno` kèm mã lượt, kể cả ở v0.2.0. Mỗi mã chỉ tính một lần. Máy khách chờ thêm tối đa một giây sau mẫu cuối. Khi có ít nhất 10 phản hồi, thẻ hiện trung vị và p90 của thời gian khứ hồi. Có ít nhất 90% số phản hồi về trong thời gian p90.
+
+Khi chụp thẻ trên máy khách, dòng nhỏ cho biết nhịp kết nối hiện tại, số nhịp mà thiết bị ngoại vi được phép bỏ qua, PHY, MTU và trạng thái cấp tăng tốc. Windows 11 có thể cấp yêu cầu tăng tốc mà nhịp thực tế vẫn giữ nguyên. Thông số nào hệ điều hành không cung cấp sẽ hiện “không rõ”.
+
 ## Cỡ mẩu
 
 btleplug 0.13.5 lấy ATT MTU qua MaxPduSize trên Windows, độ dài ghi không phản hồi cộng 3 trên macOS và thông tin characteristic trên BlueZ. Khách báo lại giới hạn trong hello. Chủ phòng kiểm tra thêm MaxPduSize của GattSession trên Windows, maximumUpdateValueLength của CBCentral trên macOS hoặc MTU của yêu cầu ghi trên BlueZ rồi phát chung theo giới hạn thấp nhất. Web Bluetooth không cho đọc MTU nên dùng 20 byte cả hai chiều.

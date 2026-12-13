@@ -40,11 +40,11 @@ echo "== đo tốc độ, sóng 40 KB/giây"
 EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T"); air="--no-open --bus-delay 0 --bus-rate 40000 --bus-rtt 30 --bus-mtu 527"
 base=$(node --input-type=module -e "import { freeBase } from './test/cong.mjs'; console.log(await freeBase(4570, 3))") || exit 1
 bus="ws://127.0.0.1:$base/busdebug"
-"$EXE" --port "$base" --data "$T/a" --host --debug-bus $air >/dev/null & p=$!
+"${HOST_EXE:-$EXE}" --port "$base" --data "$T/a" --host --debug-bus $air >/dev/null & p=$!
 "$EXE" --port "$((base+1))" --data "$T/b" --bus "$bus" $air >/dev/null & q=$!
 "$EXE" --port "$((base+2))" --data "$T/c" --bus "$bus" $air >/dev/null & r=$!
 sleep 1.5
-out=$(node test/toc-do.mjs "http://127.0.0.1:$base" "http://127.0.0.1:$((base+1))" "http://127.0.0.1:$((base+2))" 40000 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
+out=$(BUS_RTT=30 node test/toc-do.mjs "http://127.0.0.1:$base" "http://127.0.0.1:$((base+1))" "http://127.0.0.1:$((base+2))" 40000 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 echo "== tệp PDF, hai máy, sóng 40 KB/giây"
 out=$(node test/pdf-hai.mjs "http://127.0.0.1:$base/" "http://127.0.0.1:$((base+1))/" 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 echo "== bình chọn, hai máy"
