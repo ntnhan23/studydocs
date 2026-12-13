@@ -402,10 +402,7 @@ impl Hub {
         out
     }
     /// Tìm trong mọi tài liệu nằm trên máy này
-    pub fn search(&mut self, query: &str) -> Vec<Value> {
-        self.search_in(query, false)
-    }
-    fn search_in(&mut self, query: &str, remote: bool) -> Vec<Value> {
+    pub fn search_in(&mut self, query: &str, remote: bool, subject: Option<&str>) -> Vec<Value> {
         let files: Vec<_> = self.scan_files().into_iter().filter(|(id, _)| {
             if remote { self.shared(id) } else {
                 !self.link.connected || !self.link.cached.contains(id) || self.link.docs.iter().any(|d| d["id"] == *id)
@@ -416,6 +413,7 @@ impl Hub {
             let info = open.get(id).or_else(|| self.index.get(id).map(|i| &i.2))?;
             Some((entry(id, &info.meta, *at, *n), info))
         });
+        if let Some(s) = subject { return library::in_subject(docs, s, query) }
         library::search(docs, query, &mut |h| self.files.pages(h))
     }
     // Chỉ nút ảnh/tệp trong trang đã chia sẻ mới cấp quyền, kể cả khi trang đã đóng.
@@ -594,8 +592,12 @@ impl Hub {
     pub fn set_meta_remote(&mut self, id: &str, patch: &Value) -> Option<oneshot::Receiver<Value>> {
         self.at_host(id).then(|| self.ask_host(json!({"t": "meta", "id": id, "patch": patch})))
     }
-    pub fn search_remote(&mut self, query: &str) -> Option<oneshot::Receiver<Value>> {
-        (self.role == Role::Client && self.link.connected).then(|| self.ask_host(json!({"t": "find", "q": query})))
+    pub fn search_remote(&mut self, query: &str, subject: Option<&str>) -> Option<oneshot::Receiver<Value>> {
+        (self.role == Role::Client && self.link.connected).then(|| {
+            let mut msg = json!({"t": "find", "q": query});
+            if let Some(s) = subject { msg["findSubject"] = json!(s) }
+            self.ask_host(msg)
+        })
     }
 
     // ---------------------------------------------------------------- gửi
@@ -1318,7 +1320,7 @@ impl Hub {
                 self.ctrl(sid, reply);
             }
             "find" => {
-                let docs = self.search_in(m["q"].as_str().unwrap_or(""), true);
+                let docs = self.search_in(m["q"].as_str().unwrap_or(""), true, m["findSubject"].as_str());
                 self.ctrl(sid, json!({"t": "find", "n": m["n"], "docs": docs}));
             }
             "branch" | "ping" => {
@@ -2475,7 +2477,7 @@ mod tests {
         }
         assert!(a.file("rieng").exists() && a.online("rieng") == 0);
         assert!(library::info_of(&a.rooms["rieng"].doc).meta.subject.is_empty());
-        assert!(a.search_in("bí mật", true).is_empty());
+        assert!(a.search_in("bí mật", true, None).is_empty());
         b.link_down();
         let _p = ui(&mut a, "rieng");
         a.follow();
@@ -2922,7 +2924,7 @@ mod tests {
             air(&mut h, &mut [&mut a, &mut b], |_| false);
             if n == 5 {
                 assert_eq!(b.list().len(), 2);
-                assert_eq!(b.search("tich phan").len(), 2);
+                assert_eq!(b.search_in("tich phan", false, None).len(), 2);
                 assert!(h.delete_local(id).is_err());
                 a.ws_close(id, u.conn);
             }
@@ -2936,7 +2938,7 @@ mod tests {
         air(&mut h, &mut [&mut a, &mut b], |_| false);
         assert_eq!(b.list().len(), 1);
         assert_eq!(b.list()[0]["id"], "rieng");
-        assert_eq!(b.search("tich phan").len(), 1);
+        assert_eq!(b.search_in("tich phan", false, None).len(), 1);
         assert_eq!(std::fs::read(b.file("rieng")).unwrap(), bytes);
     }
 
@@ -3065,16 +3067,16 @@ mod tests {
         assert_eq!(library::meta_of(&b.room("sinh").doc).tags, ["ôn thi"]);
         assert_eq!(h.list()[0]["subject"], "Sinh học");
         // tìm bên chủ phòng và tìm trên máy mình
-        let mut rx = a.search_remote("sinh hoc anh sang").unwrap();
+        let mut rx = a.search_remote("sinh hoc anh sang", None).unwrap();
         air(&mut h, &mut [&mut a, &mut b], |_| false);
         assert_eq!(rx.try_recv().unwrap()["docs"][0]["id"], "sinh");
-        assert_eq!(a.search("anh sang")[0]["id"], "rieng");
+        assert_eq!(a.search_in("anh sang", false, None)[0]["id"], "rieng");
         // thẻ còn nguyên sau khi lưu và mở lại; file đổi thì tìm ra chữ mới
         h.save_all();
         let mut again = Hub::new(h.dir.clone(), "CHU".into()).unwrap();
-        assert_eq!(again.search("on thi").len(), 1);
+        assert_eq!(again.search_in("on thi", false, None).len(), 1);
         put(&mut again, "sinh", "Quang hợp", "nội dung dài hơn hẳn: lục lạp");
-        assert_eq!(again.search("luc lap").len(), 1);
+        assert_eq!(again.search_in("luc lap", false, None).len(), 1);
         assert!(again.set_meta("khong-co", &json!({})).is_err() && again.set_meta("../x", &json!({})).is_err());
     }
 
@@ -3628,7 +3630,7 @@ mod tests {
         assert!(a.sessions[&7].rooms.is_empty());
         a.host_ctrl(7, json!({"t":"open","room":"shared"}));
         assert_eq!(a.sessions[&7].rooms.len(), 1);
-        assert!(a.search_in("secret", true).is_empty());
+        assert!(a.search_in("secret", true, None).is_empty());
     }
 
     #[test]

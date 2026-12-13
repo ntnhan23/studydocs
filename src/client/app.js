@@ -284,22 +284,53 @@ function renderList (subject) { // null = tất cả
   const all = subject === null; const name = all ? t('Thư viện') : subject || t('Chưa xếp môn')
   document.title = name + ' | StudyDocs'
   view().className = 'page-list'
-  view().innerHTML = `<div class="wrap"><header id="banner"></header><div class="filter" id="filter"></div><div class="card"><ul class="docs" id="list"></ul></div></div>`
+  const field = all ? '' : `<label class="subject-find">${icon('search', 20)}<input id="subject-query" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="${t('Tìm trong môn này')}" aria-label="${t('Tìm trong môn này')}"></label>`
+  view().innerHTML = `<div class="wrap"><header id="banner"></header>${field}<div class="filter" id="filter"></div><div class="card"><ul class="docs" id="list"></ul></div></div>`
+  const input = $('#subject-query')
+  let ids = null; let note = ''; let timer; let turn = 0
   const page = livePage(() => {
     const mine = lib.docs.filter((d) => all || (d.subject || '') === subject)
     const tags = [...new Set(mine.flatMap((d) => d.tags || []))].sort((a, b) => a.localeCompare(b, 'vi'))
     if (!tags.includes(tag)) tag = null
-    const live = readers(); const shown = mine.filter((d) => !tag || d.tags?.includes(tag))
+    const live = readers(); const shown = mine.filter((d) => (!tag || d.tags?.includes(tag)) && (!ids || ids.has(d.id)))
+    const message = note || (ids && !shown.length ? t('Không thấy') : '')
+    const rows = shown.map((d) => docRow(d, live)).join('')
     const count = `<p>${t('{n} trang', { n: num(mine.length) })}</p>`
     const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${t('Nhập file .md')}</button>${newButton()}</div>`
     return {
       '#banner': all ? `<div class="plain"><div><h1>${esc(name)}</h1>${count}</div>${tools}</div>` : `<div class="cover ${lib.chalk(subject)}"><div class="plate"><h1>${esc(name)}</h1>${count}</div>${tools}</div>`,
       '#filter': tags.map((x) => `<button class="tag" data-tag="${esc(x)}" aria-pressed="${x === tag}">#${esc(x)}</button>`).join(''),
-      '#list': shown.map((d) => docRow(d, live)).join('') || emptyDocs()
+      '#list': message ? `<li role="status">${esc(message)}</li>${rows}` : rows || emptyDocs()
     }
   })
   const arm = () => { const b = $('#drop-subject'); if (b && !b.armed) { b.armed = true; holdButton(b, () => { lib.drop(subject); location.hash = '#/' }) } }
-  const offArm = lib.onChange(arm); arm()
+  const filter = () => {
+    const q = input.value.trim(); const mine = ++turn
+    clearTimeout(timer)
+    ids = q ? new Set() : null; note = q ? t('Đang tìm...') : ''
+    page.paint()
+    if (!q) return
+    timer = setTimeout(async () => {
+      try {
+        const result = await net.search(q, subject)
+        if (mine !== turn) return
+        // Chủ phòng cũ trả cả kết quả chỉ khớp môn hoặc thẻ.
+        ids = new Set(result.docs.filter((d) => !d.hits || d.titleParts || d.hits.length).map((d) => d.id))
+        note = result.partial ? t('Chủ phòng chưa trả lời, mới tìm trên máy này.') : ''
+      } catch {
+        if (mine !== turn) return
+        note = t('Chưa tìm được. Thử lại sau.')
+      }
+      page.paint()
+    }, 150)
+  }
+  if (input) input.oninput = filter
+  let lastDocs = lib.docs
+  const offArm = lib.onChange(() => {
+    arm()
+    if (input?.value.trim() && lastDocs !== lib.docs) filter()
+    lastDocs = lib.docs
+  }); arm()
   view().onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return
     if (b.id === 'new') newDoc(subject || '')
@@ -314,7 +345,7 @@ function renderList (subject) { // null = tất cả
     }
     if (b.dataset.tag != null) { tag = b.dataset.tag === tag ? null : b.dataset.tag; page.paint() }
   }
-  return () => { offArm(); page.stop() }
+  return () => { turn++; clearTimeout(timer); offArm(); page.stop() }
 }
 
 // =====================================================================

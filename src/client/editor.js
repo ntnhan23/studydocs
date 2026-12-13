@@ -1,5 +1,6 @@
 // Trang soạn thảo một tài liệu (TipTap + Yjs)
 import { Editor } from '@tiptap/core'
+import { PageFind, mountFind } from './pagefind.js'
 import Collaboration from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
 import Placeholder from '@tiptap/extension-placeholder'
@@ -109,6 +110,7 @@ export function renderEditor (docId, view) {
     element: $('#page'),
     extensions: [
       ...contentExtensions(() => editor),
+      PageFind,
       Collaboration.configure({ document: ydoc, field: 'content' }),
       CollaborationCaret.configure({ provider,
         user: { name: user.name, color: user.color },
@@ -144,6 +146,7 @@ export function renderEditor (docId, view) {
     }
   })
   window.editor = editor // để kiểm thử
+  mountFind(editor, view, ac.signal)
 
   // ----- Ảnh đang chèn: khung "thả vào đây" -----
   const paper = $('.paper'); let overs = 0

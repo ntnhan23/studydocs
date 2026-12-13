@@ -125,6 +125,8 @@ const EN = {
   'Hiện con trỏ của mọi người': "Show everyone's cursors", 'Hiện con trỏ của {name}': 'Show the cursor of {name}',
   // tra cứu
   'Tra cứu': 'Search', 'Kết quả': 'Results', 'chọn': 'select', 'mở': 'open', 'đóng': 'close',
+  'Tìm trong trang': 'Find in page', 'Thay bằng': 'Replace with', 'Thay thế': 'Replace', 'Thay tất cả': 'Replace all',
+  'Tìm trong môn này': 'Search this subject', 'Ctrl+F để tìm trong trang này': 'Ctrl+F to search this page',
   'Chủ phòng chưa trả lời, mới tìm trên máy này.': 'The host has not answered. These results are from this computer only.',
   'Không thấy "{q}" trong tài liệu nào. Thử ít từ hơn.': 'No document contains "{q}". Try fewer words.', 'Chưa có tài liệu nào để tra cứu.': 'There are no documents to search yet.', 'Chưa tìm được. Thử lại sau.': 'Search failed. Try again later.',
   // công thức, phông

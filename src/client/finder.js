@@ -15,6 +15,11 @@ export function openFinder (onPick) {
   d.innerHTML = `<label class="finder-box">${icon('search', 22)}<input type="text" role="combobox" aria-expanded="true" aria-controls="found" aria-label="${t('Tra cứu')}" placeholder="${t('Tìm công thức, định nghĩa, bài ghi…')}" autocomplete="off" spellcheck="false"></label>
     <div id="found" role="listbox" aria-label="${t('Kết quả')}"></div>
     <footer><span><kbd>↑</kbd><kbd>↓</kbd> ${t('chọn')}</span><span><kbd>Enter</kbd> ${t('mở')}</span><span><kbd>Esc</kbd> ${t('đóng')}</span></footer>`
+  if (document.querySelector('.doc-view:not(.board-view) #page') && !document.querySelector('.pdf-full')) {
+    const hint = document.createElement('span')
+    hint.textContent = t('Ctrl+F để tìm trong trang này')
+    d.querySelector('footer').append(hint)
+  }
   document.body.append(d)
   const input = d.querySelector('input'); const box = d.querySelector('#found')
   let turn = 0; let timer; let at = 0
