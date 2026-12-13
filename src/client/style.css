@@ -206,8 +206,12 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 /* ---------- Trang soạn thảo ---------- */
 #view.doc-view { display: flex; flex-direction: column; overflow: hidden; }
 .doc-head { display: flex; align-items: center; gap: 10px; padding: 12px 20px 10px; flex: none; }
+.btn.go-back { flex: none; max-width: min(24vw, 200px); padding: 5px 10px; font-size: 14px; }
+.go-back span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#fold.expand, #open-side { background: var(--marker); color: var(--on-marker); border: var(--line); align-items: center; gap: 5px; font-size: 14px; font-weight: 600; padding: 5px 8px; }
+#fold.expand:hover, #open-side:hover { box-shadow: 2px 2px 0 var(--ink); }
 .crumb { margin: 0 auto 0 0; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-soft); }
-.crumb a { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--ink); font-weight: 600; text-decoration: none; } .crumb a:hover { text-decoration: underline; }
+.crumb a { min-width: 0; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--ink); font-weight: 600; text-decoration: none; } .crumb a:hover span { text-decoration: underline; text-underline-offset: 3px; }
 .crumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-status=off] #status:not(.bad), [data-avatars=off] #people { display: none; }
 .status { font-size: 13.5px; color: var(--text-soft); min-width: 0; } .status.bad { color: var(--red); font-weight: 600; }
@@ -215,7 +219,8 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 progress { appearance: none; width: 96px; height: 12px; border: 1.5px solid var(--ink); border-radius: 6px 5px 7px 4px; overflow: hidden; background: var(--surface); }
 progress::-webkit-progress-bar { background: var(--surface); } progress::-webkit-progress-value { background: repeating-linear-gradient(135deg, var(--ink) 0 2px, transparent 2px 6px) var(--marker); }
 #carets.off { opacity: .5; }
-.toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 2px; align-self: center; max-width: calc(100% - 32px); padding: 4px 10px; margin: 0 16px 14px; background: var(--surface); border: var(--line); border-radius: var(--r); flex: none; }
+.toolbar > * { flex: none; }
+.toolbar { display: flex; align-items: center; flex-wrap: nowrap; justify-content: center; gap: 2px; align-self: center; max-width: calc(100% - 32px); padding: 4px 10px; margin: 0 16px 14px; background: var(--surface); border: var(--line); border-radius: var(--r); flex: none; }
 .tb { position: relative; z-index: 0; border: 0; background: none; width: 33px; height: 33px; border-radius: 8px 6px 9px 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); padding: 0; }
 .tb:hover { box-shadow: inset 0 0 0 1.5px var(--rule); }
 .tb.active { background: var(--marker); color: var(--on-marker); }
@@ -388,10 +393,20 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
   h1 { font-size: 34px; } .cover h1 { font-size: 30px; }
   .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .book { padding: 12px 8px 10px 22px; } .plate { padding: 4px 8px; min-width: 0; } .plate b { font-size: 21px; }
   .card { padding: 4px 10px; } .doc { gap: 8px; } .doc time { display: none; } .doc-tools .icon-btn { padding: 5px; }
-  .doc-head { flex-wrap: wrap; padding: 8px 10px; } .doc-head .crumb { flex: 1 0 calc(100% - 50px); }
+  .doc-head { flex-wrap: wrap; padding: 8px 10px; } .doc-head .crumb { flex: 1 1 30%; overflow: hidden; }
+  .btn.go-back { max-width: 38vw; padding: 5px 7px; }
+  #fold.expand span { display: none; }
+  .doc-head .status { flex: 1 0 40%; }
+  .doc-head .people { margin-left: auto; }
   .toolbar { margin: 0 8px 10px; max-width: calc(100% - 16px); justify-content: flex-start; }
   .canvas { padding: 2px 12px 32px 8px; }
   input.doc-title { font-size: 31px; padding: 20px 18px 0; } .tags { margin: 8px 18px 0; } .prose { padding: 18px 18px 64px; min-height: 60vh; }
+}
+@media (max-width: 480px) {
+  .toolbar { gap: 1px; padding-inline: 4px; }
+  .toolbar .sep { display: none; margin: 0; }
+  .toolbar .tb { width: 29px; }
+  .toolbar select { width: 90px; font-size: 13px; text-overflow: ellipsis; }
 }
 
 /* ---------- Lịch sử phiên bản ---------- */
@@ -458,7 +473,7 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 .endOfContent { position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; } .selecting .endOfContent { top: 0; } /* chặn vùng chọn nhảy lung tung khi kéo qua chỗ trống */
 ::highlight(pdf-hit) { background: #ffe789; } ::highlight(pdf-now) { background: #ffab5c; }
 @media (max-width: 900px) { .pdf-full header { flex-wrap: wrap; } .pdf-full h2 { font-size: 20px; } .pdf-tools { order: 3; flex: 1 0 100%; justify-content: center; } .pdf-ends { flex: none; } .pdf-find { top: 112px; right: 16px; } .pdf-find input { width: 150px; } }
-@media (max-width: 640px) { .pdf-tools .sep { margin: 0 3px; } .pdf-page > span:first-child { display: none; } }
+@media (max-width: 640px) { .pdf-full header { gap: 6px; padding: 8px; } .pdf-tools .sep { margin: 0 3px; } .pdf-page > span:first-child { display: none; } }
 
 /* ---------- Chuyển động (phần chạy bằng JS ở motion.js) ---------- */
 [data-motion=on] .btn, [data-motion=on] .book, [data-motion=on] .find { transition: transform .15s cubic-bezier(.2,.8,.2,1), box-shadow .15s cubic-bezier(.2,.8,.2,1); }

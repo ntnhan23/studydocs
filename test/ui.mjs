@@ -164,7 +164,46 @@ await until(b, () => document.querySelector('#tags').textContent.includes('#cơ 
 await a.click('.prose h1'); await a.keyboard.press('Control+Shift+k'); await a.waitForSelector('dialog[open]'); await shot(a, '3-hop-thoai'); await a.keyboard.press('Escape')
 await shot(a, '4-soan-thao'); await shot(b, '5-may-b')
 
+// Đổi kích thước ngay trên cùng trang để kiểm tra cả lúc nút trở lại thanh.
+const checkToolbar = async (width, open) => {
+  await a.waitForFunction(open => {
+    const tb = document.querySelector('#toolbar')
+    const side = document.querySelector('#side')
+    if ((!!side.offsetWidth && getComputedStyle(side).visibility === 'visible') !== open) return false
+    const more = tb.querySelector('[data-cmd=more]')
+    const mid = el => el.offsetTop + el.offsetHeight / 2
+    return more.offsetWidth && tb.querySelector('#block').offsetWidth && tb.scrollWidth <= tb.clientWidth &&
+      [...tb.children].every(el => !el.offsetWidth || Math.abs(mid(el) - mid(more)) <= 1)
+  }, open, { timeout: 4000 })
+  for (const cmd of ['undo', 'redo', 'bold', 'italic', 'underline', 'bullet', 'ordered', 'insert', 'more']) assert.ok(await a.isVisible('[data-cmd=' + cmd + ']'), cmd + ' ' + width)
+  if (!open) assert.equal(await a.getAttribute('#fold', 'title'), 'Mở thanh bên')
+}
+await a.evaluate(() => document.fonts.ready.then(() => true))
+for (const theme of ['light', 'dark']) {
+  await a.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+  for (const width of [1440, 1280, 1100, 950, 800, 600, 390]) {
+    await a.setViewportSize({ width, height: 860 })
+    await checkToolbar(width, width > 900)
+    await a.click('#fold')
+    await checkToolbar(width, width <= 900)
+    if (width > 900) await a.click('#fold')
+    else await a.keyboard.press('Escape')
+    await checkToolbar(width, width > 900)
+  }
+  assert.ok(!await a.isVisible('[data-cmd=color]'))
+  await a.click('[data-cmd=more]'); await a.click('.dd-item:has-text("Màu chữ")')
+  await a.waitForSelector('.swatches'); await a.keyboard.press('Escape')
+}
+await a.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+await a.setViewportSize({ width: 1280, height: 860 })
+await a.waitForSelector('[data-cmd=color]')
+ok('thanh định dạng một dòng, mở/thu thanh bên ở 7 bề ngang, sáng và tối')
+
 // về danh sách rồi mở lại
+assert.equal(await a.textContent('#doc-back'), 'Vật lý')
+await a.click('#doc-back'); await a.waitForSelector('.cover h1:has-text("Vật lý")')
+await a.click('.doc a:has-text("Ôn tập chương 3")'); await a.waitForSelector('#crumb a:has-text("Vật lý")')
+assert.equal(await a.locator('#crumb a').evaluate(el => el.hash), '#/m/' + encodeURIComponent('Vật lý'))
 await a.click('#crumb a'); await a.waitForSelector('.cover'); await a.waitForSelector('.doc a:has-text("Ôn tập chương 3")'); await a.click('.doc [data-pin]'); await shot(a, '6a-mon')
 await a.fill('#subject-query', 'khongcotrangnay')
 await a.waitForSelector('#list [role=status]:has-text("Không thấy")')
@@ -175,12 +214,27 @@ for (const q of ['on tap chuong', 'binh go o day']) {
 }
 await a.fill('#subject-query', ''); ok('lọc trong môn theo tên và nội dung không dấu')
 await a.click('.brand'); await a.waitForSelector('#pins a:has-text("Ôn tập chương 3")'); ok('ghim hiện ở thư viện'); await shot(a, '6-thu-vien')
+await a.click('#pins a:has-text("Ôn tập chương 3")'); await a.waitForSelector('#doc-back:has-text("Tổng quan")')
+await a.keyboard.press('Alt+ArrowLeft'); await a.waitForSelector('#pins a')
+await a.click('nav a[href="#/all"]'); await a.waitForSelector('#banner h1:has-text("Thư viện")')
+await a.click('.doc a:has-text("Ôn tập chương 3")'); await a.waitForSelector('#doc-back:has-text("Thư viện")')
+await a.click('#doc-back'); await a.waitForSelector('#banner h1:has-text("Thư viện")')
+await a.click('.brand'); await a.waitForSelector('#pins a')
+for (const action of ['mouse', 'mac']) {
+  await a.click('#pins a:has-text("Ôn tập chương 3")'); await a.waitForSelector('#doc-back')
+  if (action === 'mouse') await a.dispatchEvent('#view', 'mouseup', { button: 3 })
+  else await a.keyboard.press('Meta+BracketLeft')
+  await a.waitForSelector('#pins a')
+}
+ok('quay lại môn, Tổng quan và Thư viện bằng nút, Alt+←, Cmd+[ và nút chuột')
 await b.click('.brand'); await b.waitForSelector('.docs'); await until(b, () => document.querySelector('#pins a'), null, 'ghim sang B')
 // tra cứu: không dấu, bấm phím, nhảy tới đúng đoạn
 await b.keyboard.press('Control+k'); await b.waitForSelector('.finder'); await b.keyboard.type('binh go o day')
 await until(b, () => document.querySelector('#found .f-hit mark'), null, 'Ctrl+K gõ không dấu vẫn ra'); await shot(b, '6b-tra-cuu')
 await b.keyboard.press('ArrowDown'); await b.keyboard.press('Enter'); await b.waitForSelector('.flash', { timeout: 30000 }); assert.ok(await b.evaluate(() => editor.state.selection.$from.parent.textContent.includes('Bình gõ ở đây'))); ok('mở đúng đoạn tìm thấy'); await shot(b, '6c-nhay-toi')
-await b.click('.brand'); await b.waitForSelector('.docs')
+await b.click('#doc-back'); await b.waitForSelector('#found .f-hit[aria-selected=true]')
+assert.equal(await b.inputValue('.finder input'), 'binh go o day')
+await b.keyboard.press('Escape'); await b.waitForSelector('.docs')
 await a.click('.doc a:has-text("Ôn tập chương 3")')
 await until(a, () => document.querySelector('.prose img[src]') && document.querySelector('.prose').textContent.includes('Bình gõ ở đây'), null, 'mở lại vẫn đủ chữ và ảnh')
 await b.evaluate((h) => { location.hash = h }, hash)

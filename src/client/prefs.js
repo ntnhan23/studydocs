@@ -160,7 +160,8 @@ const EN = {
   '{name} (bạn)': '{name} (you)',
   'đang ở đây': 'here',
   'đang xem danh sách': 'browsing',
-  'Mở thanh bên': 'Open sidebar',
+  'Mở thanh bên': 'Open sidebar', 'Đóng thanh bên': 'Close sidebar', 'Thanh bên': 'Sidebar',
+  'Quay lại {name}': 'Back to {name}', 'Kết quả tìm': 'Search results', 'Bài ghi': 'Note',
   // khối ghi nhớ, liên kết trang, ôn tập
   'Định nghĩa': 'Definition', 'Định lý': 'Theorem', 'Ví dụ': 'Example', 'Lưu ý': 'Note', 'Hỏi': 'Ask', 'Đáp': 'Answer',
   'Khối Định nghĩa': 'Definition block', 'Khối Định lý': 'Theorem block', 'Khối Ví dụ': 'Example block', 'Khối Lưu ý': 'Note block', 'Thẻ hỏi đáp': 'Flashcard', 'để ôn tập': 'for review', 'Liên kết tới trang': 'Link to a page', 'Ảnh': 'Image', 'Ngày giờ': 'Date and time', 'Chèn': 'Insert',

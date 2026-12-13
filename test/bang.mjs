@@ -27,7 +27,9 @@ const quiet = await a.evaluate(async () => { let n = 0; const off = editor.exten
 await a.waitForTimeout(2500); await a.keyboard.press('Control+k'); await a.waitForSelector('.finder'); await a.keyboard.type('anh sang'); await until(a, () => document.querySelector('#found mark'), null, 'Ctrl+K tìm thấy chữ trên bảng'); await a.keyboard.press('Escape')
 await a.click('[data-menu=file]'); const [png] = await Promise.all([a.waitForEvent('download'), a.click('.dd-item:has-text("PNG")')]); assert.ok(fs.statSync(await png.path()).size > 3000); ok('tải bảng thành PNG')
 // ----- Khối bảng vẽ giữa trang -----
-await a.click('nav a[href="#/all"]'); await b.click('nav a[href="#/all"]'); await a.click('#new'); await a.waitForSelector('.prose'); await until(a, () => document.querySelector('#status').classList.contains('ok'), null, 'trang chữ'); await a.waitForTimeout(400); await a.fill('#title', 'Trang có bảng'); await a.keyboard.press('Enter')
+await a.click('.board-view #doc-back'); await a.waitForSelector('#banner h1:has-text("Thư viện")')
+await b.keyboard.press('Alt+ArrowLeft'); await b.waitForSelector('#banner h1:has-text("Thư viện")')
+ok('quay lại từ bảng trắng'); await a.click('#new'); await a.waitForSelector('.prose'); await until(a, () => document.querySelector('#status').classList.contains('ok'), null, 'trang chữ'); await a.waitForTimeout(400); await a.fill('#title', 'Trang có bảng'); await a.keyboard.press('Enter')
 await a.keyboard.type('Trước bảng'); await a.keyboard.press('Enter'); await a.keyboard.type('/bang ve'); await a.waitForTimeout(300); await a.keyboard.press('Enter'); await a.waitForSelector('.board-full .excalidraw canvas'); await a.waitForTimeout(500)
 await line(a, [[500, 400], [700, 300], [800, 450]]); await shot(a, 'phong-to')
 await b.click('.doc a:has-text("Trang có bảng")'); await until(b, () => document.querySelector('.board-block svg[role=img] path'), null, 'B thấy hình trong trang mà không cần mở bảng')

@@ -15,7 +15,7 @@ import { caretSwitches } from './carets.js'
 import { contentExtensions } from './schema.js'
 import { QuickInsert, insertables, toText, toHTML } from './blocks.js'
 import { insertMath } from './math.js'
-import { roomState, transferText, takeJump, takeFresh, toggleSide } from './app.js'
+import { roomState, transferText, takeJump, takeFresh, toggleSide, drawBack } from './app.js'
 import { shake, repaint, glideCarets, TICK, SPIN } from './motion.js'
 import { storeImage, adoptImages, gatherImages, settleImages } from './images.js'
 import { validFile } from './files.js'
@@ -82,6 +82,7 @@ export function renderEditor (docId, view) {
   view.className = 'doc-view'
   view.innerHTML = `
     <div class="doc-head">
+      <button class="btn go-back" id="doc-back">${icon('back')}<span></span></button>
       <button class="icon-btn" id="fold" aria-label="${t('Ẩn/hiện thanh bên')}" title="${t('Ẩn/hiện thanh bên')}">${icon('side')}</button>
       <p class="crumb" id="crumb"></p>
       <span id="status" class="status" role="status"></span>
@@ -165,7 +166,8 @@ export function renderEditor (docId, view) {
   const labels = () => ({ id: docId, subject: String(meta.get('subject') || ''), tags: [...meta.keys()].filter((k) => k.startsWith('tag:')).map((k) => k.slice(4)).sort() })
   const drawLabels = () => {
     const { subject, tags } = labels(); const name = esc(subject || t('Chưa xếp môn'))
-    $('#crumb').innerHTML = `<a href="${esc(subject ? '#/m/' + encodeURIComponent(subject) : '#/')}"><i class="chip ${lib.chalk(subject)}"></i>${subject ? name : t('Thư viện')}</a> / <span>${esc(meta.get('title') || t('Chưa đặt tên'))}</span>`
+    $('#crumb').innerHTML = `<a href="${esc(subject ? '#/m/' + encodeURIComponent(subject) : '#/all')}"><i class="chip ${lib.chalk(subject)}"></i><span>${subject ? name : t('Thư viện')}</span></a> / <span>${esc(meta.get('title') || t('Chưa đặt tên'))}</span>`
+    drawBack()
     const html = `<button class="tag subject ${lib.chalk(subject)}">${name}</button>${tags.map((x) => `<button class="tag">#${esc(x)}</button>`).join('')}<button class="tag">+ ${t('Môn, thẻ')}</button>`
     const box = $('#tags'); if (box.shown !== html) { box.shown = html; repaint(box, html) }
   }
@@ -280,6 +282,37 @@ export function renderEditor (docId, view) {
     B('more', 'more', t('Định dạng khác'))
   ].join('')
 
+  // Đo cả các nút đang ẩn, bỏ dần từ ít dùng nhất. Chỉ giữ vạch giữa hai nhóm còn nút.
+  const controls = [...tb.children]
+  const priority = ['math', 'link', 'table', 'image', 'align', 'highlight', 'color', 'task', 'size', 'font', 'ordered', 'bullet', 'underline', 'italic', 'block', 'bold', 'redo', 'undo']
+  const byKey = new Map(controls.map(el => [el.dataset.cmd || el.id, el]))
+  const fitToolbar = () => {
+    if (!tb.clientWidth) return
+    for (const el of controls) el.hidden = false
+    const style = getComputedStyle(tb)
+    const gap = parseFloat(style.columnGap)
+    const limit = tb.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    const widths = controls.map(el => {
+      const css = getComputedStyle(el)
+      return el.offsetWidth + parseFloat(css.marginLeft) + parseFloat(css.marginRight)
+    })
+    for (const key of [...priority, null]) {
+      let width = 0; let sep = null
+      controls.forEach((el, i) => {
+        if (el.classList.contains('sep')) { el.hidden = true; sep = i; return }
+        if (el.hidden) return
+        if (width && sep != null && widths[sep]) { controls[sep].hidden = false; width += widths[sep] + gap }
+        sep = null
+        width += widths[i] + (width ? gap : 0)
+      })
+      if (width <= limit || !key) break
+      byKey.get(key).hidden = true
+    }
+  }
+  const sizing = new ResizeObserver(fitToolbar)
+  sizing.observe(view)
+  document.fonts.ready.then(fitToolbar)
+
   const ch = () => editor.chain().focus()
   const listType = () => editor.isActive('taskItem') ? 'taskItem' : 'listItem'
   const curSize = () => parseFloat(editor.getAttributes('textStyle').fontSize) || 11
@@ -312,7 +345,14 @@ export function renderEditor (docId, view) {
     task: () => ch().toggleTaskList().run(),
     bullet: () => ch().toggleBulletList().run(),
     ordered: () => ch().toggleOrderedList().run(),
+    block: (btn) => menu(btn, [...$('#block').options].map(o => [o.text, () => setBlock(o.value)])),
+    size: async () => {
+      const r = await dialog({ title: t('Cỡ chữ'), fields: [{ name: 'size', label: t('Cỡ chữ'), value: String(curSize()) }] })
+      if (r) setSize(parseFloat(r.size) || 11)
+    },
     more: (btn) => menu(btn, [
+      ...controls.filter(el => el.hidden && !el.classList.contains('sep')).map(el =>
+        [el.getAttribute('aria-label'), () => actions[el.dataset.cmd || el.id](btn)]),
       [t('Gạch ngang chữ'), () => ch().toggleStrike().run()],
       [t('Chỉ số trên (x²)'), () => ch().toggleSuperscript().run()],
       [t('Chỉ số dưới (H₂O)'), () => ch().toggleSubscript().run()],
@@ -329,8 +369,8 @@ export function renderEditor (docId, view) {
     const b = e.target.closest('[data-cmd]'); if (!b) return
     actions[b.dataset.cmd]?.(b)
   })
-  $('#block').onchange = (e) => {
-    const v = e.target.value
+  $('#block').onchange = (e) => setBlock(e.target.value)
+  function setBlock (v) {
     if (v === 'p') ch().setParagraph().run()
     else ch().setHeading({ level: Number(v[1]) }).run()
   }
@@ -537,6 +577,7 @@ export function renderEditor (docId, view) {
   }
 
   return () => {
+    sizing.disconnect()
     delete window.flushEditor
     closeBoard?.(); ac.abort(); clearTimeout(outlineTimer); clearTimeout(adoptTimer); offStatus(); offLib(); offRename(); lib.here(null)
     provider.awareness.off('change', renderPeople); provider.awareness.off('change', drawCarets)
