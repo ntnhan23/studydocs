@@ -8,7 +8,7 @@ import { IndexeddbPersistence } from 'y-indexeddb'
 import { icon } from './icons.js'
 import { net, docDB } from './net.js'
 import { prefs, t } from './prefs.js'
-import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
+import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover, printDocument } from './util.js'
 import { lib, newPageId, setMeta, askLabels } from './lib.js'
 import { caretSwitches } from './carets.js'
 import { contentExtensions } from './schema.js'
@@ -393,7 +393,7 @@ export function renderEditor (docId, view) {
     const restore = await settleImages($('#page'), photos)
     if (ac.signal.aborted) return restore()
     window.addEventListener('afterprint', restore, { once: true, signal: ac.signal })
-    if (window.ipc) window.ipc.postMessage('print'); else window.print()
+    printDocument()
   }
   const boardMenu = () => [
     [t('Tải ảnh PNG'), async () => { const els = boardElements(ydoc, 'main'); if (els.length) download(fname() + '.png', '', await boardPNG(els)); else notice(t('Bảng trắng'), t('Bảng còn trống, chưa có gì để tải.')) }],

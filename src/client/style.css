@@ -161,6 +161,8 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 .cover::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 14px; background: var(--ink); }
 .cover .plate { padding: 8px 20px 10px; } .cover h1 { font-size: 36px; }
 .cover-tools { display: flex; flex-wrap: wrap; gap: 12px; }
+#export-subject { white-space: normal; }
+#export-subject:disabled { opacity: 1; color: var(--text-soft); border-style: dashed; }
 .filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; } .filter:empty { display: none; }
 .tag { display: inline-flex; border: 1.5px solid var(--ink); background: var(--surface); border-radius: var(--r); padding: 2px 11px; font-size: 14px; font-weight: 500; color: var(--text); }
 .tag:hover, .tag[aria-pressed=true] { background: var(--marker); color: var(--on-marker); }
@@ -500,7 +502,28 @@ dialog::backdrop { opacity: 0; transition: opacity .13s, overlay .13s allow-disc
 
 
 /* ---------- In / lưu PDF ---------- */
+#subject-print { position: fixed; left: -300mm; top: 0; width: 170mm; visibility: hidden; pointer-events: none; }
+#subject-print .prose { padding: 0; min-height: 0; }
+#subject-print .katex-display .katex-html { display: block; width: max-content; min-width: 100%; }
 @media print {
+  body:has(> #subject-print) > :not(#subject-print) { display: none !important; }
+  #subject-print { position: static; visibility: visible; width: auto; background: white; color: var(--text); }
+  #subject-print > header { padding: 54mm 8mm; border: var(--line); border-radius: var(--r-big); text-align: center; }
+  #subject-print > header h1 { font-size: 38pt; margin-bottom: 12mm; }
+  #subject-print > :is(section, article) { break-before: page; }
+  #subject-print > :is(section, article) > h2 { border-bottom: 2px dashed var(--rule); padding-bottom: 3mm; margin-bottom: 6mm; }
+  #subject-print section li { margin: 3mm 0; break-inside: avoid; overflow-wrap: anywhere; }
+  #subject-print section a { color: var(--ink); }
+  @supports (content: target-counter(attr(href), page)) {
+    #subject-print section a::after { float: right; content: target-counter(attr(href), page); }
+  }
+  #subject-print :is(tr, [data-type=flashcard], [data-type=callout], .board-pic, .katex-display) { break-inside: avoid; }
+  #subject-print :is(img, .board-pic svg) { max-height: 220mm; object-fit: contain; }
+  #subject-print pre { overflow: visible; overflow-wrap: anywhere; }
+  #subject-print table { width: 100% !important; min-width: 0 !important; }
+  #subject-print col { width: auto !important; min-width: 0 !important; }
+  @page subject-a4 { size: A4; @bottom-center { content: counter(page); } }
+  @page subject-letter { size: letter; @bottom-center { content: counter(page); } }
   [data-print-note]::after { content: attr(data-print-note); display: block; font-size: 10pt; }
   #side, #shade, #open-side, .doc-head, .toolbar, .outline, .aside, .count, .tags, .dropdown, dialog, #backlinks, .code select { display: none !important; }
   html, body, #app, #view, #view.doc-view, .workspace, .canvas { height: auto; overflow: visible; display: block; background: #fff; padding: 0; border: 0; }
