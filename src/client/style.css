@@ -589,22 +589,27 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 .pen-ring { position: absolute; top: 0; left: 0; pointer-events: none; will-change: transform; }
 .board-laser { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
 .board-host:is(.pen-cursor, .laser-active) canvas { cursor: none !important; }
-.board-tab { top: 68px; left: 16px; width: 34px; height: 26px; }
-.properties-folded .board-tab { left: -2px; width: 25px; height: 44px; border-radius: 0 10px 12px 0; }
+.board-tab { top: 68px; right: 16px; width: 34px; height: 26px; }
+.properties-folded .board-tab { right: -2px; width: 25px; height: 44px; border-radius: 10px 0 0 12px; }
 .board-host .excalidraw .App-menu_top { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0; }
 .board-host .excalidraw .App-menu_top__left { pointer-events: none; }
 .board-host .excalidraw .App-menu_top__left > * { pointer-events: auto; }
-.board-host .excalidraw .layer-ui__wrapper .selected-shape-actions { position: absolute; top: 84px; transition: none; }
+/* Bảng thuộc tính nằm bên phải, dưới khay bút, cùng phía với ô chỉnh bút. */
+.board-host .excalidraw .layer-ui__wrapper .selected-shape-actions { position: absolute; top: 84px; right: 0; left: auto; transition: none; }
+.board-host .excalidraw .selected-shape-actions > .App-menu__left { left: auto; right: 0; }
 .board-host .excalidraw .App-menu__left { max-height: var(--panel-height) !important; }
-.board-host.properties-folded .selected-shape-actions { transform: translateX(-260px); visibility: hidden; pointer-events: none; }
+.board-host.properties-folded .selected-shape-actions { transform: translateX(260px); visibility: hidden; pointer-events: none; }
 [data-motion=on] .board-host .excalidraw .layer-ui__wrapper .selected-shape-actions { transition: transform .14s ease, visibility .14s; }
 .board-host .excalidraw .App-bottom-bar > .Island:has(.App-mobile-menu) { position: static; }
-.board-host .excalidraw .App-mobile-menu { position: absolute; left: 6px; top: 90px; max-height: var(--panel-height); width: 208px; background: var(--surface); border: var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
+.board-host .excalidraw .App-mobile-menu { position: absolute; right: 6px; left: auto; top: 166px; max-height: calc(var(--panel-height) - 76px); width: 208px; background: var(--surface); border: var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
 /* Khi mở ô chỉnh bút, nhường vùng bảng thuộc tính cho nét vẽ ngay từ lúc đặt bút. */
 .board-host:is(.laser-active, .board-drawing, :has(.pen-popup:not([hidden]))) :is(.selected-shape-actions, .App-mobile-menu, .board-tab) { visibility: hidden; pointer-events: none; transition: none !important; }
 @container (max-width: 1192px) {
   .pens { top: 78px; }
   .pen-popup { top: 130px; max-height: calc(100% - 144px); }
+  .board-tab { top: 130px; }
+  .board-host .excalidraw .layer-ui__wrapper .selected-shape-actions { top: 146px; }
+  .board-host .excalidraw .App-menu__left { max-height: calc(var(--panel-height) - 62px) !important; }
 }
 @container (max-width: 480px) {
   .pens { gap: 3px; right: 6px; }

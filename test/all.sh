@@ -83,6 +83,7 @@ T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")
 curl -s -X POST -H 'Content-Type: application/json' -d '{"id":"bus"}' http://127.0.0.1:4401/api/join >/dev/null
 out=$(node test/bang.mjs http://127.0.0.1:4400/ http://127.0.0.1:4401/ $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 out=$(node test/bang-ve.mjs http://127.0.0.1:4400/ http://127.0.0.1:4401/ $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
+out=$(node test/to-mau.mjs http://127.0.0.1:4400/ http://127.0.0.1:4401/ 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 kill $p $q; sleep 1
 echo "== tệp PDF, một máy"
 T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T")

@@ -1,6 +1,6 @@
 {
   "name": "studydocs",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Ghi chép chung qua Bluetooth LE / Shared notes over Bluetooth LE",
   "license": "GPL-3.0-only",
   "scripts": {

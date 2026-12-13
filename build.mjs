@@ -32,7 +32,7 @@ css += fs.readFileSync('src/client/style.css', 'utf8')
 // Bảng vẽ: Excalidraw đóng thành một gói nén riêng nằm trong trang, chỉ giải nén khi có bảng cần hiện.
 // Bỏ: phông tải từ mạng (board.js cho mượn phông của app), bộ cắt phông, Mermaid, các ngôn ngữ khác; bù chữ Việt còn thiếu.
 const merge = (a, b) => { for (const k in b) if (typeof b[k] === 'object') merge(a[k] ||= {}, b[k]); else a[k] = b[k]; return a }
-let fontLists = 0; let langs = 0; let strokes = 0; let samples = 0; let outlines = 0
+let fontLists = 0; let langs = 0; let strokes = 0; let samples = 0; let outlines = 0; let fills = 0
 const slim = {
   name: 'slim',
   setup (b) {
@@ -57,6 +57,12 @@ const slim = {
           outlines++
           return 'last:!!e.lastCommittedPoint};return Om(studyOutline(vm,e,t,n))'
         })
+        // Thanh kéo cho nét dày tới 24px, nhưng Excalidraw tính khoảng gạch tô theo độ dày nét (thiết kế cho nét ≤ 4px).
+        // Nét dày thì gạch tô thưa tới mức gần như không thấy, nên giới hạn phần tô ở mức 4px.
+        .replace('fillWeight:e.strokeWidth/2,hachureGap:e.strokeWidth*4', () => {
+          fills++
+          return 'fillWeight:Math.min(e.strokeWidth,4)/2,hachureGap:Math.min(e.strokeWidth,4)*4'
+        })
         .replace(/#1e1e1e/g, '#2a2470') // mực tím thay cho mực đen
         .replace(/document\.documentElement\.dir=[^;]*?document\.documentElement\.lang=[\w$]+\.code,/g, () => { langs++; return '' }) // ngôn ngữ của trang do app giữ
         .replace(/https:\/\/esm\.sh\//g, 'about:blank#')
@@ -69,7 +75,7 @@ const slim = {
   }
 }
 const bp = await build({ entryPoints: ['src/client/board/pack.js'], bundle: true, minify: true, format: 'iife', target: 'es2021', write: false, outdir: 'x', legalComments: 'none', charset: 'utf8', conditions: ['production'], define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': '""' }, loader: { '.woff2': 'empty' }, inject: ['src/client/board/nibs.js'], plugins: [slim] })
-if (fontLists < 5 || langs !== 1 || strokes !== 1 || samples !== 2 || outlines !== 1) throw new Error('Excalidraw đổi cách viết mã, xem lại build.mjs')
+if (fontLists < 5 || langs !== 1 || strokes !== 1 || samples !== 2 || outlines !== 1 || fills !== 1) throw new Error('Excalidraw đổi cách viết mã, xem lại build.mjs')
 const part = (ext) => bp.outputFiles.find((f) => f.path.endsWith(ext)).text
 const pack = zlib.deflateRawSync(JSON.stringify({ js: part('.js'), css: part('.css').replace(/@font-face\s*\{[^}]*\}/g, '') }), { level: 9 }).toString('base64')
 
