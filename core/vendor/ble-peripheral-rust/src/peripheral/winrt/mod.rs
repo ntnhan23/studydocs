@@ -12,6 +12,26 @@ use crate::gatt::service::Service;
 use async_trait::async_trait;
 use tokio::sync::mpsc::Sender;
 use uuid::Uuid;
+use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
+
+// Một khách vừa rời không làm gián đoạn thông báo tới các khách khác.
+fn check_subscribers(results: impl Iterator<Item = windows::core::Result<GattCommunicationStatus>>) {
+    for result in results {
+        match result {
+            Ok(GattCommunicationStatus::Success) => {}
+            Ok(status) => log::warn!("NotifyValueAsync: subscriber status {}", status.0),
+            Err(e) => log::warn!("NotifyValueAsync: subscriber result {e:?}"),
+        }
+    }
+}
+
+#[test]
+fn departing_subscriber_does_not_interrupt_others() {
+    let mut seen = 0;
+    check_subscribers([GattCommunicationStatus::Unreachable, GattCommunicationStatus::Success]
+        .into_iter().map(|status| { seen += 1; Ok(status) }));
+    assert_eq!(seen, 2);
+}
 
 pub struct Peripheral {
     peripheral_manager: PeripheralManager,
@@ -26,14 +46,8 @@ impl Peripheral {
     ) -> Result<impl std::future::Future<Output = Result<(), Error>> + Send, Error> {
         let op = self.peripheral_manager.start_update(characteristic, value)?;
         Ok(async move {
-            use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
             let results = op.await?;
-            for i in 0..results.Size()? {
-                let status = results.GetAt(i)?.Status()?;
-                if status != GattCommunicationStatus::Success {
-                    return Err(Error::from_string(format!("NotifyValueAsync: {}", status.0), crate::error::ErrorType::Windows));
-                }
-            }
+            check_subscribers((0..results.Size()?).map(|i| results.GetAt(i)?.Status()));
             Ok(())
         })
     }

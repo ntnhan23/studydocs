@@ -104,6 +104,7 @@ pub fn sync_msg(kind: u64, payload: &[u8]) -> Vec<u8> {
 
 // ---------- Hàng đợi gửi ----------
 struct Item {
+    speed: Option<u32>,
     id: u16,
     room: u16,
     msg: Vec<u8>,
@@ -126,6 +127,7 @@ struct Bulk {
 }
 
 struct Sent {
+    speed: Option<u32>,
     budget: usize,
     retry: Option<Instant>,
     at: Instant,
@@ -186,11 +188,11 @@ impl Outbox {
                 }
             }
         }
-        self.items.push_back(Item { id, room, msg, plain: false, bulk: None, preparing: None, pos: 0 });
+        self.items.push_back(Item { speed: None, id, room, msg, plain: false, bulk: None, preparing: None, pos: 0 });
     }
     /// Lời bắt tay, gửi nguyên văn kể cả khi phòng có khoá
     pub fn push_plain(&mut self, id: u16, msg: Vec<u8>) {
-        self.items.push_back(Item { id, room: 0, msg, plain: true, bulk: None, preparing: None, pos: 0 });
+        self.items.push_back(Item { speed: None, id, room: 0, msg, plain: true, bulk: None, preparing: None, pos: 0 });
     }
 
     /// Đang có hàng nặng riêng cho máy này trong phòng này (đừng gửi lặp lại khi nó hỏi đồng bộ lần nữa)
@@ -211,9 +213,20 @@ impl Outbox {
     pub fn clear(&mut self) {
         *self = Self { key: self.key.take(), ..Self::default() };
     }
+    pub fn push_speed(&mut self, id: u16, run: u32, msg: Vec<u8>) {
+        self.items.push_back(Item { speed: Some(run), id, room: 0, msg, plain: false, bulk: None, preparing: None, pos: 0 });
+    }
+    pub fn drop_speed(&mut self, id: u16, run: u32) {
+        self.items.retain(|i| i.id != id || i.speed != Some(run));
+        self.sent.retain(|s| s.id != id || s.speed != Some(run));
+        self.clear_idle_progress();
+    }
     pub fn drop_for(&mut self, id: u16) {
         self.items.retain(|i| i.id != id);
         self.sent.retain(|s| s.id != id);
+        self.clear_idle_progress();
+    }
+    fn clear_idle_progress(&mut self) {
         if !self.items.iter().any(|i| i.bulk.is_some() && i.room != FILES) {
             self.progress = None;
         }
@@ -242,7 +255,7 @@ impl Outbox {
             s.retry = Some(Instant::now());
             s.budget -= cost;
             let at = self.items.iter().position(|i| s.room == FILES && i.room == FILES).unwrap_or(self.items.len());
-            self.items.insert(at, Item { id, room: s.room, msg: vec![], plain: false, bulk: Some(Bulk { mid, zip: s.zip, body: s.body.clone(), todo }), preparing: None, pos: 0 });
+            self.items.insert(at, Item { speed: s.speed, id, room: s.room, msg: vec![], plain: false, bulk: Some(Bulk { mid, zip: s.zip, body: s.body.clone(), todo }), preparing: None, pos: 0 });
         }
         true
     }
@@ -303,7 +316,7 @@ impl Outbox {
             let body = std::sync::Arc::new(body);
             it.msg = vec![];
             self.next_mid = self.next_mid.wrapping_add(1);
-            self.sent.push_back(Sent { budget: body.len() * 2, retry: None, at: Instant::now(), mid: self.next_mid, id: it.id, room: it.room, zip, body: body.clone() });
+            self.sent.push_back(Sent { speed: it.speed, budget: body.len() * 2, retry: None, at: Instant::now(), mid: self.next_mid, id: it.id, room: it.room, zip, body: body.clone() });
             // Giữ riêng phần gửi bù của tệp và tài liệu.
             let same = |s: &Sent| (s.room == FILES) == (it.room == FILES);
             let mut count = self.sent.iter().filter(|s| same(s)).count();
@@ -356,7 +369,6 @@ struct BulkIn {
     zip: bool,
     buf: Vec<u8>,
     have: Ranges, // các đoạn đã nhận, xếp tăng dần, không chồng nhau
-    started: Instant,
     touched: Instant,
     asked: Instant,
 }
@@ -391,6 +403,8 @@ impl BulkIn {
     fn add(&mut self, mut a: usize, mut b: usize) {
         // mọi đoạn chạm vào [a, b] gộp lại làm một
         let i = self.have.partition_point(|r| r.1 < a);
+        if self.have.get(i).is_some_and(|r| r.0 <= a && r.1 >= b) { return }
+        self.touched = Instant::now();
         let j = self.have.partition_point(|r| r.0 <= b);
         if i < j {
             (a, b) = (a.min(self.have[i].0), b.max(self.have[j - 1].1));
@@ -461,12 +475,11 @@ impl Inbox {
             if all.0 >= 3 * OPEN_MAX || mine.0 >= OPEN_MAX || mine.1 + total > HOLD_MAX || all.1 + total > HOLD_ALL {
                 return Got::None; // quá nhiều thứ đang dở; hỏi đồng bộ định kỳ sẽ lấy lại sau
             }
-            self.bulk.insert(key, BulkIn { room, zip, buf: vec![0; total], have: vec![], started: Instant::now(), touched: now, asked: now.checked_sub(ASK_AGAIN).unwrap_or(now) });
+            self.bulk.insert(key, BulkIn { room, zip, buf: vec![0; total], have: vec![], touched: now, asked: now.checked_sub(ASK_AGAIN).unwrap_or(now) });
         }
         let Some(b) = self.bulk.get_mut(&key) else { return Got::None };
         b.buf[at..end].copy_from_slice(data);
         b.add(at, end);
-        b.touched = now;
         if b.have.len() > HOLES_MAX {
             self.bulk.remove(&key);
             return Got::Broken { id, room };
@@ -489,7 +502,7 @@ impl Inbox {
     /// Gọi đều đặn: những thông điệp nặng im lặng quá lâu mà chưa đủ thì xin bù
     pub fn stalled(&mut self) -> Vec<(u16, u16, Ranges)> {
         self.parts.retain(|_, p| p.started.elapsed() < Duration::from_secs(30));
-        self.bulk.retain(|_, b| b.touched.elapsed() < Duration::from_secs(30) && b.started.elapsed() < Duration::from_secs(600));
+        self.bulk.retain(|_, b| b.touched.elapsed() < Duration::from_secs(30));
         let late = self.bulk.iter_mut().filter(|(_, b)| b.touched.elapsed() >= ASK_AGAIN && b.asked.elapsed() >= ASK_AGAIN);
         late.map(|((from, mid), b)| {
             b.asked = Instant::now();
@@ -663,8 +676,12 @@ mod tests {
         }
         assert!(i.bulk.is_empty());
         i.feed(1, &piece(2, 0, 100, b"x"));
-        i.bulk.get_mut(&(1, 2)).unwrap().started -= Duration::from_secs(601);
+        i.bulk.get_mut(&(1, 2)).unwrap().touched -= Duration::from_secs(601);
         i.feed(1, &piece(2, 1, 100, b"y"));
+        i.stalled();
+        assert_eq!(i.bulk[&(1, 2)].have, [(0, 2)]);
+        i.bulk.get_mut(&(1, 2)).unwrap().touched -= Duration::from_secs(31);
+        i.feed(1, &piece(2, 0, 100, b"xy"));
         i.feed(1, &[0, 1, 0, 2, FIRST, 1]);
         i.parts.get_mut(&(1, 1)).unwrap().started -= Duration::from_secs(31);
         i.stalled();
@@ -677,7 +694,7 @@ mod tests {
 
     #[test]
     fn ranges_merge_in_any_order() {
-        let mut b = BulkIn { room: 1, zip: false, buf: vec![0; 100], have: vec![], started: Instant::now(), touched: Instant::now(), asked: Instant::now() };
+        let mut b = BulkIn { room: 1, zip: false, buf: vec![0; 100], have: vec![], touched: Instant::now(), asked: Instant::now() };
         for (x, y) in [(50, 60), (10, 20), (70, 80), (20, 30), (55, 75), (0, 5)] { b.add(x, y) }
         assert_eq!(b.have, [(0, 5), (10, 30), (50, 80)]);
         assert_eq!(b.missing(), [(5, 10), (30, 50), (80, 100)]);

@@ -1352,14 +1352,23 @@ impl Hub {
     }
     pub fn speed_stop(&mut self) {
         self.speed.error = None;
-        if let Some(r) = self.speed.run.take() { self.send_up(0, json!({"t":"speedend", "run":r.meter.run}).to_string().into_bytes()) }
+        if let Some(r) = self.speed.run.take() {
+            self.out.drop_speed(self.link.sid, r.meter.run);
+            self.send_up(0, json!({"t":"speedend", "run":r.meter.run}).to_string().into_bytes())
+        }
+    }
+    fn expire_serve(&mut self) {
+        if let Some(s) = self.speed.serve.as_ref().filter(|s| s.expired()) {
+            self.out.drop_speed(s.sid, s.meter.run);
+            self.speed.serve = None;
+        }
     }
     /// Lệnh "speed*", cả hai vai
     fn speed_ctrl(&mut self, sid: u16, t: &str, m: &Value) {
         let Some(run) = m["run"].as_u64().and_then(|v| u32::try_from(v).ok()) else { return };
         let now = Instant::now();
         if self.role == Role::Host {
-            if self.speed.serve.as_ref().is_some_and(Serve::expired) { self.speed.serve = None }
+            self.expire_serve();
             let active = self.speed.serve.as_mut().filter(|s| s.sid == sid && s.meter.run == run);
             match t {
                 "speed" => {
@@ -1384,6 +1393,7 @@ impl Hub {
                     self.ctrl(sid, json!({"t":"speedpong", "run":run, "n":n}));
                 }
                 "speedend" if active.is_some() => {
+                    self.out.drop_speed(sid, run);
                     let up = self.speed.serve.take().map_or(0, |s| s.up);
                     let down = m["down"].as_u64().unwrap_or(0).min(100_000_000) as u32;
                     if up > 0 && down > 0 { self.speed.last = Some((down, up, m["ping"].as_f64().unwrap_or(0.0).clamp(0.0, 60_000.0))) }
@@ -1422,15 +1432,15 @@ impl Hub {
     }
     /// Giữ tối đa hai khối đo trong hàng đợi
     fn speed_feed(&mut self) {
-        let (to, feed) = match (&mut self.speed.run, &mut self.speed.serve) {
-            (Some(r), _) => (self.link.sid, &mut r.feed),
-            (_, Some(s)) => (s.sid, &mut s.feed),
+        let (to, run, feed) = match (&mut self.speed.run, &mut self.speed.serve) {
+            (Some(r), _) => (self.link.sid, r.meter.run, &mut r.feed),
+            (_, Some(s)) => (s.sid, s.meter.run, &mut s.feed),
             _ => return,
         };
         let Some(f) = feed else { return };
         let next: Vec<_> = (self.out.waiting(to, 0)..2).filter_map(|_| f.next()).collect();
         if let Some(r) = self.speed.run.as_mut().filter(|_| !next.is_empty()) { r.heard = Instant::now() }
-        for m in next { self.out.push(to, 0, m) }
+        for m in next { self.out.push_speed(to, run, m) }
     }
     /// Chủ phòng nhận một khối; đủ rồi thì gửi ngược lại
     fn speed_got_up(&mut self, sid: u16, m: &[u8]) {
@@ -1448,13 +1458,14 @@ impl Hub {
         if let Some(down) = down {
             let run = r.meter.run;
             let (up, ping) = (r.meter.up.unwrap_or_default(), r.ping());
+            self.out.drop_speed(self.link.sid, run);
             self.speed.run = None;
             self.speed.last = Some((up, down, ping));
             self.send_up(0, json!({"t": "speedend", "run":run, "down": down, "ping": ping}).to_string().into_bytes());
         }
     }
     fn speed_tick(&mut self) {
-        if self.speed.serve.as_ref().is_some_and(Serve::expired) { self.speed.serve = None }
+        self.expire_serve();
         let Some(r) = &mut self.speed.run else { return };
         if r.started.elapsed() > speed::HOST_MAX || r.heard.elapsed() > speed::QUIET {
             self.speed_stop();
@@ -2198,6 +2209,33 @@ mod tests {
     }
 
     #[test]
+    fn speed_stop_discards_pending_chunks_and_retries() {
+        let mut a = hub("A");
+        let sid = a.link.sid;
+        let mut r = Run::new();
+        r.feed = Some(Feed::new(r.meter.run, 0));
+        a.speed.run = Some(r);
+        a.speed_feed();
+        let c = a.out.next_chunk(20).unwrap();
+        let mid = u16::from_be_bytes([c[5], c[6]]);
+        assert_eq!(a.out.waiting(sid, 0), 2);
+        a.out.push(sid, FILES, vec![1; 3000]);
+        a.speed_stop();
+        assert_eq!(a.out.waiting(sid, 0), 0);
+        assert!(a.out.progress.is_none() && a.out.has_files());
+        assert!(!a.out.resend(sid, mid, &[(0, 10)]));
+
+        let mut h = hub("CHU");
+        h.set_role(Role::Host, "on");
+        h.speed.serve = Some(Serve { sid, pings: 0, start: Instant::now(), feed: Some(Feed::new(17, 1)), meter: Meter::new(17), up: 1 });
+        h.speed_feed();
+        h.speed_ctrl(sid, "speedend", &json!({"run":18}));
+        assert_eq!(h.out.waiting(sid, 0), 2);
+        h.speed_ctrl(sid, "speedend", &json!({"run":17}));
+        assert_eq!(h.out.waiting(sid, 0), 0);
+    }
+
+    #[test]
     fn speed_is_measured_without_stalling_typing() {
         for pass in ["", "phòng lớp 12"] {
             let (mut h, mut a, mut b) = (hub("CHU"), hub("A"), hub("B"));
@@ -2266,8 +2304,12 @@ mod tests {
         h.speed_ctrl(5, "speedping", &json!({"run":17, "n":[1,2]}));
         h.speed_ctrl(6, "speedping", &json!({"run":17, "n":0}));
         assert_eq!(h.speed.serve.as_ref().unwrap().pings, 0);
+        h.speed.serve.as_mut().unwrap().feed = Some(Feed::new(17, 1));
+        h.speed_feed();
+        assert_eq!(h.out.waiting(5, 0), 2);
         h.speed.serve.as_mut().unwrap().start -= speed::QUIET;
         h.speed_tick();
+        assert_eq!(h.out.waiting(5, 0), 0);
         assert!(h.speed.serve.is_none());
         h.speed_ctrl(6, "speed", &ask);
         assert!(h.speed.serve.is_none());

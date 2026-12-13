@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 globalThis.location = { search: '?bus=debug&chunk=244', protocol: 'file:' }
-const { link, deflate, inflate } = await import('../src/client/net.js')
+const { link, net, deflate, inflate } = await import('../src/client/net.js')
 const { deriveKey, unhex, hex, UP, DOWN } = await import('../src/client/lock.js')
 const ok = (s) => console.log('OK ', s); const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 const text = new TextEncoder().encode(Array.from({ length: 400 }, (_, i) => `Câu ${i * i * 7919}: quang hợp là quá trình cây xanh dùng ánh sáng. `).join(''))
@@ -78,4 +78,71 @@ clearInterval(web.pingTimer); clearInterval(web.bulkTimer)
 assert.ok(out.length > 1 && out.every(({ c }) => c.length <= 20))
 const hello = Buffer.concat(out.map(({ c }) => c.slice(5))).subarray(0, -4)
 assert.deepEqual(JSON.parse(hello), { t: 'hello', mtu: 23 }); ok('Web Bluetooth báo MTU an toàn cho cả hai chiều')
+// Đồng hồ giả: nhận thêm dữ liệu đều đặn hơn 10 phút, rồi chỉ nhận bản lặp.
+const realNow = Date.now
+let now = realNow()
+Date.now = () => now
+try {
+  const part = (at) => mk(4, 255, 254, 0, 0, 0, at, 0, 0, 0, 100, 1)
+  for (let i = 0; i < 33; i++) {
+    link.onChunk(part(i)); link.stalled()
+    assert.deepEqual(link.bulk.get(65534)?.have, [[0, i + 1]])
+    now += 20000
+  }
+  link.onChunk(part(2)); now += 11000; link.stalled()
+  assert.ok(!link.bulk.has(65534))
+} finally { Date.now = realNow }
+ok('chỉ gia hạn khi nhận thêm byte mới')
+
+// Đóng ngay khi nén, giữ lần ghi cuối chưa hoàn tất.
+const Y = await import('yjs')
+net.mode = 'ble'
+const doc = new Y.Doc()
+const provider = net.provider('dong', doc)
+await tick()
+link.onCtrl({ t: 'opened', room: 'dong' })
+await tick()
+out = []
+const lastWrite = Promise.withResolvers()
+const reached = Promise.withResolvers()
+link.bus = { ...bus, async write (c) {
+  out.push(c)
+  if ((c[4] & 6) === 6) { reached.resolve(); await lastWrite.promise }
+} }
+doc.getText().insert(0, 'nội dung'.repeat(1000))
+provider.disconnect()
+const limit = setTimeout(() => reached.reject(new Error('Không nhận được mẩu cuối')), 3000)
+try { await reached.promise } finally { clearTimeout(limit) }
+assert.ok(out.every(c => c[2] || c[3]))
+assert.ok(net.busy())
+lastWrite.resolve()
+await tick()
+assert.equal(JSON.parse(new TextDecoder().decode(key.open(UP, 0, out.at(-1).slice(5, -4)))).t, 'close')
+provider.destroy(); doc.destroy()
+ok('đóng sau khi nén và ghi xong cập nhật cuối')
+
+// Mô phỏng ghi không trả lời và bộ hẹn giờ cũ chạy sau khi đổi máy.
+const realTimeout = globalThis.setTimeout
+const deadlines = []
+let closed = 0
+const stuck = { ...bus, write: () => new Promise(() => {}), close () { closed++ } }
+globalThis.setTimeout = (fn, ms, ...args) => {
+  if (ms === 10000) { deadlines.push(fn); return }
+  return realTimeout(fn, ms, ...args)
+}
+try {
+  web.bus = stuck; web.connected = true
+  web.sendCtrl({ t: 'ping' })
+  await web.connect({ ...stuck })
+  closed = 0
+  deadlines.shift()(); await tick()
+  assert.ok(web.up && web.sending && closed === 0)
+  let failure
+  console.warn = (message, error) => { failure = error }
+  deadlines.shift()(); await tick()
+  assert.equal(failure?.name, 'TimeoutError')
+  assert.ok(!web.up && !web.sending && web.retryTimer && closed === 1)
+  clearTimeout(web.retryTimer)
+} finally { globalThis.setTimeout = realTimeout; console.warn = warn }
+ok('ghi treo chỉ ngắt và hẹn nối lại đúng lượt kết nối')
 process.exit(0)

@@ -160,6 +160,7 @@ class BleLink {
     this.password = ''; this.salt = ''; this.key = null; this.locked = ''
     this.sockets = new Map() // roomHash -> BleSocket
     this.queue = []
+    this.closing = new Map()
     this.sending = false
     this.partial = null; this.bulk = new Map(); this.done = []; this.mid = 0; this.tx = this.rx = null
     this.sent = []; this.since = 0; this.unzip = Promise.resolve() // đã gửi gần đây (để bù); số mẩu nặng từ mốc cuối; hàng chờ giải nén
@@ -244,6 +245,7 @@ class BleLink {
     this.emit()
   }
   lostRoom () {
+    this.closing.clear()
     this.sending = false
     this.connected = false; this.joined++; this.sent = []; this.unzip = Promise.resolve()
     this.queue = []; this.partial = null; this.bulk.clear(); this.tx = this.rx = null
@@ -364,7 +366,24 @@ class BleLink {
     const turn = this.joined // lượt ghi cũ có thể kết thúc sau khi đã chọn máy giữ phòng mới
     this.sending = true
     try {
-      while (this.up && turn === this.joined && this.queue.length) { const c = this.nextChunk(); if (!c) break; await this.bus.write(c.chunk, c.ack) }
+      while (this.up && turn === this.joined) {
+        // Mẩu cuối đã rời hàng đợi nhưng phải chờ ghi xong mới được đóng phòng.
+        for (const h of this.closing.keys()) {
+          if (this.queue.some((q) => q.room === h)) continue
+          this.closing.delete(h)
+          this.sendCtrl({ t: 'close', h })
+        }
+        if (!this.queue.length) break
+        const c = this.nextChunk()
+        if (!c) break
+        let timer
+        try {
+          await Promise.race([
+            this.bus.write(c.chunk, c.ack),
+            new Promise((resolve, reject) => { timer = setTimeout(() => reject(new DOMException('Bluetooth write timeout', 'TimeoutError')), 10000) })
+          ])
+        } finally { clearTimeout(timer) }
+      }
     } catch (e) {
       if (turn !== this.joined) return
       console.warn('BLE gửi lỗi', e)
@@ -401,9 +420,10 @@ class BleLink {
     if (!b) {
       let held = total; for (const x of this.bulk.values()) held += x.buf.length
       if (this.bulk.size >= OPEN_MAX || held > MAX_MSG) return // quá nhiều thứ đang dở; lần hỏi đồng bộ sau sẽ lấy lại
-      b = { room, zip, started: Date.now(), buf: new Uint8Array(total), have: [], asked: 0 }; this.bulk.set(mid, b)
+      b = { room, zip, buf: new Uint8Array(total), have: [], asked: 0 }; this.bulk.set(mid, b)
     }
-    b.buf.set(data, at); b.touched = Date.now()
+    b.buf.set(data, at)
+    if (!b.have.some(([a, z]) => a <= at && at + data.length <= z)) b.touched = Date.now()
     // gộp đoạn vừa nhận vào danh sách các đoạn đã có
     const have = [...b.have, [at, at + data.length]].sort((x, y) => x[0] - y[0]); b.have = []
     for (const r of have) { const l = b.have[b.have.length - 1]; if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else b.have.push(r) }
@@ -425,7 +445,7 @@ class BleLink {
   stalled () {
     for (const [mid, b] of this.bulk) {
       const quiet = Date.now() - b.touched
-      if (quiet > 30000 || Date.now() - b.started > 600000) { this.bulk.delete(mid); if (b.room !== FILES) { this.rx = null; this.emit() } } else if (quiet > 1500) this.askMissing(mid, b)
+      if (quiet > 30000) { this.bulk.delete(mid); if (b.room !== FILES) { this.rx = null; this.emit() } } else if (quiet > 1500) this.askMissing(mid, b)
     }
   }
   deliver (room, buf, zip = false) {
@@ -526,6 +546,10 @@ class BleSocket {
       if (this.readyState !== 0) return
       if (!link.connected) return this._closed()
       if (link.sockets.has(this.hash)) return this._closed()
+      if (link.closing.has(this.hash)) {
+        if (link.closing.get(this.hash) !== this.room) return this._closed()
+        link.closing.delete(this.hash)
+      }
       link.sockets.set(this.hash, this)
       const ask = () => link.sendCtrl({ t: 'open', room: this.room })
       ask()
@@ -540,7 +564,10 @@ class BleSocket {
     link.send(this.hash, msg)
   }
   close () {
-    if (link.sockets.get(this.hash) === this && link.connected) link.sendCtrl({ t: 'close', h: this.hash })
+    if (link.sockets.get(this.hash) === this && link.connected) {
+      link.closing.set(this.hash, this.room)
+      link.pump()
+    }
     this._closed()
   }
   _message (msg) {
@@ -618,7 +645,7 @@ export const net = {
     return link.connected ? link.call({ t: 'find', q }) : { docs: [] }
   },
   /// còn dữ liệu chưa gửi hết (chỉ khi mở bằng file HTML; app Rust thì nhận ngay)
-  busy () { return this.mode === 'ble' && link.connected && link.queue.length > 0 },
+  busy () { return this.mode === 'ble' && link.connected && (link.sending || link.queue.length > 0 || link.closing.size > 0) },
   // Lịch sử phiên bản: app chụp trên máy này, mở bằng file HTML thì không có
   hasHistory () { return this.mode === 'ws' },
   versions: async (id) => (await fetch('/api/docs/' + id + '/history')).json(),
