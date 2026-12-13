@@ -92,7 +92,7 @@ The host or page creator can click **Lock: view only** in the top bar. The devic
 
 The app remembers the creator through an ID saved in the browser profile when the page was created. If that ID is lost or the page predates this feature, ask the host to unlock it.
 
-This is a **soft lock**. There is no server enforcing access rights. Only the interface in newer versions respects the lock after syncing.
+This is a **soft lock**. There is no server enforcing access rights. Only the interface in newer versions respects the lock after syncing. The lock cannot prevent deliberate edits or changes from devices that have yet to receive it.
 
 ## Xếp và tra cứu bài
 

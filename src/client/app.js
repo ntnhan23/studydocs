@@ -15,9 +15,11 @@ import logo from '../../packaging/logo/vo.svg'
 import { mountReview, dueCards, allCards, onReview } from './review.js'
 import { inRoom, markdownContent, sendPage, pickRoomFiles, roomDrop, roomPicker } from './share.js'
 import { renderEditor, createPage } from './editor.js'
-import { readHead } from './markdown.js'
+import { readHead, fromMarkdown } from './markdown.js'
 import { roomChat } from './chat.js'
 import { drawMentions } from './comments.js'
+import { adoptDoc } from './images.js'
+import { printSubject } from './print-subject.js'
 
 const view = () => $('#view')
 const mKey = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
@@ -378,7 +380,7 @@ function renderList (subject) { // null = tất cả
   const input = $('#subject-query')
   let ids = null; let note = ''; let timer; let turn = 0
   const page = livePage(() => {
-    const mine = lib.docs.filter((d) => all || (d.subject || '') === subject)
+    mine = all ? lib.docs : lib.docs.filter((d) => (d.subject || '') === subject).sort((a, b) => !!b.pin - !!a.pin)
     const tags = [...new Set(mine.flatMap((d) => d.tags || []))].sort((a, b) => a.localeCompare(b, 'vi'))
     if (!tags.includes(tag)) tag = null
     const origins = new Map(mine.filter((d) => d.origin).map((d) => [d.origin.room, d.origin]))
@@ -386,8 +388,9 @@ function renderList (subject) { // null = tất cả
     const live = readers(); const shown = mine.filter((d) => (!room || d.origin?.room === room) && (!tag || d.tags?.includes(tag)) && (!ids || ids.has(d.id)))
     const message = note || (ids && !shown.length ? t('Không thấy') : '')
     const rows = shown.map((d) => docRow(d, live)).join('')
-    const count = `<p>${t('{n} trang', { n: num(mine.length) })}</p>`
-    const tools = `<div class="cover-tools">${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${inRoom() ? t('Đưa tệp vào phòng') : t('Nhập file .md')}</button>${newButton()}</div>`
+    const count = `<p>${t('{n} trang', { n: num(mine.length) })}</p>${!all && !mine.length ? `<p id="no-export">${t('Chưa có trang nào để xuất.')}</p>` : ''}`
+    const pdf = all ? '' : `<button class="btn" id="export-subject"${mine.length ? '' : ' disabled aria-describedby="no-export"'}>${t('Xuất cả môn ra PDF')}</button>`
+    const tools = `<div class="cover-tools">${pdf}${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${inRoom() ? t('Đưa tệp vào phòng') : t('Nhập file .md')}</button>${newButton()}</div>`
     return {
       '#banner': all ? `<div class="plain"><div><h1>${esc(name)}</h1>${count}</div>${tools}</div>` : `<div class="cover ${lib.chalk(subject)}"><div class="plate"><h1>${esc(name)}</h1>${count}</div>${tools}</div>`,
       '#filter': [...origins.values()].map((o) => `<button class="tag" data-origin="${esc(o.room)}" aria-pressed="${o.room === room}">${originLabel(o)}</button>`).join('') +
@@ -428,6 +431,7 @@ function renderList (subject) { // null = tất cả
     if (b.id === 'new') newDoc(subject || '')
     if (b.id === 'templates') chooseTemplate(b, subject || '')
     if (b.id === 'new-board') newDoc(subject || '', 'board')
+    if (b.id === 'export-subject' && mine.length) printSubject(name, mine)
     if (b.id === 'import') {
       if (inRoom()) return pickRoomFiles(subject || '')
       const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = '.md,.markdown,.txt'

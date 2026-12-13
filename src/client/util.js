@@ -51,6 +51,10 @@ export function dialog ({ title, text = '', fields = [], ok = t('Xong'), cancel 
   })
 }
 export const notice = (title, text) => dialog({ title, text, cancel: '' })
+
+export function printDocument () {
+  if (window.ipc) window.ipc.postMessage('print'); else window.print()
+}
 export async function askName () {
   const r = await dialog({ title: t('Tên của bạn'), text: t('Mọi người thấy tên này cạnh con trỏ của bạn.'), fields: [{ name: 'name', label: t('Họ và tên'), value: user.name }], ok: t('Lưu tên') })
   if (!r || !r.name.trim()) return false
