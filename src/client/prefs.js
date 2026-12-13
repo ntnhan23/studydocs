@@ -54,7 +54,6 @@ const EN = {
   'Không đọc được tin nhắn': 'Could not read messages',
   'Lỗi lưu hoặc đọc lịch sử trò chuyện.': 'Could not save or read chat history.',
   'Khoá: chỉ xem': 'Lock: view only',
-  'Mở khoá': 'Unlock',
   'Chủ phòng đang khoá trang này': 'The host has locked this page',
   'Người tạo đang khoá trang này': 'The creator has locked this page',
   'Chưa lưu được tài liệu': 'Document could not be saved',
