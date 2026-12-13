@@ -1,13 +1,15 @@
 // Trang soạn thảo một tài liệu (TipTap + Yjs)
-import { Editor } from '@tiptap/core'
-import Collaboration from '@tiptap/extension-collaboration'
+import { Editor, Extension } from '@tiptap/core'
+import { Plugin } from '@tiptap/pm/state'
+import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
 import Placeholder from '@tiptap/extension-placeholder'
 import * as Y from 'yjs'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import { icon } from './icons.js'
 import { net, docDB } from './net.js'
-import { prefs, t } from './prefs.js'
+import { prefs, profileId, t } from './prefs.js'
+import { isViewer } from './page-lock.js'
 import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
 import { lib, newPageId, setMeta, askLabels } from './lib.js'
 import { caretSwitches } from './carets.js'
@@ -29,7 +31,7 @@ async function insertImages (editor, files, pos) {
     if (!f.type.startsWith('image/')) continue
     try {
       const attrs = await storeImage(f)
-      if (editor.isDestroyed) return
+      if (editor.isDestroyed || !editor.isEditable) return
       // ảnh vừa chèn đang được chọn: ảnh kế tiếp phải nằm sau nó chứ không thay nó
       const sel = editor.state.selection; const at = pos ?? (sel.node ? sel.to : { from: sel.from, to: sel.to })
       editor.chain().focus().insertContentAt(typeof at === 'number' ? Math.min(at, editor.state.doc.content.size) : at, { type: 'image', attrs }).run()
@@ -63,7 +65,7 @@ const HL_COLORS = ['#fff475', '#ccff90', '#a7ffeb', '#cbf0f8', '#aecbfa', '#d7ae
 /// Tạo trang mà không mở nó. fill(ydoc) điền sẵn nội dung.
 export function createPage (title, subject, fill = null, id = newPageId()) {
   const ydoc = new Y.Doc(); const m = ydoc.getMap('meta')
-  ydoc.transact(() => { m.set('title', title); if (subject) m.set('subject', subject); if (user.name) m.set('by', user.name); fill?.(ydoc) })
+  ydoc.transact(() => { m.set('creator', profileId); m.set('title', title); if (subject) m.set('subject', subject); if (user.name) m.set('by', user.name); fill?.(ydoc) })
   const p = net.provider(id, ydoc)
   const done = () => { if (net.busy()) return setTimeout(done, 1000); p.destroy(); ydoc.destroy(); lib.load() } // chờ gửi xong
   p.once('sync', () => setTimeout(done, 1500))
@@ -86,9 +88,11 @@ export function renderEditor (docId, view) {
       <span id="status" class="status" role="status"></span>
       <span id="transfer" class="transfer" hidden><span id="transfer-text"></span><progress id="transfer-bar" max="100"></progress></span>
       <div id="people" class="people"></div>
+      <button class="btn" id="page-lock" hidden>${icon('lock', 16)}<span></span></button>
       <button class="icon-btn" id="carets" aria-label="${t('Con trỏ của người khác')}" title="${t('Con trỏ của người khác')}">${icon('cursor', 20)}</button>
       <button class="icon-btn" data-menu="file" aria-label="${t('Tuỳ chọn tài liệu')}" title="${t('Tuỳ chọn tài liệu')}">${icon('more', 20)}</button>
     </div>
+    <div id="lock-note" role="status" hidden></div>
     <div class="toolbar" id="toolbar" role="toolbar" aria-label="${t('Định dạng')}"></div>
     <div class="workspace">
       <nav class="outline" aria-label="${t('Mục lục')}"><div id="outline" hidden></div></nav>
@@ -109,6 +113,13 @@ export function renderEditor (docId, view) {
     element: $('#page'),
     extensions: [
       ...contentExtensions(() => editor),
+      // Chặn cả lệnh từ hộp thoại mở trước lúc khoá. Vẫn nhận nội dung Yjs và vùng chọn.
+      Extension.create({
+        name: 'pageLock',
+        addProseMirrorPlugins: () => [new Plugin({
+          filterTransaction: tr => !tr.docChanged || !isViewer(meta) || isChangeOrigin(tr)
+        })]
+      }),
       Collaboration.configure({ document: ydoc, field: 'content' }),
       CollaborationCaret.configure({ provider,
         user: { name: user.name, color: user.color },
@@ -147,7 +158,7 @@ export function renderEditor (docId, view) {
 
   // ----- Ảnh đang chèn: khung "thả vào đây" -----
   const paper = $('.paper'); let overs = 0
-  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files')
+  const hasFiles = (e) => editor.isEditable && [...(e.dataTransfer?.types || [])].includes('Files')
   paper.addEventListener('dragenter', (e) => { if (hasFiles(e)) { overs++; paper.classList.add('dropping') } })
   paper.addEventListener('dragleave', (e) => { if (hasFiles(e) && --overs <= 0) { overs = 0; paper.classList.remove('dropping') } })
   paper.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault() })
@@ -177,7 +188,7 @@ export function renderEditor (docId, view) {
     drawLabels()
   }
   meta.observe(syncTitle)
-  titleEl.addEventListener('input', () => meta.set('title', titleEl.value))
+  titleEl.addEventListener('input', () => { if (!titleEl.readOnly) meta.set('title', titleEl.value) })
   titleEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (isBoard) return titleEl.blur(); editor.view.focus(); editor.commands.setTextSelection(1) } })
   titleEl.addEventListener('blur', () => syncTitle())
 
@@ -208,10 +219,39 @@ export function renderEditor (docId, view) {
 
   // ----- Trạng thái -----
   const statusEl = $('#status')
+  const lockButton = $('#page-lock'); const note = $('#lock-note')
+  const canLock = () => net.status.role === 'host' || meta.get('creator') === profileId
+  lockButton.onclick = () => {
+    if (!canLock()) return
+    if (meta.has('pageLock')) meta.delete('pageLock')
+    else meta.set('pageLock', { id: profileId, host: net.status.role === 'host' })
+  }
+  const drawLock = () => {
+    if (ac.signal.aborted) return
+    const lock = meta.get('pageLock'); const reading = isViewer(meta)
+    lockButton.hidden = !canLock()
+    const label = lock ? t('Mở khoá') : t('Khoá: chỉ xem')
+    if (lockButton.lastElementChild.textContent !== label) lockButton.lastElementChild.textContent = label
+    lockButton.classList.toggle('primary', !!lock)
+    if (lock) note.textContent = lock.host ? t('Chủ phòng đang khoá trang này') : t('Người tạo đang khoá trang này')
+    note.hidden = !reading
+    if (titleEl.readOnly === reading) return
+    titleEl.readOnly = reading
+    $('#toolbar').hidden = reading
+    $('#tags').inert = reading
+    if (reading) { closePopover(); paper.classList.remove('dropping'); overs = 0 }
+    editor.setEditable(!reading, false)
+  }
+  // Yjs báo meta trước khi cập nhật phần chữ. Chờ TipTap nhận hết cùng giao dịch
+  // rồi mới đổi editable để không ghi ngược nội dung cũ khi mở trang.
+  meta.observe(e => {
+    if (e.keysChanged.has('pageLock') || e.keysChanged.has('creator')) queueMicrotask(drawLock)
+  })
   let wasConnected = false
   const drawStatus = () => {
     if (ac.signal.aborted) return // đã rời trang, kết nối mới đóng xong
     const s = net.status
+    lockButton.hidden = !canLock()
     wasConnected ||= provider.wsconnected
     let cls = ''; let text = t('Đang mở...')
     if (!s.alive || (s.role === 'host' && s.ble === 'error') || (s.role === 'client' && !s.connected)) ({ cls, text } = roomState(s))
@@ -228,7 +268,7 @@ export function renderEditor (docId, view) {
     if (p) { $('#transfer-text').textContent = p.text; $('#transfer-bar').value = p.value }
   }
   provider.on('status', drawStatus); provider.on('sync', drawStatus)
-  const offStatus = net.onStatus(drawStatus); drawStatus()
+  const offStatus = net.onStatus(drawStatus); drawStatus(); drawLock()
 
   // ----- Người đang mở -----
   const rename = askName
@@ -339,7 +379,7 @@ export function renderEditor (docId, view) {
     if ($('#app').inert) return
     const mod = e.ctrlKey || e.metaKey
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'p' && !isBoard) { e.preventDefault(); print() }
-    if (mod && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); actions.link() }
+    if (editor.isEditable && mod && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); actions.link() }
   }, { signal: ac.signal })
 
   function fontMenu (anchor) {
@@ -401,7 +441,7 @@ export function renderEditor (docId, view) {
   ]
   $('[data-menu=file]').onclick = (e) => menu(e.currentTarget, [
     ...(isBoard ? boardMenu() : pageMenu()),
-    [t('Môn học và thẻ'), () => askLabels(labels())],
+    ...(editor.isEditable ? [[t('Môn học và thẻ'), () => askLabels(labels())]] : []),
     [meta.get('pin') ? t('Bỏ ghim') : t('Ghim'), () => setMeta(docId, { pin: !meta.get('pin') })],
     ...(net.hasHistory() ? [[t('Lịch sử phiên bản'), () => openHistory({ docId, editor, ydoc })]] : []),
     [t('Đổi tên của tôi'), rename]
@@ -493,7 +533,14 @@ export function renderEditor (docId, view) {
 
   // Tài liệu mới: đặt con trỏ vào ô tên
   const fresh = takeFresh(docId)
-  if (fresh) provider.once('sync', () => { if (fresh.subject) meta.set('subject', fresh.subject); if (fresh.kind) meta.set('kind', fresh.kind); if (user.name) titleEl.focus() })
+  if (fresh) provider.once('sync', () => {
+    ydoc.transact(() => {
+      meta.set('creator', profileId)
+      if (fresh.subject) meta.set('subject', fresh.subject)
+      if (fresh.kind) meta.set('kind', fresh.kind)
+    })
+    if (user.name) titleEl.focus()
+  })
   lib.here(docId); drawRelated()
 
   // Cmd+Q trên Mac. Kết thúc bộ gõ, chờ Yjs gửi thay đổi rồi đánh dấu

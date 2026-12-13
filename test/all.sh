@@ -31,6 +31,8 @@ EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null &&
 out=$(node test/toc-do.mjs http://127.0.0.1:4570 http://127.0.0.1:4571 http://127.0.0.1:4572 40000 $SHOTS 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 echo "== tệp PDF, hai máy, sóng 40 KB/giây"
 out=$(node test/pdf-hai.mjs http://127.0.0.1:4570/ http://127.0.0.1:4571/ 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
+echo "== khoá trang chỉ xem, hai máy"
+out=$(node test/khoa-trang.mjs http://127.0.0.1:4570/ http://127.0.0.1:4571/ 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 kill $p $q $r; sleep 1
 echo "== file StudyDocs.html mở thẳng, mất 1/60 mẩu"
 EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T"); ROOT=$(pwd -W 2>/dev/null || pwd)

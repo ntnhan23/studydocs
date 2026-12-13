@@ -1,6 +1,10 @@
 // Hai lựa chọn của người dùng, nhớ trong trình duyệt: ngôn ngữ (vi | en) và giao diện sáng / tối.
 // Tiếng Việt là bản gốc viết ngay trong mã; từ điển này dịch sang tiếng Anh. test/i18n.mjs kiểm tra đủ câu.
 const EN = {
+  'Khoá: chỉ xem': 'Lock: view only',
+  'Mở khoá': 'Unlock',
+  'Chủ phòng đang khoá trang này': 'The host has locked this page',
+  'Người tạo đang khoá trang này': 'The creator has locked this page',
   'Chưa lưu được tài liệu': 'Document could not be saved',
   'Kiểm tra kết nối và dung lượng đĩa rồi thử thoát lại.': 'Check your connection and free disk space, then try quitting again.',
   'Đang giữ một kết nối Bluetooth': 'Holding 1 Bluetooth connection',
@@ -226,6 +230,10 @@ const EN = {
 
 const read = (k) => { try { return localStorage.getItem(k) } catch { return null } }
 const write = (k, v) => { try { localStorage.setItem(k, v) } catch {} }
+
+// Tên hiển thị có thể trùng hoặc đổi. Mã này chỉ nhận diện hồ sơ trình duyệt.
+export const profileId = read('studydocs-profile') || crypto.getRandomValues(new Uint32Array(4)).join('-')
+write('studydocs-profile', profileId)
 
 export const prefs = {
   lang: read('studydocs-lang') === 'en' ? 'en' : 'vi',

@@ -7,6 +7,7 @@ import { Node } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { prefs, t } from './prefs.js'
+import { isViewer } from './page-lock.js'
 import { $, hex, randomId } from './util.js'
 import { icon } from './icons.js'
 import { play, finished } from './motion.js'
@@ -105,6 +106,7 @@ const theme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' :
 
 /// Mở bảng `id` trong phần tử `host`. Trả về hàm đóng.
 export function openBoard (host, { ydoc, provider, id }) {
+  const meta = ydoc.getMap('meta')
   const map = boardMap(ydoc, id); let board = null; let closed = false; let down = false; let dirty = false; let timer = 0; let marking = false
   const seen = new Map() // phiên bản đã ghi hoặc đã nhận của từng hình
   const deferred = new Set() // hình người khác xoá khi mình đang sửa
@@ -115,7 +117,7 @@ export function openBoard (host, { ydoc, provider, id }) {
   const busy = () => { const s = board.api.getAppState(); return [s.newElement?.id, s.multiElement?.id, s.editingTextElement?.id, ...(down && (s.selectedElementsAreBeingDragged || s.isResizing || s.isRotating) ? Object.keys(s.selectedElementIds) : [])].filter(Boolean) }
   const save = (closing = false) => {
     timer = 0; if (!board || closed || (!dirty && !deferred.size && !frame)) return
-    if (down) return // pointerup sẽ gọi lại
+    if (down || isViewer(meta)) return // pointerup sẽ gọi lại
     if (frame || deferred.size) { cancelAnimationFrame(frame); pull(closing) }
     dirty = false; const skip = busy(); const out = []; const gone = []
     for (const e of board.api.getSceneElementsIncludingDeleted()) {
@@ -155,6 +157,20 @@ export function openBoard (host, { ydoc, provider, id }) {
   }
   const onMap = (e) => { if (e.transaction.origin !== ORIGIN && !frame) frame = requestAnimationFrame(() => pull()) }
   map.observe(onMap)
+  const lockChanged = () => {
+    if (!board) return
+    const reading = isViewer(meta)
+    board.viewOnly(reading)
+    if (reading) {
+      // Bỏ nét đang vẽ dở để không gửi bù khi mở khoá.
+      dirty = false; deferred.clear(); seen.clear()
+      const list = boardElements(ydoc, id)
+      list.forEach(e => seen.set(e.id, ver(e)))
+      board.set(window.StudyBoard.repair(list))
+    }
+  }
+  const onMeta = e => { if (e.keysChanged.has('pageLock')) lockChanged() }
+  meta.observe(onMeta)
 
   // ----- con trỏ của nhau -----
   const aw = provider?.awareness; let told = 0; let late = 0; let mine = null
@@ -190,7 +206,7 @@ export function openBoard (host, { ydoc, provider, id }) {
     const first = boardElements(ydoc, id); first.forEach((e) => seen.set(e.id, ver(e)))
     host.innerHTML = ''
     const b = await lib.mount(host, {
-      elements: first, theme: theme(), lang: prefs.lang === 'en' ? 'en' : 'vi-VN', hello: t('Vẽ thoải mái, nhấc bút là cả nhóm thấy.'), pens,
+      elements: first, viewOnly: isViewer(meta), theme: theme(), lang: prefs.lang === 'en' ? 'en' : 'vi-VN', hello: t('Vẽ thoải mái, nhấc bút là cả nhóm thấy.'), pens,
       look: { ...PENS[0][1], currentItemFontFamily: 5, currentItemRoughness: 1, currentItemFillStyle: 'hachure', activeTool: { type: 'freedraw', customType: null, locked: true, lastActiveTool: null } },
       onChange: (_, s) => {
         dirty = true
@@ -200,7 +216,7 @@ export function openBoard (host, { ydoc, provider, id }) {
       }, onPointer, onScroll
     })
     if (closed) return b.stop()
-    board = b; window.board = b.api; pull(); drawPeople()
+    board = b; window.board = b.api; board.viewOnly(isViewer(meta)); pull(); drawPeople()
     const s = b.api.getAppState(); onScroll(s.scrollX, s.scrollY, s.zoom)
   })().catch((e) => { console.error(e); if (!closed) host.innerHTML = `<p class="board-wait bad">${t('Không mở được bảng vẽ.')}</p>` })
 
@@ -208,7 +224,7 @@ export function openBoard (host, { ydoc, provider, id }) {
     if (closed) return
     if (board) { document.activeElement?.blur?.(); down = false; dirty = true; clearTimeout(timer); save(true) }
     closed = true; clearTimeout(timer); clearTimeout(late); clearInterval(peopleTimer); cancelAnimationFrame(frame); themes.disconnect()
-    map.unobserve(onMap); aw?.off('change', drawPeople); if (aw?.getLocalState()) aw.setLocalStateField('board', null)
+    meta.unobserve(onMeta); map.unobserve(onMap); aw?.off('change', drawPeople); if (aw?.getLocalState()) aw.setLocalStateField('board', null)
     window.removeEventListener('pointerup', onUp, true); window.removeEventListener('pointercancel', onUp, true); host.removeEventListener('pointerdown', onDown, true)
     const b = board; board = null; if (b) setTimeout(() => b.stop())
   }

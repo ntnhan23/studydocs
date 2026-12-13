@@ -16,9 +16,15 @@ const base = Number(process.argv[2] || 4700)
 const all = Array.from({ length: 20 }, (_, i) => i)
 assert(Number.isInteger(base) && base >= 1024 && base + 60 <= 65536)
 const exe = resolve(process.env.EXE || 'core/target/release/studydocs' + (process.platform === 'win32' ? '.exe' : ''))
+// Các cổng từ 1024 trở lên mà Fetch chặn dù TCP vẫn cho lắng nghe.
+const blocked = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000,
+  6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080
+])
 // Không gửi lệnh tới ứng dụng khác nếu cổng đang có người dùng.
 const ports = []
 for (let port = base; port < base + 60 && ports.length < all.length; port++) {
+  if (blocked.has(port)) continue
   const check = createServer()
   check.listen(port, '127.0.0.1')
   try { await once(check, 'listening') } catch (e) {

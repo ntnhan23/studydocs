@@ -12,13 +12,15 @@ const repair = (list) => restoreElements(list, null)
 
 function Board ({ opts, bind }) {
   const [theme, setTheme] = useState(opts.theme); bind.theme = setTheme
+  const [viewOnly, setViewOnly] = useState(opts.viewOnly); bind.viewOnly = setViewOnly
   return h(Excalidraw, {
+    viewModeEnabled: viewOnly,
     excalidrawAPI: (api) => { bind.ready(api) },
     initialData: { elements: repair(opts.elements), appState: { ...opts.look, viewBackgroundColor: 'transparent' }, scrollToContent: true },
     onChange: opts.onChange, onPointerUpdate: opts.onPointer, onScrollChange: opts.onScroll,
     onPaste: (data, e) => !(e?.clipboardData?.files?.length || data.files), // ảnh trên bảng: chưa hỗ trợ
     validateEmbeddable: () => false, aiEnabled: false, langCode: opts.lang, theme, isCollaborating: false, handleKeyboardGlobally: false, autoFocus: true,
-    renderTopRightUI: () => h('div', { className: 'pens', ref: (el) => el && opts.pens(el) }),
+    renderTopRightUI: () => viewOnly ? null : h('div', { className: 'pens', ref: (el) => el && opts.pens(el) }),
     UIOptions: { tools: { image: false }, canvasActions: { changeViewBackgroundColor: false, loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, toggleTheme: false } }
   },
   h(MainMenu, null, h(MainMenu.DefaultItems.ClearCanvas)),
@@ -39,6 +41,7 @@ globalThis.StudyBoard = {
             set: (elements) => api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER }),
             people: (map) => api.updateScene({ collaborators: map }),
             theme: (t) => flushSync(() => bind.theme(t)),
+            viewOnly: (v) => flushSync(() => bind.viewOnly(v)),
             stop: () => root.unmount()
           })
         }

@@ -69,6 +69,22 @@ Nút xoá phải giữ khoảng một giây mới chạy, để khỏi lỡ tay.
 
 Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi gộp phần của mọi người.
 
+### Khoá trang chỉ xem
+
+Chủ phòng hoặc người tạo trang bấm **Khoá: chỉ xem** trên thanh trên. Máy đặt khoá vẫn sửa được. Các máy khác nhận khoá sẽ thấy dải báo và vẫn cuộn, chọn chữ, sao chép và xem con trỏ của nhau được. Khoá lưu cùng trang, kể cả khi mở lại hoặc vào sau. Chủ phòng hoặc người tạo bấm **Mở khoá** để cả nhóm sửa tiếp.
+
+App nhận ra người tạo bằng mã lưu trong hồ sơ trình duyệt khi tạo trang. Với trang cũ chưa có mã hoặc khi mất mã, hãy nhờ chủ phòng mở khoá.
+
+Đây là **khoá mềm**. Không có máy chủ kiểm soát quyền sửa. Chỉ giao diện app bản mới tôn trọng khoá sau khi đồng bộ. Máy chạy v0.2.0 vẫn kết nối, sửa và đồng bộ bình thường. Khoá không ngăn được người cố tình sửa hay thay đổi từ máy chưa nhận khoá.
+
+### Lock a page for viewing
+
+The host or page creator can click **Lock: view only** in the top bar. The device that set the lock can keep editing. Other devices show a banner and still allow scrolling, text selection, copying and viewing other people's cursors. The lock stays with the page when you reopen it or join later. The host or creator can click **Unlock** to let everyone edit again.
+
+The app remembers the creator through an ID saved in the browser profile when the page was created. If that ID is lost or the page predates this feature, ask the host to unlock it.
+
+This is a **soft lock**. There is no server enforcing access rights. Only the interface in newer versions respects the lock after syncing. Devices running v0.2.0 can still connect, edit and sync normally. The lock cannot prevent deliberate edits or changes from devices that have yet to receive it.
+
 ## Xếp và tra cứu bài
 
 - **Môn học:** bấm dấu cộng cạnh "Môn học" để thêm một cuốn vở. Mở cuốn vở rồi bấm **Trang mới** thì trang nằm luôn trong môn đó. Màu vở đổi được, cả nhóm cùng thấy.

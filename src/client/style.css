@@ -192,6 +192,9 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 /* ---------- Trang soạn thảo ---------- */
 #view.doc-view { display: flex; flex-direction: column; overflow: hidden; }
 .doc-head { display: flex; align-items: center; gap: 10px; padding: 12px 20px 10px; flex: none; }
+#page-lock { font-size: 14px; padding: 6px 10px; }
+#lock-note { align-self: center; margin: 0 12px 10px; padding: 4px 16px; border: var(--line); border-radius: var(--r); background: var(--marker); color: var(--on-marker); font: 20px/1.35 var(--hand); text-align: center; }
+.prose[contenteditable=false] :is([data-resize-handle], .code select, .file-acts [data-act=replace], .file-acts [data-act=delete]), body:has(#lock-note:not([hidden])) .suggest { display: none; }
 .crumb { margin: 0 auto 0 0; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-soft); }
 .crumb a { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--ink); font-weight: 600; text-decoration: none; } .crumb a:hover { text-decoration: underline; }
 .crumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -501,6 +504,7 @@ dialog::backdrop { opacity: 0; transition: opacity .13s, overlay .13s allow-disc
 
 /* ---------- In / lưu PDF ---------- */
 @media print {
+  #lock-note { display: none; }
   [data-print-note]::after { content: attr(data-print-note); display: block; font-size: 10pt; }
   #side, #shade, #open-side, .doc-head, .toolbar, .outline, .aside, .count, .tags, .dropdown, dialog, #backlinks, .code select { display: none !important; }
   html, body, #app, #view, #view.doc-view, .workspace, .canvas { height: auto; overflow: visible; display: block; background: #fff; padding: 0; border: 0; }
