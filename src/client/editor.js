@@ -12,6 +12,7 @@ import { prefs, t } from './prefs.js'
 import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
 import { lib, newPageId, setMeta, askLabels } from './lib.js'
 import { caretSwitches } from './carets.js'
+import { authorColors } from './authors.js'
 import { contentExtensions } from './schema.js'
 import { QuickInsert, insertables, toText, toHTML } from './blocks.js'
 import { insertMath } from './math.js'
@@ -108,16 +109,19 @@ export function renderEditor (docId, view, sendPage) {
         <div id="backlinks" hidden></div>
       </div>
       <aside class="aside"><div id="comments" hidden></div><div id="related" hidden></div></aside>
+      <div class="authors" hidden></div>
     </div>
     <input type="file" id="file" accept="image/*" multiple hidden>`
 
   $('#fold').onclick = toggleSide
+  const authors = authorColors(ydoc, $('.authors'))
   const editor = new Editor({
     element: $('#page'),
     extensions: [
       ...contentExtensions(() => editor),
       PageFind,
       Collaboration.configure({ document: ydoc, field: 'content' }),
+      authors.extension,
       CollaborationCaret.configure({ provider,
         user: { name: user.name, color: user.color },
         render: (u) => { // gắn tên vào để ẩn/hiện theo từng người bằng CSS (xem prefs.js)
@@ -480,6 +484,7 @@ export function renderEditor (docId, view, sendPage) {
     [t('Đổi tên của tôi'), rename]
   ])
   const pageMenu = () => [
+    [t('Tô màu theo người viết'), authors.toggle, authors.enabled],
     [t('In hoặc lưu thành PDF'), print],
     [t('Tải về file Markdown (.md)'), exportAs((p, photos) => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels(), ydoc }, p, photos)))],
     [t('Tải về file HTML'), exportAs((p, photos) => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor, p, photos)}`))],

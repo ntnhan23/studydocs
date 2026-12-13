@@ -73,7 +73,9 @@ export function popover (anchor, html, bind) {
   if (popFrom === anchor) pop.querySelector('button, input')?.focus() // mở bằng bàn phím: vào luôn mục đầu
 }
 export function menu (anchor, items) {
-  popover(anchor, items.map(([s], i) => `<button class="dd-item" data-i="${i}">${esc(s)}</button>`).join(''),
+  popover(anchor, items.map(([s, , checked], i) => typeof checked === 'boolean'
+    ? `<label class="switch"><span>${esc(s)}</span><input type="checkbox" role="switch" data-i="${i}" ${checked ? 'checked' : ''}></label>`
+    : `<button class="dd-item" data-i="${i}">${esc(s)}</button>`).join(''),
     (el) => el.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => { closePopover(); items[+b.dataset.i][1]() } }))
 }
 document.addEventListener('mousedown', (e) => { if (pop && !pop.contains(e.target) && !popAnchor.contains(e.target)) closePopover() })

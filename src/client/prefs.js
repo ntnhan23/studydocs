@@ -174,6 +174,7 @@ const EN = {
   'Ghim những bài hay mở lại để chúng luôn nằm ở đây. Bấm hình cái ghim cạnh tên tài liệu.': 'Pin the pages you return to and they stay here. Press the pin next to a document name.',
   'Vào "Phòng học" để nối với chủ phòng, tài liệu sẽ hiện ở đây.': 'Go to "Study room" to connect to the host. Documents will appear here.',
   'Đổi màu': 'Change colour', 'Màu {n}': 'Colour {n}', 'Bỏ môn này': 'Remove this subject',
+  'Tô màu theo người viết': 'Color by author',
   'Môn học và thẻ': 'Subject and tags', 'Môn học': 'Subjects', 'Thẻ, cách nhau bằng dấu phẩy': 'Tags, separated by commas', 'Môn, thẻ': 'Subject, tags', 'Lưu': 'Save', 'Chưa lưu được': 'Not saved',
   // phòng học
   'Kết nối': 'Connection', 'Trong phòng': 'In the room', 'Hiển thị': 'Display', 'Hiện trạng thái Bluetooth trên thanh trên': 'Show Bluetooth status in the top bar',
