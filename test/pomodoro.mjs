@@ -9,6 +9,12 @@ async function open (url, name, offset) {
   const p = await browser.newPage()
   p.on('pageerror', e => errors.push(e.message))
   await p.addInitScript(delta => {
+    window.rings = 0
+    const oscillator = AudioContext.prototype.createOscillator
+    AudioContext.prototype.createOscillator = function () {
+      window.rings++
+      return oscillator.call(this)
+    }
     const now = Date.now
     window.skew = delta
     Date.now = () => now() + window.skew
@@ -17,7 +23,7 @@ async function open (url, name, offset) {
   await p.fill('#name', name)
   await p.keyboard.press('Enter')
   await p.click('nav a[href="#/room"]')
-  await p.waitForSelector('#pomodoro')
+  await p.waitForSelector('#room')
   return p
 }
 
@@ -41,38 +47,32 @@ try {
   await b.click('nav a[href="#/room"]')
   assert.equal(await seconds(b), 0)
   assert.equal(await b.isChecked('#pomo-chime'), false)
+  await b.check('#pomo-chime')
 
-  await a.click('[data-phase="0"]')
-  await state(a, 'Đang học')
-  assert.ok(Math.abs(await seconds(a) - 1500) <= 1)
-  await a.waitForTimeout(2400)
+  // Máy chủ 0.3.0 có thể bật đồng hồ trước khi khách vào hoặc khi đã kết nối.
+  const start = async rest => {
+    const data = { action: 'start', minutes: 1, rest }
+    assert.ok((await a.request.post(host + '/api/pomo', { data })).ok())
+  }
+  await start(false)
   await b.click('[data-a=scan]')
   await b.click('[data-join]')
   await c.click('[data-a=ble]')
-  const clients = [b, c]
-  for (const p of clients) {
-    await state(p, 'Đang học')
-    assert.equal(await p.isVisible('#pomo-controls'), false)
-    assert.equal(await p.isVisible('#pomo-start'), false)
-    assert.ok(Math.abs(await seconds(p) - await seconds(a)) <= 1)
-  }
-  const denied = await b.request.post(guest + '/api/pomo', { data: { action: 'stop' } })
-  assert.equal(denied.status(), 409)
-  await a.click('#pomo-toggle')
   const pages = [a, b, c]
-  await Promise.all(pages.map(p => state(p, 'Tạm dừng học')))
-  const paused = await seconds(a)
+  for (const p of pages) {
+    await p.waitForSelector('#room.ok')
+    await p.waitForSelector('#pomodoro', { state: 'hidden' })
+    assert.equal(await p.locator('#pomo-live').textContent(), '')
+  }
+  await start(true)
   await a.waitForTimeout(1200)
-  for (const p of pages) assert.equal(await seconds(p), paused)
-  await a.click('#pomo-toggle')
-  await Promise.all(pages.map(p => state(p, 'Đang học')))
-  await a.waitForTimeout(1300)
-  for (const p of pages) assert.ok(await seconds(p) < paused)
-  await a.click('#pomo-stop')
-  await Promise.all(pages.map(p => p.waitForSelector('#pomodoro [role=timer]:has-text("00:00")')))
-  await a.click('[data-phase="1"]')
-  await Promise.all(pages.map(p => state(p, 'Đang nghỉ')))
-  for (const p of pages) assert.ok(Math.abs(await seconds(p) - 300) <= 2)
+  for (const p of pages) await p.evaluate(() => { window.skew += 61000 })
+  await a.waitForTimeout(1200)
+  for (const p of pages) {
+    assert.equal(await p.isVisible('#pomodoro'), false)
+    assert.equal(await p.locator('#pomo-live').textContent(), '')
+    assert.equal(await p.evaluate(() => window.rings), 0)
+  }
   assert.deepEqual(errors, [])
-  console.log('OK Pomodoro riêng và chung, khách vào muộn, lệch giờ, tạm dừng, tiếp tục, dừng')
+  console.log('OK Pomodoro riêng, đồng hồ phòng từ máy cũ không hiện và không kêu')
 } finally { await browser.close() }

@@ -248,19 +248,24 @@ await chatNet.start()
 const sentChat = []
 chat.sendCtrl = m => sentChat.push(m)
 chat.onHello({ protocol: 3, room, chat: true })
-assert.ok(sentChat.some(m => m.t === 'chatGet' && m.chat === ''))
-await chatNet.chatSend(room, 'An', 'Xin chào')
-assert.deepEqual(sentChat.at(-1), { t: 'chatSend', id: room, name: 'An', text: 'Xin chào' })
-const entry = n => ({ name: 'An', text: String(n), id: n.toString(16).padStart(16, '0'), at: 1234 })
-for (let i = 0; i < 208; i += 8) {
-  const page = { t: 'chat', after: chat.chatLast, items: Array.from({ length: 8 }, (_, j) => entry(i + j)), more: i < 200 }
-  chat.onCtrl(page)
-  chat.onCtrl(page)
-}
-for (const bad of [null, { ...entry(208), at: -1 }, { ...entry(208), text: 'a'.repeat(801) }]) {
-  chat.onCtrl({ t: 'chat', after: chat.chatLast, reset: true, items: [bad] })
-}
-assert.deepEqual(await chatNet.chatList(), Array.from({ length: 200 }, (_, i) => entry(i + 8)))
-assert.equal(chatNet.status.chat, entry(207).id)
-ok('chat trên web giữ đúng 200 tin, bỏ lượt trùng và dữ liệu sai')
+const status = chatNet.status
+assert.ok(status.connected)
+chat.onCtrl({ t: 'chat', after: '', items: [{ name: 'An', text: 'Xin chào', id: '0123456789abcdef', at: 1234 }], more: true })
+chat.onCtrl({ t: 'pomo', now: 100, timer: { rev: 1, start: 99, ms: 60000, rest: false, paused: false } })
+assert.equal(sentChat.some(m => m.t === 'chatGet'), false)
+assert.deepEqual(await chatNet.chatList(), [])
+assert.equal(chat.pomo, undefined)
+assert.equal(chatNet.status, status)
+assert.ok(!('chat' in status) && !('pomo' in status))
+ok('web bỏ qua trò chuyện và đồng hồ phòng của 0.3.0, không tải lịch sử hay báo thay đổi')
+
+globalThis.location = { search: '', protocol: 'http:', host: 'localhost' }
+let eventsSocket
+globalThis.WebSocket = class { constructor () { eventsSocket = this } }
+const { net: local } = await import('../src/client/net.js?local')
+const ready = local.start()
+eventsSocket.onmessage({ data: JSON.stringify({ role: 'client', connected: true, chat: '1234', chatError: true, pomo: { rev: 2 }, pomoNow: 50 }) })
+await ready
+assert.deepEqual(local.status, { role: 'client', connected: true, alive: true })
+ok('client bỏ qua trạng thái trò chuyện và đồng hồ phòng từ app')
 process.exit(0)

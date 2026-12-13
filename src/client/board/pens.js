@@ -90,8 +90,7 @@ export function penTray (host, laser) {
       if (p === laser) return buttons.laser.style.setProperty('--swatch', p.color)
       savePen(key)
       preview(sample, p, 1); preview(ring, p, zoom)
-      if (p === eraser) syncEraser()
-      else {
+      if (p !== eraser) {
         buttons[key].style.setProperty('--swatch', p.color)
         board.api.updateScene({ appState: style(p) })
       }
@@ -126,24 +125,6 @@ export function penTray (host, laser) {
     if (e.detail) host.querySelector('.excalidraw').focus({ preventScroll: true })
   }
 
-  // Excalidraw không dựng bảng thuộc tính cho tẩy. Kéo cỡ tẩy cũng bật xoá một đoạn.
-  const erasePanel = document.createElement('div')
-  erasePanel.className = 'erase-panel'
-  erasePanel.hidden = true
-  erasePanel.innerHTML = widthSlider(eraser) + `<label><input type="checkbox"> ${t('Xoá một đoạn')}</label>`
-  ui.append(erasePanel)
-  const [eraseWidth, partial] = erasePanel.querySelectorAll('input')
-  const syncEraser = () => {
-    setSlider(eraseWidth, eraser.width)
-    partial.checked = eraser.partial
-  }
-  syncEraser()
-  erasePanel.oninput = e => {
-    eraser.partial = e.target === eraseWidth || partial.checked
-    eraser.width = eraseWidth.valueAsNumber
-    syncEraser(); savePen('eraser'); preview(ring, eraser, zoom)
-  }
-
   const widthControl = document.createElement('div')
   widthControl.className = 'stroke-slider'
   widthControl.innerHTML = widthSlider(pens.ballpoint)
@@ -152,37 +133,26 @@ export function penTray (host, laser) {
     ? board.api.getSceneElements().filter(el => s.selectedElementIds[el.id] && !el.locked &&
       ['freedraw', 'rectangle', 'diamond', 'ellipse', 'line', 'arrow', 'iframe', 'embeddable'].includes(el.type))
     : []
-  const changePen = (name, value) => {
-    if (!pens[active]) return
-    const p = pens[active]
-    p[name] = value
-    savePen(active); preview(ring, p, zoom)
-    if (opened === active) {
-      setSlider(popup.querySelector('[name=' + name + ']'), value)
-      preview(popup.querySelector('.pen-sample'), p, 1)
-    }
-  }
   width.oninput = () => {
     const selected = selectedStrokes(state())
     setSlider(width, width.valueAsNumber)
-    if (!selected.length) changePen('width', width.valueAsNumber)
     board.strokeWidth(width.valueAsNumber, new Set(selected.map(el => el.id)))
   }
   const opacitySelector = '.excalidraw .panelColumn input[data-testid=opacity]'
   const syncWidth = s => {
+    if (tab.hidden) return
     const field = host.querySelector('[data-testid="strokeWidth-thin"]')?.closest('fieldset')
-    if (!field) return
-    if (widthControl.parentNode !== field) field.append(widthControl)
-    const selected = selectedStrokes(s)
-    const value = selected[0]?.strokeWidth ?? s.currentItemStrokeWidth
-    setSlider(width, value, selected.some(el => el.strokeWidth !== value))
+    if (field) {
+      if (widthControl.parentNode !== field) field.append(widthControl)
+      const selected = selectedStrokes(s)
+      const value = selected[0]?.strokeWidth ?? s.currentItemStrokeWidth
+      setSlider(width, value, selected.some(el => el.strokeWidth !== value))
+    }
     // Thanh gốc bước 10%, làm tròn cả những giá trị lẻ của khay bút.
     const opacity = host.querySelector(opacitySelector)
     if (opacity && opacity.step !== '1') {
       opacity.step = '1'
-      // Khi chọn hình, thanh gốc hiển thị độ đậm của hình thay vì của bút.
-      opacity.value = s.activeTool.type === 'freedraw' && !Object.keys(s.selectedElementIds).length
-        ? s.currentItemOpacity : opacity.defaultValue
+      opacity.value = opacity.defaultValue
     }
   }
   // React dựng lại nhóm khi đổi công cụ, mở menu hẹp hoặc đổi vùng chọn.
@@ -193,21 +163,26 @@ export function penTray (host, laser) {
   let panelState = ''; let mobileTool
   const panel = s => {
     const tool = s.activeTool.type
-    const available = tool !== 'laser' && !s.viewModeEnabled && !!(s.editingTextElement || !['selection', 'hand', 'custom'].includes(tool) || Object.keys(s.selectedElementIds).length)
+    const selected = tool === 'selection' && Object.keys(s.selectedElementIds).length
+      ? board.api.getSceneElements().filter(el => s.selectedElementIds[el.id] && !el.locked) : []
+    const shape = type => ['rectangle', 'ellipse', 'diamond', 'line', 'arrow', 'text'].includes(type)
+    const ink = selected.length > 0 && selected.every(el => el.type === 'freedraw')
+    const available = !s.viewModeEnabled && (shape(tool) || (tool === 'selection' &&
+      (!!s.editingTextElement || selected.some(el => shape(el.type) || el.type === 'freedraw'))))
     const saved = prefs.board.panel
-    const expanded = active && tool === 'freedraw' ? prefs.board.penPanel === true : typeof saved === 'boolean' ? saved : !narrow.matches
-    const key = [tool, available, expanded, s.height, s.width, s.openMenu].join('/')
+    const expanded = typeof saved === 'boolean' ? saved : !narrow.matches
+    const key = [tool, available, ink, expanded, s.height, s.width, s.openMenu].join('/')
     if (panelState === key) return
     panelState = key
-    erasePanel.hidden = tool !== 'eraser' || !available
-    erasePanel.classList.toggle('panelColumn', !erasePanel.hidden)
-    const mobile = tool !== 'eraser' && !!host.querySelector('.App-bottom-bar')
+    host.classList.toggle('no-properties', !available)
+    host.classList.toggle('ink-selection', ink)
+    const mobile = !!host.querySelector('.App-bottom-bar')
     const open = mobile ? s.openMenu === 'shape' : expanded
     // Giao diện hẹp chỉ dựng bảng khi menu thuộc tính được mở.
     if (mobile && mobileTool !== tool && available && open !== expanded && (!s.openMenu || open)) {
       board.api.updateScene({ appState: { openMenu: expanded ? 'shape' : null } })
     }
-    mobileTool = mobile ? tool : null
+    mobileTool = mobile && available ? tool : null
     tab.hidden = !available
     host.style.setProperty('--panel-height', Math.max(80, s.height - 185) + 'px')
     host.classList.toggle('properties-folded', !open)
@@ -218,9 +193,9 @@ export function penTray (host, laser) {
   tab.onclick = e => {
     const expanded = tab.getAttribute('aria-expanded') !== 'true'
     const s = state()
-    prefs.board[active && s.activeTool.type === 'freedraw' ? 'penPanel' : 'panel'] = expanded
+    prefs.board.panel = expanded
     prefs.saveBoard()
-    if (s.activeTool.type !== 'eraser' && host.querySelector('.App-bottom-bar')) board.api.updateScene({ appState: { openMenu: expanded ? 'shape' : null } })
+    if (host.querySelector('.App-bottom-bar')) board.api.updateScene({ appState: { openMenu: expanded ? 'shape' : null } })
     else panel(s)
     if (e.detail) host.querySelector('.excalidraw').focus({ preventScroll: true })
   }
@@ -242,17 +217,13 @@ export function penTray (host, laser) {
       drawingNow = drawing; host.classList.toggle('board-drawing', drawing)
     }
     if (drawing && tool === lastTool && zoom === s.zoom.value) return
-    // Đổi màu bằng bảng thuộc tính vẫn giữ ngòi đang dùng.
-    if (tool === 'freedraw' && active === preferred && !opened && !Object.keys(s.selectedElementIds).length &&
-        validColor(s.currentItemStrokeColor) && pens[active].color !== s.currentItemStrokeColor) {
-      changePen('color', s.currentItemStrokeColor)
-      buttons[active].style.setProperty('--swatch', s.currentItemStrokeColor)
-    }
-    const key = tool === 'freedraw' ? matching(s) : ['eraser', 'laser'].includes(tool) ? tool : null
-    if (active !== key || zoom !== s.zoom.value || (tool === 'freedraw' && !key)) {
+    // Phím tắt quay lại bút sau khi chỉnh hình cũng phải lấy đủ thông số từ khay.
+    const matched = tool === 'freedraw' && matching(s)
+    const key = tool === 'freedraw' ? (matched || preferred) : ['eraser', 'laser'].includes(tool) ? tool : null
+    if (tool === 'freedraw' && !drawing && !matched) board.api.updateScene({ appState: style(pens[key]) })
+    if (active !== key || zoom !== s.zoom.value) {
       zoom = s.zoom.value
       if (key && key !== 'laser') preview(ring, pens[key] || eraser, zoom)
-      else if (tool === 'freedraw') preview(ring, { color: s.currentItemStrokeColor, width: s.currentItemStrokeWidth, opacity: s.currentItemOpacity }, zoom)
       else ring.hidden = true
       host.classList.toggle('pen-cursor', tool === 'eraser' || tool === 'freedraw')
       if (active !== key) {
@@ -313,9 +284,6 @@ export function penTray (host, laser) {
     mount (b) {
       board = b; host.append(ui); laser.mount(b.api); update(state())
       observer.observe(host.querySelector('.excalidraw'), { childList: true, subtree: true })
-      listen(host, 'input', e => {
-        if (e.target.matches(opacitySelector)) changePen('opacity', e.target.valueAsNumber)
-      }, true)
       listen(narrow, 'change', () => panel(state()))
       listen(document, 'pointerdown', e => { if (!popup.contains(e.target) && !box.contains(e.target)) close() }, true)
       listen(document, 'keydown', e => {
@@ -327,6 +295,14 @@ export function penTray (host, laser) {
           if (e.target === (e.shiftKey ? first : last)) { e.preventDefault(); (e.shiftKey ? last : first).focus() }
         }
       }, true)
+      // S/G của Excalidraw mở bảng màu nổi ngay cả khi bảng thuộc tính bị ẩn.
+      listen(host, 'keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, [contenteditable=true]')) return
+        if ((active && (e.key === 's' || e.key === 'g')) || (e.key === 'g' && host.classList.contains('ink-selection'))) {
+          e.stopPropagation()
+          if (e.key === 's' && !opened && active !== 'eraser' && !state().viewModeEnabled) show(active)
+        }
+      }, true)
       listen(host, 'pointerdown', start, true)
       listen(host, 'pointermove', move, true)
       listen(host, 'pointerleave', () => { ring.hidden = true })
@@ -334,6 +310,6 @@ export function penTray (host, laser) {
       for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(host, name, end, true)
     },
     update,
-    stop () { laser.stop(); observer.disconnect(); abort.abort(); ui.remove(); board = null; host.classList.remove('properties-folded', 'pen-cursor', 'board-drawing'); host.style.removeProperty('--panel-height') }
+    stop () { laser.stop(); observer.disconnect(); abort.abort(); ui.remove(); board = null; host.classList.remove('no-properties', 'ink-selection', 'properties-folded', 'pen-cursor', 'board-drawing'); host.style.removeProperty('--panel-height') }
   }
 }

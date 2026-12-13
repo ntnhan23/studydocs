@@ -55,18 +55,29 @@ try {
   await b.waitForSelector('#threads p:has-text("Đã kiểm tra @An")')
   console.log('OK Bình luận, nhắc tên, trả lời, đánh dấu xong và tải lại')
 
-  await a.click('[href="#/room/chat"]')
-  await a.fill('#chat input', 'Trang nào <b>?')
-  await a.keyboard.press('Enter')
-  await a.waitForSelector('#chat-log p:has-text("Trang nào <b>?")')
-  await b.click('nav a[href="#/room"]')
-  await b.waitForSelector('#chat-log p:has-text("Trang nào <b>?")')
-  assert.equal(await b.innerText('#chat-log b'), 'An')
-  assert.ok(await b.innerText('#chat-log time'))
-  await b.fill('#chat input', 'Trang hai')
-  await b.keyboard.press('Enter')
-  await a.waitForSelector('#chat-log p:has-text("Trang hai")')
-  assert.equal(await a.locator('#chat-log b').last().innerText(), 'Bình')
+  const text = 'Tin từ máy cũ ' + Date.now()
+  const requests = []
+  for (const p of [a, b]) p.on('request', r => { if (r.url().endsWith('/api/chat')) requests.push(r.url()) })
+  for (const p of [a, b]) {
+    await p.click('nav a[href="#/room"]')
+    await p.waitForSelector('#room')
+  }
+  assert.ok((await a.request.post(new URL('/api/chat', A).href, { data: { name: 'An', text } })).ok())
+  const until = Date.now() + 30000
+  while (!(await (await b.request.get(new URL('/api/chat', B).href)).json()).some(m => m.text === text)) {
+    assert.ok(Date.now() < until, 'Máy khách chưa nhận tin từ chủ phòng')
+    await b.waitForTimeout(200)
+  }
+  assert.deepEqual(requests, [])
+  for (const p of [a, b]) {
+    assert.equal(await p.locator('[href="#/room/chat"], #chat, #chat-log').count(), 0)
+    assert.ok(!(await p.innerText('body')).includes(text))
+    assert.ok(!(await p.innerText('body')).includes('Trò chuyện'))
+    await p.keyboard.press('Control+k')
+    await p.waitForSelector('.finder')
+    assert.doesNotMatch(await p.innerText('.finder'), /Trò chuyện|Pomodoro cả phòng/i)
+    await p.keyboard.press('Escape')
+  }
   assert.deepEqual(errors, [])
-  console.log('OK Trò chuyện hai chiều, tên và giờ')
+  console.log('OK Ẩn trò chuyện khi máy cũ gửi tin')
 } finally { await browser.close() }

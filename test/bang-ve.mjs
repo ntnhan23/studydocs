@@ -27,11 +27,16 @@ export async function checkTray (a, b, shots) {
   const popup = a.locator('.pen-popup')
   const width = panel.locator('input[type=range][name=width]')
   const opacity = panel.locator('input[type=range][data-testid=opacity]')
-  const sliders = async (eraser = false) => {
+  const sliders = async () => {
     await width.waitFor()
-    if (!eraser) await opacity.waitFor()
+    await opacity.waitFor()
     assert.equal(await a.locator('label:has([data-testid^="strokeWidth-"]):visible, [data-testid^="strokeWidth-"]:visible').count(), 0)
     assert.equal(await panel.locator('output').textContent(), await width.inputValue() + ' px')
+  }
+  const noPanel = async () => {
+    await panel.waitFor({ state: 'hidden' })
+    await tab.waitFor({ state: 'hidden' })
+    assert.equal(await a.locator('.erase-panel:visible, .selected-shape-actions:visible, .App-mobile-menu:visible').count(), 0)
   }
   const dragWidth = async fraction => {
     await width.scrollIntoViewIfNeeded()
@@ -51,6 +56,7 @@ export async function checkTray (a, b, shots) {
       const lit = [...document.querySelectorAll('.pen[aria-pressed=true]')]
       return k ? lit.length === 1 && lit[0].dataset.pen === k : !lit.length
     }, key)
+    if (key) await noPanel()
   }
   const check = async (key, expected = styles[key]) => {
     await pressed(key)
@@ -157,24 +163,20 @@ export async function checkTray (a, b, shots) {
   for (let n = 4; n >= 0; n--) {
     await a.keyboard.press('Control+z'); await same(n)
   }
-  await tab.click(); await sliders()
-  await width.fill('3.5')
+  await button('ballpoint').click()
+  await popup.locator('[name=width]').fill('3.5')
   await check('ballpoint', [styles.ballpoint[0], 3.5, 100])
-  await width.fill('2')
+  await popup.locator('[name=width]').fill('2')
+  await a.keyboard.press('Escape')
   for (const k in styles) {
     if (k !== 'ballpoint') await button(k).click()
     await check(k)
   }
-  await sliders()
-  const highlightWidth = await dragWidth(0.65)
-  await check('highlighter', [styles.highlighter[0], highlightWidth, 38])
   await button('highlighter').press('Enter')
   await popup.waitFor()
-  assert.equal(Number(await popup.locator('[name=width]').inputValue()), highlightWidth)
   await popup.locator('input[name=width]').fill('11')
   await popup.locator('input[name=opacity]').fill('43')
-  assert.equal(await width.inputValue(), '11')
-  assert.equal(await opacity.inputValue(), '43')
+  await noPanel()
   await popup.locator('[data-color="#2176da"]').click()
   assert.equal((await popup.locator('.pen-sample').boundingBox()).width, 11)
   await a.keyboard.press('Escape'); await popup.waitFor({ state: 'hidden' })
@@ -199,8 +201,15 @@ export async function checkTray (a, b, shots) {
   await line(a, 420, 430, 780, 430)
   await popup.waitFor({ state: 'hidden' })
   await check('highlighter', chosen); await same(1)
-  await opacity.waitFor()
+  await noPanel()
+  await tool('selection')
+  await a.mouse.click(600, 430)
+  await sliders()
+  assert.equal(await width.inputValue(), '11')
   assert.equal(await opacity.inputValue(), '43')
+  assert.equal(await panel.locator('.color-picker__top-picks:visible').count(), 1)
+  assert.equal(await panel.evaluate(el => [...el.children].filter(c => c.getClientRects().length).length), 4)
+  await tool('text'); await opacity.waitFor()
   assert.deepEqual((await elements(b))[0].slice(1, 5), ['freedraw', ...chosen])
   for (const type of ['ellipse', 'diamond', 'line', 'arrow', 'rectangle']) {
     await tool(type); await sliders()
@@ -219,16 +228,10 @@ export async function checkTray (a, b, shots) {
   await b.waitForFunction(([id, w]) => board.getSceneElements().some(e => e.id === id && e.strokeWidth === w), [rect[0], edited])
   await same(2)
   await button('eraser').click(); await pressed('eraser')
-  await sliders(true)
-  await tab.click(); await panel.waitFor({ state: 'hidden' })
-  await tab.click(); await sliders(true)
-  const diameter = await dragWidth(0.6)
-  await size(diameter)
   await button('eraser').click()
-  assert.equal(Number(await popup.locator('[name=width]').inputValue()), diameter)
   await popup.locator('[value=part]').check()
   await popup.locator('[name=width]').fill('40')
-  assert.equal(await width.inputValue(), '40')
+  await noPanel()
   await a.keyboard.press('Escape'); await size(40)
   await line(a, 600, 350, 600, 520); await same(3)
   const parts = (await elements(b)).filter(e => e[1] === 'freedraw').sort((l, r) => l[5] - r[5])

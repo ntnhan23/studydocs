@@ -31,7 +31,7 @@ room_test 4587 --bus ws://127.0.0.1:4586/busdebug --bus-delay 4000
 sleep 2
 node test/dang-noi.mjs || fail=1
 node test/gioi-han.mjs || fail=1
-echo "== Pomodoro riêng và chung cả phòng"
+echo "== Pomodoro riêng và ẩn đồng hồ cả phòng"
 ROOT=$(pwd -W 2>/dev/null || pwd)
 room_test 4588 --host --debug-bus
 room_test 4589 --bus ws://127.0.0.1:4588/busdebug
@@ -57,7 +57,7 @@ echo "== bình chọn, hai máy"
 out=$(node test/poll.mjs "http://127.0.0.1:$base/" "http://127.0.0.1:$((base+1))/" 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 echo "== đưa trang riêng và tệp vào phòng"
 out=$(node test/dua-vao-phong.mjs "http://127.0.0.1:$base/" "http://127.0.0.1:$((base+1))/" 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
-echo "== bình luận, nhắc tên và trò chuyện, hai máy"
+echo "== bình luận, nhắc tên và ẩn trò chuyện, hai máy"
 node test/binh-luan.mjs "http://127.0.0.1:$base/" "http://127.0.0.1:$((base+1))/" || fail=1
 echo "== khoá trang chỉ xem, hai máy"
 out=$(node test/khoa-trang.mjs "http://127.0.0.1:$base/" "http://127.0.0.1:$((base+1))/" 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }

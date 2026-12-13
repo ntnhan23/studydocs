@@ -3,6 +3,7 @@
 //   - 'ble' : Web Bluetooth, khi mở thẳng file StudyDocs.html mà không chạy app
 // Phía trên (Yjs + y-websocket) không cần biết đang đi đường nào: ở chế độ BLE ta đưa cho
 // y-websocket một "WebSocket giả" (BleSocket) mà bên dưới là các mẩu dữ liệu Bluetooth.
+import { FEATURES } from './features.js'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 import { deriveKey, unhex, UP, DOWN } from './lock.js'
@@ -293,7 +294,7 @@ class BleLink {
       return this.onDisconnect()
     }
     this.roomId = room
-    this.chatEnabled = m.chat === true
+    this.chatEnabled = FEATURES.chat && m.chat === true
     this.depth = Array.isArray(m.path) && m.path.length < 64 ? m.path.length : 0
     this.mapPath = this.depth ? m.path : []
     this.total = undefined
@@ -648,6 +649,7 @@ class BleLink {
     if (m.t === 'later') return // giữ mật khẩu, pingTimer tự thử lại
     if (!this.connected) return
     if (m.t === 'pomo') {
+      if (!FEATURES.roomPomodoro) return
       const p = m.timer
       if (p === null) this.pomo = null
       else {
@@ -659,6 +661,7 @@ class BleLink {
       return this.emit()
     }
     if (m.t === 'chat') {
+      if (!FEATURES.chat) return
       if (m.after !== this.chatLast || !Array.isArray(m.items) || m.items.length > 8) return
       if (!m.items.every(v => typeof v?.id === 'string' && /^[a-f0-9]{16}$/i.test(v.id) &&
         typeof v.name === 'string' && v.name.length <= 80 && typeof v.text === 'string' && v.text.length <= 800 &&
@@ -822,7 +825,11 @@ const post = async (path, body) => {
   return j
 }
 const listeners = new Set()
-const setStatus = (s) => { net.status = s; listeners.forEach((f) => f(s)) }
+const setStatus = (s) => {
+  if (!FEATURES.chat) { delete s.chat; delete s.chatError }
+  if (!FEATURES.roomPomodoro) { delete s.pomo; delete s.pomoNow }
+  net.status = s; listeners.forEach((f) => f(s))
+}
 
 // "studydocs-tep" là kho đính kèm cũ, vẫn cần đọc để chuyển tệp khi mở bài.
 export const docDB = id => id === 'tep' ? 'studydocs:doc:tep' : 'studydocs-' + id

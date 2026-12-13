@@ -71,15 +71,13 @@ Nút xoá phải giữ khoảng một giây mới chạy, để khỏi lỡ tay.
 
 Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi gộp phần của mọi người.
 
-## Bình luận và trò chuyện
+## Bình luận
 
 Bôi đoạn chữ rồi bấm **Bình luận** hoặc **Ctrl+Alt+M**. Ghi chú nằm bên phải, trên màn hẹp bấm nút Bình luận hoặc đoạn tô vàng để mở ô nổi. Bấm **Trả lời** để tiếp tục luồng, **Đã xong** để cất luồng và bỏ tô sáng. Chọn bộ lọc **Đã xong** để mở lại.
 
 Gõ **@** kèm đầy đủ tên đang dùng trong phòng, ví dụ **@Trần Bình**. Chấm đỏ báo lời nhắc mới. **Nhắc tới bạn** ở thanh bên dẫn đến trang có lời nhắc, còn trong khung bình luận thì lọc theo trang hiện tại. Người trùng tên có thể cùng nhận lời nhắc.
 
-Mở **Trò chuyện** ở thanh bên hoặc vào **Phòng học**. Tin nhắn tối đa 400 ký tự. Máy chủ giữ 200 tin gần nhất trong `.app/chat.json` và gửi lại cho người mới vào. Khi mở tiếp cùng mã phòng, máy chủ đọc lại lịch sử này.
-
-**Cùng một bản.** Cả phòng cần dùng cùng một bản StudyDocs. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
+**Phiên bản tương thích.** StudyDocs 0.3.1 và 0.3.0 vào chung phòng được. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
 ### Khoá trang chỉ xem
 
 Chủ phòng hoặc người tạo trang bấm **Khoá: chỉ xem** trên thanh trên. Máy đặt khoá vẫn sửa được. Các máy khác nhận khoá sẽ thấy dải báo và vẫn cuộn, chọn chữ, sao chép và xem con trỏ của nhau được. Khoá lưu cùng trang, kể cả khi mở lại hoặc vào sau. Chủ phòng hoặc người tạo bấm **Mở khoá** để cả nhóm sửa tiếp.
@@ -122,7 +120,7 @@ This is a **soft lock**. There is no server enforcing access rights. Only the in
 
 - **Bảng trắng:** bấm **Bảng trắng** ở Tổng quan hoặc Thư viện để có cả trang vẽ. Bảng nằm trong môn như trang thường.
 - **Bảng trong trang:** gõ `/bảng vẽ` hoặc bấm nút **+**, vẽ xong bấm **Xong**. Bấm vào hình để vẽ tiếp.
-- Góc phải có sẵn bút mực, bút dạ quang và bút đỏ. Cả nhóm thấy nét vẽ khi bạn nhấc bút.
+- Bấm lại bút đang chọn trong khay góc phải để chỉnh màu, độ đậm nét và độ đậm nhạt. Cả nhóm thấy nét vẽ khi bạn nhấc bút.
 - Bảng chưa nhận ảnh. Trong menu ba chấm của Bảng trắng có mục tải về PNG và SVG.
 
 ## Lịch sử, xuất và nhập
@@ -181,7 +179,7 @@ Tài liệu nằm trong `StudyDocs` ở thư mục cá nhân, ví dụ `C:\Users
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| Không thấy phòng nào | Kiểm tra chủ phòng đã bấm Tạo phòng, lại gần hơn, bấm Vào phòng lần nữa. Cả nhóm phải dùng cùng một bản app |
+| Không thấy phòng nào | Kiểm tra chủ phòng đã bấm Tạo phòng, lại gần hơn, bấm Vào phòng lần nữa. Kiểm tra phiên bản có tương thích không |
 | Không phát được Bluetooth | Tắt bật lại Bluetooth, hoặc để máy khác làm chủ phòng |
 | Vào được nhưng hay rớt | Ngồi gần hơn, bớt tai nghe/chuột Bluetooth trên máy chủ phòng |
 | Mac không thấy ai | Kiểm tra quyền Bluetooth trong Privacy & Security |

@@ -1,3 +1,4 @@
+import { FEATURES } from './features.js'
 // Khung app: thanh bên trái, các trang (Tổng quan, Thư viện, một môn, Phòng học), cài đặt và điều hướng.
 // Trang soạn thảo nằm ở editor.js.
 import { icon } from './icons.js'
@@ -172,7 +173,7 @@ function drawSide () {
     <a class="brand" href="#/" aria-label="${t('StudyDocs, về Tổng quan')}">${logo}<b>StudyDocs</b></a>
     <button class="find" id="find" aria-keyshortcuts="Control+K">${icon('search', 18)}<span>${t('Tìm trong vở')}</span><kbd>${mKey}</kbd></button>
     <nav aria-label="${t('Điều hướng')}">${nav('home', '#/', 'home', t('Tổng quan'))}${nav('all', '#/all', 'library', t('Thư viện'))}${nav('review', '#/on-tap', 'review', t('Ôn tập'), '<b class="due" id="due"></b>')}${nav('room', '#/room', 'people', t('Phòng học'), '<i id="room-dot" role="img" hidden></i>')}</nav>
-    <a class="nav" href="#/room/chat">${icon('chat')}<span>${t('Trò chuyện')}</span></a>
+    ${FEATURES.chat ? `<a class="nav" href="#/room/chat">${icon('chat')}<span>${t('Trò chuyện')}</span></a>` : ''}
     <button class="nav" id="mentions" hidden>@<span>${t('Nhắc tới bạn')}</span></button>
     <div class="side-head"><h2>${t('Môn học')}</h2><button class="icon-btn" id="side-add" aria-label="${t('Thêm môn')}" title="${t('Thêm môn')}">${icon('plus', 18)}</button></div>
     <nav id="side-subjects" aria-label="${t('Môn học')}"></nav>
@@ -529,7 +530,7 @@ function renderRoom () {
         <span aria-hidden="true"><i></i>${t('Bạn')}</span>
       </div>
       <div class="map-scroll" role="region" aria-labelledby="map-title" tabindex="0"></div>
-    </section><section id="room-pages" class="card pad" hidden></section><section class="card pad" id="pomodoro"></section><section class="card pad" id="chat"></section><section class="card pad speed" id="speed" hidden></section></div>`
+    </section><section id="room-pages" class="card pad" hidden></section><section class="card pad" id="pomodoro"></section>${FEATURES.chat ? '<section class="card pad" id="chat"></section>' : ''}<section class="card pad speed" id="speed" hidden></section></div>`
   const drawMap = roomMap($('.map-scroll'))
   const mapPanel = $('#room-map'); const columns = $('.page-room .two')
   mountPomodoro($('#pomodoro'))
@@ -669,7 +670,9 @@ function renderRoom () {
     if (i.value.trim()) net.unlock(i.value).catch((x) => notice(t('Chưa làm được'), t(x.message)))
     else i.focus()
   }
-  const offs = [net.onStatus(draw), lib.onChange(draw), onRename(draw), roomDrop(view()), roomChat()]; draw(); lib.load()
+  const offs = [net.onStatus(draw), lib.onChange(draw), onRename(draw), roomDrop(view())]
+  if (FEATURES.chat) offs.push(roomChat())
+  draw(); lib.load()
   return () => offs.forEach((f) => f())
 }
 
@@ -713,7 +716,7 @@ async function route (e) {
   else if (h.startsWith('#/m/')) { let s = ''; try { s = decodeURIComponent(h.slice(4)) } catch {} cleanup = renderList(s) }
   else if (h === '#/all') cleanup = renderList(null)
   else if (h === '#/on-tap') cleanup = renderReview()
-  else if (h === '#/room' || h === '#/room/chat') cleanup = renderRoom()
+  else if (h === '#/room' || (FEATURES.chat && h === '#/room/chat')) cleanup = renderRoom()
   else cleanup = renderHome()
   if (e) arrive(navAt)
 }

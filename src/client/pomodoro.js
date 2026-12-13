@@ -1,3 +1,4 @@
+import { FEATURES } from './features.js'
 import { net } from './net.js'
 import { prefs, t } from './prefs.js'
 import { notice } from './util.js'
@@ -5,6 +6,7 @@ import { notice } from './util.js'
 // Đồng hồ sống qua các lần chuyển trang. Chỉ đặt lịch vẽ lại ở ranh giới giây.
 let timer = null
 let role = 'none'
+const available = () => role === 'none' || FEATURES.roomPomodoro
 let tick, hide, audio
 const minutes = [25, 5]
 const live = document.createElement('div')
@@ -22,7 +24,7 @@ function audioError () {
 
 // Trình duyệt cần một thao tác của người dùng trước khi cho phát tiếng.
 function enableAudio () {
-  if (!prefs.chime || audio?.state === 'running' || (!timer && role === 'none' && !document.querySelector('#pomodoro'))) return
+  if (!available() || !prefs.chime || audio?.state === 'running' || (!timer && role === 'none' && !document.querySelector('#pomodoro'))) return
   try {
     audio ??= new AudioContext()
     audio.resume().catch(audioError)
@@ -54,6 +56,8 @@ const pad = n => String(n).padStart(2, '0')
 function draw () {
   const root = document.querySelector('#pomodoro')
   if (!root) return
+  root.hidden = !available()
+  if (root.hidden) return
   const get = selector => root.querySelector(selector)
   const seconds = Math.ceil(left() / 1000)
   const guest = role === 'client'
@@ -99,7 +103,7 @@ function change (next) {
 net.onStatus(s => {
   if (role === s.role && (role === 'none' || timer?.rev === s.pomo?.rev)) return
   role = s.role
-  const p = s.pomo
+  const p = available() && s.pomo
   change(p ? { ...p, start: p.start + (s.pomoNow == null ? 0 : Date.now() - s.pomoNow) } : null)
 })
 
@@ -116,7 +120,7 @@ export function mountPomodoro (root) {
   }
   root.onclick = async e => {
     const btn = e.target.closest('button')
-    if (!btn || role === 'client') return
+    if (!available() || !btn || role === 'client') return
     const phase = btn.dataset.phase
     const action = phase != null ? 'start' : btn.id === 'pomo-stop' ? 'stop' : timer?.paused ? 'resume' : 'pause'
     if (phase != null) {
