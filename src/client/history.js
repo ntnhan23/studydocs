@@ -7,6 +7,7 @@ import { contentOf, htmlOf } from './schema.js'
 import { boardMap, boardElements, boardSVG, copyBoard } from './board.js'
 import { drawImages, sameKey } from './images.js'
 import { repaint, slideIn, holdButton } from './motion.js'
+import { isViewer } from './page-lock.js'
 
 // Mọi bảng vẽ của một bản: mã -> nội dung, để so sánh
 const boardText = (ydoc, id) => JSON.stringify([...boardMap(ydoc, id)].map(([k, v]) => [k, v instanceof Uint8Array ? [...v] : v]).sort((a, b) => a[0] < b[0] ? -1 : 1))
@@ -39,7 +40,7 @@ export async function openHistory ({ docId, editor, ydoc: live }) {
     if (isBoard) { const b = document.createElement('div'); b.className = 'board-pic' + (boardText(ydoc, 'main') !== boardText(live, 'main') ? ' changed' : ''); if (b.matches('.changed')) diff++; box.append(b); drawn(b, 'main') } else doc.forEach((n) => { const b = document.createElement('div'); b.innerHTML = htmlOf(n); if (!now.has(sameKey(n)) || (n.type.name === 'board' && boardText(ydoc, n.attrs.bid) !== boardText(live, n.attrs.bid))) { b.className = 'changed'; diff++ } box.append(b); b.querySelectorAll('[data-type=board]').forEach((x) => { x.className = 'board-pic'; drawn(x, x.dataset.bid) }) })
     drawImages(box); box.scrollTop = 0; slideIn(box)
     $d('#old-note').textContent = diff ? t('Vạch vàng: chỗ khác với bản hiện tại ({n}).', { n: diff }) : t('Mọi đoạn ở đây vẫn còn trong bản hiện tại.')
-    $d('#restore').disabled = false
+    updateRestore()
     d.querySelectorAll('[data-at]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.at === at))
   }
   const fail = (e) => { d.close(); notice(t('Chưa làm được'), t(e.message)) }
@@ -49,12 +50,16 @@ export async function openHistory ({ docId, editor, ydoc: live }) {
     if (b?.dataset.at) show(+b.dataset.at).catch(fail)
     if (b?.id === 'mark-now') net.markVersion(docId, true).then(list).catch(fail)
   }
+  const meta = live.getMap('meta')
+  const updateRestore = () => { $d('#restore').disabled = !picked || restoring || isViewer(meta) }
+  meta.observe(updateRestore)
   holdButton($d('#restore'), async () => {
-    if (!picked || restoring || editor.isDestroyed) return
+    if (!picked || restoring || editor.isDestroyed || !editor.isEditable) return
     const snapshot = picked
     restoring = true; turn++; $d('aside').inert = true; $d('#restore').disabled = true
     try {
       await net.markVersion(docId, false) // bản đang có cũng thành một mốc, lỡ tay thì quay lại được
+      if (editor.isDestroyed || !editor.isEditable) return d.close()
       for (const id of snapshot.ids) copyBoard(snapshot.ydoc, id, live, id)
       if (!isBoard && !editor.isDestroyed) editor.chain().setContent(snapshot.json).focus().run()
       d.close()
@@ -62,6 +67,6 @@ export async function openHistory ({ docId, editor, ydoc: live }) {
       snapshot.ydoc.destroy(); picked = null
     }
   })
-  d.onclose = () => { if (!restoring) picked?.ydoc.destroy(); dropDialog(d) }
+  d.onclose = () => { meta.unobserve(updateRestore); if (!restoring) picked?.ydoc.destroy(); dropDialog(d) }
   d.showModal(); list().catch(fail)
 }

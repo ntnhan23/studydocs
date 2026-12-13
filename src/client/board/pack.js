@@ -13,7 +13,9 @@ const repair = (list) => restoreElements(list, null)
 
 function Board ({ opts, bind }) {
   const [theme, setTheme] = useState(opts.theme); bind.theme = setTheme
+  const [viewOnly, setViewOnly] = useState(opts.viewOnly); bind.viewOnly = setViewOnly
   return h(Excalidraw, {
+    viewModeEnabled: viewOnly,
     excalidrawAPI: (api) => { bind.ready(api) },
     initialData: { elements: repair(opts.elements), appState: { ...opts.look, viewBackgroundColor: 'transparent' }, scrollToContent: true },
     onChange: opts.onChange, onPointerUpdate: opts.onPointer, onScrollChange: opts.onScroll,
@@ -47,6 +49,7 @@ globalThis.StudyBoard = {
             set: (elements) => api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER }),
             people: (map) => api.updateScene({ collaborators: map }),
             theme: (t) => flushSync(() => bind.theme(t)),
+            viewOnly: (v) => flushSync(() => bind.viewOnly(v)),
             stop: () => root.unmount()
           })
         }

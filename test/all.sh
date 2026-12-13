@@ -54,6 +54,8 @@ echo "== đưa trang riêng và tệp vào phòng"
 out=$(node test/dua-vao-phong.mjs "http://127.0.0.1:$base/" "http://127.0.0.1:$((base+1))/" 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 echo "== bình luận, nhắc tên và trò chuyện, hai máy"
 node test/binh-luan.mjs "http://127.0.0.1:$base/" "http://127.0.0.1:$((base+1))/" || fail=1
+echo "== khoá trang chỉ xem, hai máy"
+out=$(node test/khoa-trang.mjs "http://127.0.0.1:$base/" "http://127.0.0.1:$((base+1))/" 2>&1) && echo QUA || { echo HỎNG; echo "$out" | tail -25; fail=1; }
 kill $p $q $r; sleep 1
 echo "== file StudyDocs.html mở thẳng, mất 1/60 mẩu"
 EXE=${EXE:-dist/studydocs.exe}; T=$(mktemp -d); command -v cygpath >/dev/null && T=$(cygpath -m "$T"); ROOT=$(pwd -W 2>/dev/null || pwd)

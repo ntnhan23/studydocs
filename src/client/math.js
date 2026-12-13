@@ -77,6 +77,7 @@ function ask (latex, block, isNew) {
 export function mathExtensions (getEditor) {
   const edit = async (node, pos) => {
     const editor = getEditor(); let gone = false
+    if (!editor.isEditable) return
     // trong lúc sửa, người khác vẫn gõ: dời vị trí theo họ
     const follow = ({ transaction }) => { const r = transaction.mapping.mapResult(pos); pos = r.pos; gone ||= r.deletedAfter }
     editor.on('transaction', follow)
