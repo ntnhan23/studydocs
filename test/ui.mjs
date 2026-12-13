@@ -83,8 +83,50 @@ assert.match(warnings[0], /Không lưu được/)
 assert.match(warnings[1], /Mất Bluetooth/)
 await a.waitForSelector('#status', { state: 'hidden' })
 ok('tắt trạng thái vẫn báo lỗi lưu và mất kết nối')
+// Mở lại trang khi tác giả đầu tiên đã đổi mã client và cả hai avatar đang ẩn.
+const toggleAuthors = async checked => {
+  await a.click('[data-menu=file]')
+  const control = a.getByRole('switch', { name: 'Tô màu theo người viết' })
+  assert.equal(await control.isChecked(), checked)
+  await control.click()
+}
+await toggleAuthors(false)
+await a.waitForSelector('.authors:visible')
+assert.deepEqual(await a.locator('.authors div').allTextContents(), ['Nguyễn An', 'Trần Bình'])
+assert.equal(await b.locator('.written, .authors:visible').count(), 0)
+for (const [page, name, words] of [[a, 'Nguyễn An', 'Đường Bluetooth chậm'], [b, 'Trần Bình', 'Bình gõ ở đây']]) {
+  const runs = a.locator(`.prose .written[title="${name}"]`)
+  await runs.first().hover()
+  assert.equal((await runs.allTextContents()).join(''), words)
+  assert.equal(await runs.first().evaluate(el => el.style.getPropertyValue('--author').trim()), await page.evaluate(() => JSON.parse(localStorage.getItem('studydocs-user')).color))
+}
+const checkContrast = () => a.locator('.written').evaluateAll(runs => {
+  const ctx = document.createElement('canvas').getContext('2d')
+  const luminance = color => {
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, 1, 1)
+    const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, n => n / 255)
+      .map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  return runs.length > 0 && runs.every(el => {
+    const style = getComputedStyle(el)
+    const fg = luminance(style.color); const bg = luminance(style.backgroundColor)
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) >= 4.5
+  })
+})
+assert.ok(await checkContrast())
+for (const theme of ['dark', 'light']) {
+  await a.click('#settings'); await a.click('label:has(#theme)'); await a.keyboard.press('Escape')
+  await a.waitForFunction(value => document.documentElement.dataset.theme === value, theme)
+  assert.ok(await checkContrast())
+}
 await b.keyboard.type('!')
 await until(a, () => document.querySelector('.prose').textContent.includes('ở đây!'), null, 'vẫn đồng bộ khi ẩn cả hai')
+await a.waitForFunction(() => [...document.querySelectorAll('.written[title="Trần Bình"]')].some(el => el.textContent.includes('!')))
+await toggleAuthors(true)
+assert.equal(await a.locator('.written, .authors:visible').count(), 0)
+ok('màu theo người viết sau khi tải lại, tương phản sáng tối và công tắc riêng từng máy')
 await b.keyboard.press('Backspace')
 await until(a, () => !document.querySelector('.prose').textContent.includes('ở đây!'), null, 'vẫn nhận thao tác xoá')
 await togglePage('status')
@@ -93,7 +135,10 @@ await togglePage('avatars')
 await a.waitForSelector('#people .avatar')
 await a.waitForSelector('.collaboration-carets__label')
 // bật/tắt con trỏ: từng người, rồi tất cả
-const seen = () => a.evaluate(() => getComputedStyle(document.querySelector('.collaboration-carets__caret')).display !== 'none')
+// Chữ và vị trí con trỏ đồng bộ riêng. Đợi đúng con trỏ của B có trong DOM
+// kể cả khi ẩn, rồi kiểm tra CSS ngay, không coi mất phần tử là ẩn.
+const caretB = a.locator('.prose .collaboration-carets__caret[data-user="Trần Bình"]')
+const seen = () => caretB.evaluate(el => getComputedStyle(el).display !== 'none')
 assert.equal(await seen(), true)
 await a.click('#carets'); await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), false); await shot(a, '1b-con-tro')
 await b.keyboard.type('!'); await until(a, () => document.querySelector('.prose').textContent.includes('ở đây!'), null, 'ẩn con trỏ của B vẫn thấy chữ của B'); assert.equal(await seen(), false)
