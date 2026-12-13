@@ -539,6 +539,11 @@ dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 15
 .board-host .excalidraw .UserList { display: none; } .board-host .excalidraw :is(.HintViewer, .HintViewer > span, .ToolIcon__keybinding) { color: var(--text-soft); }
 .board-host .excalidraw input:checked + .ToolIcon__icon .ToolIcon__keybinding { color: var(--on-marker); }
 .board-host { container-type: inline-size; overflow: hidden; }
+.board-host .board-dots { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; stroke: #2a2470; stroke-width: 2; fill: white; filter: drop-shadow(0 0 1px white); }
+.board-dots circle.hot { fill: #ffd84d; }
+.board-dots path { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
+.board-host.board-connect canvas { cursor: crosshair !important; }
+.board-locked .board-dots, .board-host:is(.laser-active, .pen-cursor) .board-dots { display: none; }
 .board-tools { position: absolute; inset: 0; pointer-events: none; z-index: 5; color: var(--ink); }
 .board-tools [hidden] { display: none !important; }
 .board-tools :is(.pens, .pen-popup, .board-tab) { position: absolute; pointer-events: auto; }

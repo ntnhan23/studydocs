@@ -4,12 +4,33 @@ import { trays } from './nibs.js'
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { Excalidraw, MainMenu, WelcomeScreen, CaptureUpdateAction, newElementWith, exportToSvg, exportToBlob, restoreElements } from '@excalidraw/excalidraw'
+import {
+  Excalidraw, MainMenu, WelcomeScreen, CaptureUpdateAction, newElementWith, newArrowElement, bindLinearElement,
+  exportToSvg, exportToBlob, restoreElements
+} from '@excalidraw/excalidraw'
 
 import '@excalidraw/excalidraw/index.css'
 
 const h = React.createElement
 const repair = (list) => restoreElements(list, null)
+
+function connect (api, from, to) {
+  const s = api.getAppState()
+  const dx = to.x - from.x; const dy = to.y - from.y
+  const arrow = newArrowElement({
+    type: 'arrow', x: from.x, y: from.y, width: Math.abs(dx), height: Math.abs(dy), points: [[0, 0], [dx, dy]],
+    strokeColor: s.currentItemStrokeColor, strokeWidth: s.currentItemStrokeWidth, strokeStyle: s.currentItemStrokeStyle,
+    roughness: s.currentItemRoughness, opacity: s.currentItemOpacity, endArrowhead: s.currentItemEndArrowhead || 'arrow'
+  })
+  // bindLinearElement sửa trực tiếp cả hai hình. Giữ nguyên bản cũ cho lịch sử.
+  const elements = api.getSceneElementsIncludingDeleted().map(el =>
+    el.id === from.el.id || el.id === to.el?.id ? { ...el } : el)
+  elements.push(arrow)
+  const map = new Map(elements.map(el => [el.id, el]))
+  bindLinearElement(arrow, map.get(from.el.id), 'start', map)
+  if (to.el) bindLinearElement(arrow, map.get(to.el.id), 'end', map)
+  api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY })
+}
 
 function Board ({ opts, bind }) {
   const [theme, setTheme] = useState(opts.theme); bind.theme = setTheme
@@ -38,6 +59,7 @@ globalThis.StudyBoard = {
           if (done || !api) return; done = true
           resolve({
             api,
+            connect: (from, to) => connect(api, from, to),
             deleted: (el) => newElementWith(el, { isDeleted: true }),
             strokeWidth: (strokeWidth, selected) => api.updateScene({
               appState: { currentItemStrokeWidth: strokeWidth },

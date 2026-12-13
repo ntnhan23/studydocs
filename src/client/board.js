@@ -3,6 +3,7 @@
 // để riêng ở khoá "<mã hình>~" dưới dạng byte nén. Nhờ vậy dời một nét không phải gửi lại cả nét, và hai người sửa
 // hai hình khác nhau không bao giờ đè nhau.
 import { laserLayer } from './board/laser.js'
+import { arrowDots } from './board/dots.js'
 import { penTray, isPen } from './board/pens.js'
 import * as Y from 'yjs'
 import { Node } from '@tiptap/core'
@@ -211,6 +212,7 @@ export function openBoard (host, { ydoc, provider, id }) {
   const themes = new MutationObserver(() => board?.theme(theme())); themes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 
   const tray = penTray(host, laser)
+  let dots
   ;(async () => {
     const lib = await loadPack(); if (closed) return
     const first = boardElements(ydoc, id); first.forEach((e) => seen.set(e.id, ver(e)))
@@ -222,18 +224,20 @@ export function openBoard (host, { ydoc, provider, id }) {
       onChange: (_, s) => {
         dirty = true
         tray.update(s)
+        dots?.update()
         if (!down) soon()
       }, onPointer, onScroll
     })
     if (closed) return b.stop()
     board = b; window.board = b.api; board.viewOnly(isViewer(meta)); document.body.classList.toggle('board-locked', isViewer(meta)); pull()
     const s = b.api.getAppState(); tray.mount(b); drawPeople(); onScroll(s.scrollX, s.scrollY, s.zoom)
+    dots = arrowDots(host, b, () => isViewer(meta))
   })().catch((e) => { console.error(e); if (!closed) host.innerHTML = `<p class="board-wait bad">${t('Không mở được bảng vẽ.')}</p>` })
 
   return () => {
     if (closed) return
     if (board) { document.activeElement?.blur?.(); down = false; dirty = true; clearTimeout(timer); save(true) }
-    closed = true; clearTimeout(timer); clearTimeout(late); clearInterval(peopleTimer); cancelAnimationFrame(frame); themes.disconnect(); tray.stop()
+    closed = true; clearTimeout(timer); clearTimeout(late); clearInterval(peopleTimer); cancelAnimationFrame(frame); themes.disconnect(); tray.stop(); dots?.stop()
     meta.unobserve(onMeta); document.body.classList.remove('board-locked'); map.unobserve(onMap); aw?.off('change', drawPeople); if (aw?.getLocalState()) aw.setLocalStateField('board', null)
     window.removeEventListener('pointerup', onUp, true); window.removeEventListener('pointercancel', onUp, true); host.removeEventListener('pointerdown', onDown, true)
     const b = board; board = null; if (b) setTimeout(() => b.stop())

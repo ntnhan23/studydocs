@@ -60,6 +60,11 @@ const slim = {
         .replace(/#1e1e1e/g, '#2a2470') // mực tím thay cho mực đen
         .replace(/document\.documentElement\.dir=[^;]*?document\.documentElement\.lang=[\w$]+\.code,/g, () => { langs++; return '' }) // ngôn ngữ của trang do app giữ
         .replace(/https:\/\/esm\.sh\//g, 'about:blank#')
+        // Dùng đúng hàm tạo và gắn mũi tên của bản Excalidraw đóng gói.
+        .replace('export{Gt as Button,L as CaptureUpdateAction', (prefix, offset, source) => {
+          if (!source.includes('Zo(e,i,"start",n)') || !source.includes('ni({type:r,x:i,y:a,strokeColor:')) throw new Error('Excalidraw đổi cách gắn mũi tên')
+          return prefix + ',ni as newArrowElement,Zo as bindLinearElement'
+        })
     }))
   }
 }
