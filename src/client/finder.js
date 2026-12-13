@@ -42,6 +42,7 @@ export function openFinder (onPick) {
     } catch { docs = []; note = t('Chưa tìm được. Thử lại sau.') }
     if (mine !== turn || !d.open) return
     const had = new Set(rows().map(tag)); const mk = box.querySelector('.f-mark') || Object.assign(document.createElement('i'), { className: 'f-mark' })
+    box.dataset.query = q
     box.innerHTML = docs.map((d) => row(d, null, `<i class="chip ${lib.chalk(d.subject)}"></i><span>${d.titleParts ? marked(d.titleParts) : esc(d.title || t('Chưa đặt tên'))}</span><small>${esc([d.subject, ...(d.tags || []).map((x) => '#' + x)].filter(Boolean).join(' '))}</small>`) +
       (d.hits || []).map((h) => row(d, h.block, `${h.page ? `<b>${esc(h.name || h.under || 'PDF')}, ${t('trang {n}', { n: Number(h.page) })}</b>` : h.under ? `<b>${esc(h.under)}</b>` : ''}<span>${marked(h.parts)}</span>`, h)).join('')).join('') + (note ? `<p>${esc(note)}</p>` : '')
     box.prepend(mk); mk.hidden = !docs.length; mark(0)
@@ -55,7 +56,7 @@ export function openFinder (onPick) {
   }
   box.onclick = (e) => {
     const b = e.target.closest('[data-id]'); if (!b) return
-    d.close(); onPick(b.dataset.id, b.dataset.block == null ? null : Number(b.dataset.block), b.dataset.page ? { page: Number(b.dataset.page), file: b.dataset.file, find: input.value.trim() } : null)
+    d.close(); onPick(b.dataset.id, b.dataset.block == null ? null : Number(b.dataset.block), b.dataset.page ? { page: Number(b.dataset.page), file: b.dataset.file, find: box.dataset.query } : null)
   }
   d.onclick = (e) => { if (e.target === d) d.close() }
   d.onclose = () => { clearTimeout(timer); dropDialog(d) }

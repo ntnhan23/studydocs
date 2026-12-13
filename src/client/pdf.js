@@ -8,7 +8,7 @@ import { Fragment, Slice } from '@tiptap/pm/model'
 import { prefs, t } from './prefs.js'
 import { $, esc, dialog, notice } from './util.js'
 import { icon } from './icons.js'
-import { MAX_FILE as MAX, validFile, putFile, getFile, watchFile, stopFile, saveText, roughTime } from './files.js'
+import { MAX_FILE as MAX, validFile, hashOf, putFile, getFile, watchFile, stopFile, saveText, roughTime } from './files.js'
 import { readPdf, thumbOf, pagesText, openPdf } from './pdfview.js'
 
 const ASK = 1024 * 1024; const AUTO = 200 * 1024
@@ -44,7 +44,10 @@ function busy (text) {
   return () => { if (!--busyCount) { busyBox.remove(); busyBox = null } }
 }
 let reading = Promise.resolve() // đọc chữ lần lượt từng tệp, không làm nghẽn máy khi thả cả chục tệp
-const keepText = (hash, pages) => pages.some(Boolean) ? saveText(hash, pages) : null // bản quét không có chữ thì thôi
+const keepText = (hash, pages) => {
+  if (pages.partial || pages.more) return notice(t('Tìm trong tệp (Ctrl+F)'), t('Chỉ tìm được trong một phần văn bản.'))
+  if (pages.some(Boolean)) return saveText(hash, pages)
+} // bản quét không có chữ thì thôi
 
 /// Đính kèm các tệp vào trang. pos = chỗ thả (trống thì chèn ở con trỏ)
 export async function attachFiles (editor, files, pos = null) {
@@ -80,7 +83,7 @@ async function attach (editor, f, where, moved) {
     const pdf = await pdfHeader(f); if (!pdf && /\.pdf$/i.test(name)) throw new Error(t('Tệp PDF này hỏng hoặc không đúng dạng nên không đọc được.'))
     const attrs = { name, mime: pdf ? PDF : f.type !== PDF && MIME.test(f.type) ? f.type : '', pages: 0, thumb: '' }
     if (pdf) { doc = await readPdf(f); attrs.pages = doc.pages; attrs.thumb = await thumbOf(doc.pdf) }
-    Object.assign(attrs, await putFile(f)); attrs.file = attrs.hash; delete attrs.hash
+    Object.assign(attrs, await putFile(f, { durable: true })); attrs.file = attrs.hash; delete attrs.hash
     if (editor.isDestroyed) return
     put(editor, attrs, where(), moved)
     if (doc) {
@@ -166,29 +169,34 @@ function card (node) {
     const bar = $('progress', dom); bar.hidden = key === 'ready' || key === 'none'; bar.value = a.size ? have / a.size * 100 : 0
     if (shown !== key) { const focus = dom.contains(document.activeElement) && document.activeElement.closest('.file-acts'); shown = key; dom.dataset.state = key; $('.file-acts', dom).innerHTML = acts; if (focus) $('.file-acts button', dom)?.focus() }
   }
+  let request = new AbortController()
+  const cancel = () => { request.abort(); request = new AbortController() }
   const watch = () => {
+    cancel()
     const id = ++generation; off(); now = null; page = 1; find = ''; delete dom.dataset.state; meta(); if (!a.file || !a.size) { $('.file-state', dom).textContent = t('Thẻ tệp này bị hỏng.'); return }
     off = watchFile(a.file, a.size, (s) => {
       if (id !== generation) return
+      if (s.size > 0 && s.size <= MAX && s.size !== a.size) { a.size = s.size; meta() }
       now = s; draw()
       if (s.state !== 'ready' && s.state !== 'run' && a.size < AUTO && !tried.has(a.file)) { tried.add(a.file); get(false) }
     })
   }
   const get = async (hurry) => {
     const id = generation
-    try { await getFile(a.file, a.size, { now: hurry }) } catch (e) { if (hurry && id === generation) fail(t('Chưa tải được'), e) }
+    cancel()
+    try { await getFile(a.file, a.size, { now: hurry, limit: hurry ? MAX : AUTO - 1, signal: request.signal }) } catch (e) { if (e.name !== 'AbortError' && id === generation) fail(t('Chưa tải được'), e) }
   }
   const fail = (title, e) => { console.warn(e); return notice(title, t(e?.message || t('Thử lại sau.'))) }
-  const save = async () => { const { file, size, name } = a; try { saveAs(await getFile(file, size), name) } catch (e) { fail(t('Chưa lưu được'), e) } }
+  const save = async () => { const { file, size, name } = a; try { saveAs(await getFile(file, size, { signal: request.signal }), name) } catch (e) { if (e.name !== 'AbortError') fail(t('Chưa lưu được'), e) } }
   const acts = {
-    get: () => get(true), stop: () => { tried.add(a.file); stopFile(a.file).catch((e) => fail(t('Chưa dừng được'), e)) }, save,
+    get: () => get(true), stop: () => { cancel(); tried.add(a.file); stopFile(a.file).catch((e) => fail(t('Chưa dừng được'), e)) }, save,
     async open () {
       const { file, size, name } = a; const id = generation
       const [p, q] = [page, find]; page = 1; find = ''
       try {
-        const blob = await getFile(file, size)
+        const blob = await getFile(file, size, { signal: request.signal })
         if (id !== generation) return
-        if (blob.size !== size || !await pdfHeader(blob)) throw new Error(t('Tệp PDF này hỏng hoặc không đúng dạng nên không đọc được.'))
+        if (blob.size > MAX || (blob.size !== size && hashOf(new Uint8Array(await blob.arrayBuffer())) !== file) || !await pdfHeader(blob)) throw new Error(t('Tệp PDF này hỏng hoặc không đúng dạng nên không đọc được.'))
         if (id !== generation) return
         openPdf({
           blob, name, page: p, find: q, from: $('[data-act=open]', dom), onSave: () => saveAs(blob, name),
@@ -197,16 +205,20 @@ function card (node) {
             try { await keepText(file, pages); texted.add(file) } catch (e) { console.warn('PDF', e) }
           }
         })
-      } catch (e) { if (id === generation) fail(t('Chưa mở được'), e) }
+      } catch (e) { if (e.name !== 'AbortError' && id === generation) fail(t('Chưa mở được'), e) }
     },
     // tệp có sẵn trên máy hoặc USB: đúng mã băm thì khỏi tải qua Bluetooth
     async usb () {
       const id = generation; const [f] = await pick(); if (!f || id !== generation) return
       const wrong = () => notice(t('Không phải cùng một tệp'), t('"{name}" có nội dung khác với tệp trong bài nên không dùng thay được. Tên giống nhau chưa chắc là cùng bản.', { name: f.name }))
       if (f.size !== a.size) return wrong()
-      const done = busy(t('Đang đọc {name}...', { name: f.name })); let r
-      try { r = await putFile(f) } catch (e) { if (id === generation) fail(t('Chưa lấy được tệp'), e); return } finally { done() }
-      if (id === generation && r.hash !== a.file) return wrong()
+      const done = busy(t('Đang đọc {name}...', { name: f.name }))
+      try {
+        const bytes = new Uint8Array(await f.arrayBuffer())
+        if (id !== generation) return
+        if (hashOf(bytes) !== a.file) return wrong()
+        await putFile(new Blob([bytes]), { durable: true })
+      } catch (e) { if (id === generation) fail(t('Chưa lấy được tệp'), e) } finally { done() }
     }
   }
   dom.onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; const k = b.dataset.act; if (k !== 'main') acts[k](); else if (now?.state === 'ready' && isPdf(a)) acts.open() }
@@ -215,7 +227,7 @@ function card (node) {
   dom.addEventListener('open-file', async (e) => { const id = generation; ({ page, find } = e.detail); for (let i = 0; i < 20 && !now; i++) await new Promise((resolve) => setTimeout(resolve, 100)); if (id === generation && now?.state === 'ready' && isPdf(a)) acts.open() })
   watch()
   return {
-    dom, destroy: () => { generation++; off() }, ignoreMutation: () => true, stopEvent: (e) => !!e.target.closest?.('button') && !/^drag/.test(e.type),
+    dom, destroy: () => { generation++; cancel(); off() }, ignoreMutation: () => true, stopEvent: (e) => !!e.target.closest?.('button') && !/^drag/.test(e.type),
     update: (n) => { if (n.type !== node.type) return false; if (n.attrs !== node.attrs) { const b = tidy(n.attrs); const same = b.file === a.file && b.size === a.size; node = n; a = b; if (same) { meta(); draw() } else watch() } return true }
   }
 }

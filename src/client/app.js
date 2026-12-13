@@ -1,7 +1,7 @@
 // Khung app: thanh bên trái, các trang (Tổng quan, Thư viện, một môn, Phòng học), cài đặt và điều hướng.
 // Trang soạn thảo nằm ở editor.js.
 import { icon } from './icons.js'
-import { net } from './net.js'
+import { net, docDB } from './net.js'
 import { prefs, t } from './prefs.js'
 import { $, esc, hex, user, saveUser, onRename, dialog, notice, askName, popover, closePopover, ago, initial, dropDialog } from './util.js'
 import { lib, newPageId, CHALKS, setMeta, askLabels, askSubject } from './lib.js'
@@ -166,7 +166,7 @@ async function docClick (e) {
   if (!await dialog({ title: t('Xoá "{title}"?', { title: d.title || t('Chưa đặt tên') }), text: t('Trang biến mất khỏi danh sách. File cũ vẫn nằm trong thư mục dữ liệu, đuôi .deleted.'), ok: t('Giữ để xoá'), danger: true })) return
   const r = await net.deleteDoc(d.id).catch((err) => ({ ok: false, error: err.message }))
   if (!r.ok) return notice(t('Chưa xoá được'), t(r.error || t('Thử lại sau.')))
-  indexedDB.deleteDatabase('studydocs-' + d.id) // để bản lưu trong trình duyệt không "sống lại"
+  indexedDB.deleteDatabase(docDB(d.id)) // để bản lưu trong trình duyệt không "sống lại"
   lib.load()
 }
 let greeted = false // các cuốn vở chỉ hiện lần lượt ở lần đầu mở app
@@ -376,7 +376,7 @@ function renderRoom () {
   let lastKey = ''; let lastCls = ''
   const draw = () => {
     const s = net.status; const st = roomState(s); const people = lib.people()
-    $('#room').textContent = st.text; $('#room').className = 'room-state ' + st.cls
+    $('#room').textContent = s.limitedHost ? st.text + ' ' + t('Máy này chỉ chia sẻ các trang đã đồng bộ trong phòng. Để chia sẻ thêm, hãy đóng rồi tự tạo phòng.') : st.text; $('#room').className = 'room-state ' + st.cls
     if (s.role === 'host' && s.ble === 'starting') { scanBox.hidden = false; if (!scanBox.querySelector('.waves')) scanBox.innerHTML = WAVES } else if (s.role === 'host') scanBox.hidden = true
     if (st.cls === 'bad' && lastCls && lastCls !== 'bad') shake($('#room')); lastCls = st.cls || 'none'
     const person = (p, name, note) => `<li data-key="${esc(p === user ? '' : p.name || '?')}">${avatar(p)}<span><b>${esc(name)}</b><small>${esc(note)}</small></span></li>`
@@ -443,7 +443,7 @@ async function route (e) {
   let cached = false
   if (doc && net.mode === 'ble' && net.status.role !== 'client') {
     // Mở lại file HTML khi chưa vào phòng: chỉ mở trang đã có bản sao, tránh tạo tài liệu trắng.
-    try { cached = (await indexedDB.databases()).some((db) => db.name === 'studydocs-' + doc[1]) } catch (err) { console.warn('IndexedDB', err) }
+    try { cached = (await indexedDB.databases()).some((db) => db.name === docDB(doc[1])) } catch (err) { console.warn('IndexedDB', err) }
     if (current !== routeId || location.hash !== h) return
   }
   const navAt = $('#side .nav[aria-current]')?.getBoundingClientRect().top
@@ -464,14 +464,15 @@ $('#shade').onclick = () => $('#app').classList.remove('side-open')
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#app').classList.remove('side-open') })
 // Thông báo không lấy tiêu điểm khi đang gõ.
 let fileError = false
-net.onStatus(s => {
-  if (s.fileError && !fileError) notice(t('Chưa lưu được'), t('Không lưu được tệp xuống ổ cứng'))
-  fileError = !!s.fileError
-})
+let warnedBackup = false
 let lastMove
 let picking = false
 let banner
 net.onStatus(s => {
+  if (s.backupError && !warnedBackup) notice(t('Không lưu được tệp xuống ổ cứng'), t('Chưa sao lưu được ảnh cũ. Hãy kiểm tra chỗ trống và quyền ghi rồi đồng bộ lại.'))
+  else if (!s.backupError && s.fileError && !fileError) notice(t('Chưa lưu được'), t('Không lưu được tệp xuống ổ cứng'))
+  fileError = !!s.fileError
+  warnedBackup = !!s.backupError
   const m = s.moved
   const changed = m && lastMove !== undefined && lastMove !== m.n
   lastMove = m?.n || 0

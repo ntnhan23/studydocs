@@ -48,10 +48,26 @@ const page = {
   }
 }
 const texts = await pagesText({ numPages: 80, getPage: async () => page })
-assert.equal(texts.length, 80)
+assert.equal(texts.length, 1)
 assert.equal(texts[0].length, 65536)
-assert.equal(texts.join('').length, 2000000)
-assert.equal(texts.at(-1), '')
-assert.equal(reads, 31)
+assert.ok(texts.join('').length <= 2000000)
+assert.equal(texts.partial, true)
+assert.equal(reads, 1)
 assert.equal(cancelled, reads)
+const seen = []
+const long = {
+  numPages: 80,
+  getPage: async n => ({
+    streamTextContent: () => new ReadableStream({
+      start (c) { c.enqueue({ items: [{ str: n === 80 ? 'trang cuối' : 'x'.repeat(50000) }], styles: {} }); c.close() }
+    })
+  })
+}
+const full = await pagesText(long, (n, items, extra) => { if (extra) seen.push(n) })
+assert.equal(full.length, 80)
+assert.equal(full[79], 'trang cuối')
+assert.equal(seen[0], 41)
+assert.equal(seen.at(-1), 80)
+assert.equal(full.partial, undefined)
+assert.equal(full.more, undefined)
 console.log('OK PDF — USB, khởi tạo, huỷ worker, giới hạn chữ')

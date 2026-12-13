@@ -76,7 +76,7 @@ const photo = async (p) => {
   })
   assert.equal(src, null)
   const bytes = p.url().startsWith('file:') ? Buffer.from(await p.evaluate((hash) => new Promise((resolve, reject) => {
-    const db = indexedDB.open('studydocs-tep')
+    const db = indexedDB.open('studydocs:attachments')
     db.onerror = () => reject(db.error)
     db.onsuccess = () => {
       const read = db.result.transaction('tep').objectStore('tep').get(hash)
@@ -141,6 +141,7 @@ await b.click('.page-link >> nth=0'); await until(b, () => document.querySelecto
 await b.click('nav a[href="#/on-tap"]'); await until(b, () => document.querySelector('#review .review-face')?.textContent.includes('sin x') && document.querySelector('#due').textContent === '1', null, 'B ôn được thẻ A vừa viết')
 await b.keyboard.press('Space'); await b.waitForSelector('.review-answer:has-text("cos x")'); await b.keyboard.press('1'); await b.waitForSelector('[data-r=flip]'); await b.keyboard.press('Space'); await b.waitForSelector('.review-answer'); await b.keyboard.press('2')
 await until(b, () => document.querySelector('.review-end') && document.querySelector('#due').textContent === '', null, 'chưa nhớ thì hỏi lại, nhớ rồi thì hết lượt'); await until(a, () => document.querySelector('#due').textContent === '1', null, 'tiến độ ôn riêng từng người')
+assert.deepEqual(await a.locator('dialog[open]').allTextContents(), [])
 await a.click('.prose'); await a.keyboard.press('Control+End'); await paste(a, 'image'); await a.waitForSelector('.prose img[src]'); await a.waitForTimeout(800); await paste(a, 'image')
 await a.waitForFunction(() => document.querySelectorAll('.prose img[src]').length === 2, null, { timeout: 20000 }); ok('dán hai ảnh liền nhau không đè nhau')
 // xoá: bấm nhanh thì chưa, phải giữ

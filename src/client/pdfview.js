@@ -90,22 +90,34 @@ async function contentOf (page, limit, alive) {
       content.used += str.length + Number(!!hasEOL)
     }
   }
+  content.partial = true
   reader.cancel(new Error('PDF text limit')).catch((e) => { if (alive()) console.warn('PDF', e) })
   return content
 }
 const textOf = (items) => items.map((x) => x.str + (x.hasEOL ? '\n' : '')).join('').replace(/\0/g, '').normalize('NFC').trim()
 /// Chữ của mọi trang, lần lượt từ trang đầu. each(số trang, items) được gọi ngay khi đọc xong từng trang
-export async function pagesText (pdf, each, alive = () => true) {
-  const out = []; let left = DOC_TEXT
-  for (let n = 1; n <= pdf.numPages && alive(); n++) {
-    if (!left) { out.push(''); continue }
+export async function pagesText (pdf, each, alive = () => true, start = 1) {
+  const out = []; let left = DOC_TEXT; let bytes = 0
+  const encoder = new TextEncoder()
+  for (let n = start; n <= pdf.numPages && alive(); n++) {
     let items = []
     try {
-      const content = await contentOf(await pdf.getPage(n), Math.min(left, PAGE_TEXT), alive)
-      items = content.items; left -= content.used
-    } catch (e) { if (!alive()) break; console.warn('PDF', e) }
-    out.push(textOf(items)); each?.(n, items)
-    if (n % 20 === 0) await new Promise((resolve) => setTimeout(resolve)) // nhường cho việc vẽ
+      const content = await contentOf(await pdf.getPage(n), PAGE_TEXT, alive)
+      items = content.items
+      if (content.partial) out.partial = true
+    } catch (e) { if (!alive()) break; out.partial = true; console.warn('PDF', e) }
+    if (!alive()) break
+    const text = textOf(items)
+    left -= text.length
+    // Ctrl+K nhận một bản đầy đủ nếu vừa thân HTTP 32 MiB. Lượt tìm lại chỉ cần từng trang.
+    if (start === 1 && !out.more) {
+      bytes += encoder.encode(JSON.stringify(text)).length + 1
+      if (bytes > (32 << 20) - 1024) out.more = n
+      else out.push(text)
+    }
+    each?.(n, items, left < 0)
+    if (!each && (out.more || out.partial)) break
+    if (n % 20 === 0) await new Promise((resolve) => setTimeout(resolve))
   }
   return out
 }
@@ -212,12 +224,42 @@ export async function openPdf ({ blob, name, page = 1, find = '', from = null, o
   // ----- tìm -----
   const folded = []; let hits = []; let cur = -1; let typing = 0; let reading = true; let wanted = null; let query = ''
   const finder = $('.pdf-find', box); const input = $('input', finder); const status = $('[role=status]', finder)
-  const search = (n) => { const s = folded[n]; if (query && s) for (let k = s.indexOf(query); k >= 0 && hits.length < 5000; k = s.indexOf(query, k + query.length)) hits.push({ page: n, k }) }
-  const tell = () => { status.textContent = !query ? '' : hits.length ? t('{n} trên {all}', { n: cur + 1, all: hits.length }) + (reading ? '+' : '') : reading ? t('Đang tìm...') : folded.some(Boolean) ? t('Không thấy') : t('Tệp này không có chữ để tìm, có lẽ là bản quét.') }
-  const ask = (q) => {
-    const start = at(scroll.scrollTop + 10) + 1; query = fold([{ str: q }]).trim(); hits = []; cur = -1; wanted = null
-    if (query) folded.forEach((_, n) => search(n))
-    if (hits.length) go(Math.max(0, hits.findIndex((h) => h.page >= start))); else mark(); tell()
+  let overflowQuery = 0; let overflow = 0; let partial = false; let scan = 0; let scanning = false; let target = 0
+  const search = (n, s) => {
+    if (!query || !s || (target && n !== target)) return
+    const terms = target ? [...new Set(query.split(' '))].slice(0, 8) : [query]
+    for (const term of terms) {
+      for (let k = s.indexOf(term); k >= 0 && hits.length < 5000; k = s.indexOf(term, k + term.length)) hits.push({ page: n, k, length: term.length })
+    }
+    if (target) hits.sort((a, b) => a.k - b.k)
+  }
+  const tell = () => {
+    const busy = reading || scanning
+    const warning = t('Chỉ tìm được trong một phần văn bản.')
+    const count = t('{n} trên {all}', { n: cur + 1, all: hits.length })
+    status.textContent = !query ? '' : hits.length ? count + (busy ? '+' : '') + (partial ? ' ' + warning : '')
+      : busy ? t('Đang tìm...') : partial ? warning : folded.some(Boolean) || overflow ? t('Không thấy') : t('Tệp này không có chữ để tìm, có lẽ là bản quét.')
+  }
+  const append = (n, s) => {
+    const had = hits.length
+    search(n, s)
+    if (!had && hits.length) go(0); else tell()
+  }
+  // Chỉ giữ hai triệu ký tự đã bỏ dấu. Phần sau được đọc từng trang theo truy vấn, không lưu trang trống giả.
+  const more = async () => {
+    if (!overflow || !query || (target && target < overflow)) return
+    const id = ++scan; scanning = true; tell()
+    const texts = await pagesText(doc.pdf, (n, items) => append(n, fold(items)), () => !gone && id === scan, overflow)
+    if (gone || id !== scan) return
+    partial ||= !!texts.partial; scanning = false; tell()
+  }
+  const ask = (q, requested = 0) => {
+    scan++; scanning = false; target = requested
+    const start = target || at(scroll.scrollTop + 10) + 1; query = fold([{ str: q }]).trim(); hits = []; cur = -1; wanted = null
+    if (query) folded.forEach((s, n) => search(n, s))
+    if (hits.length) go(Math.max(0, hits.findIndex((h) => h.page >= start))); else mark()
+    if (!reading) more()
+    tell()
   }
   const go = (k) => { if (!hits.length) return; cur = (k + hits.length) % hits.length; wanted = hits[cur]; const p = live.get(wanted.page - 1); if (!p?.divs) goto(wanted.page); mark(); tell() }
   function mark () { // tô bằng CSS Custom Highlight: không phải chẻ các mẩu chữ
@@ -226,13 +268,13 @@ export async function openPdf ({ blob, name, page = 1, find = '', from = null, o
     for (const [i, p] of live) {
       if (!p.divs || !query) continue
       const mine = hits.filter((h) => h.page === i + 1); if (!mine.length) continue
-      if (p.query !== query || p.count !== mine.length) {
-        p.query = query; p.count = mine.length; p.where = new Map()
-        for (const h of mine) { p.where.set(h.k, null); p.where.set(h.k + query.length - 1, null) }
+      if (p.target !== target || p.query !== query || p.count !== mine.length) {
+        p.target = target; p.query = query; p.count = mine.length; p.where = new Map()
+        for (const h of mine) { p.where.set(h.k, null); p.where.set(h.k + h.length - 1, null) }
         fold(p.items, p.where)
       }
       for (const h of mine) {
-        const a = p.where.get(h.k); const b = p.where.get(h.k + query.length - 1); const A = p.divs[a?.[0]]?.firstChild; const B = p.divs[b?.[0]]?.firstChild; if (!A || !B) continue
+        const a = p.where.get(h.k); const b = p.where.get(h.k + h.length - 1); const A = p.divs[a?.[0]]?.firstChild; const B = p.divs[b?.[0]]?.firstChild; if (!A || !B) continue
         const r = new Range(); r.setStart(A, Math.min(a[1], A.length)); r.setEnd(B, Math.min(b[1] + 1, B.length)); (h === hits[cur] ? one : all).push(r)
         if (h === wanted) { wanted = null; const q = r.getBoundingClientRect(); const s = scroll.getBoundingClientRect(); if (q.top < s.top + 40 || q.bottom > s.bottom - 40) scroll.scrollTop += q.top - s.top - s.height / 3; if (q.left < s.left || q.right > s.right) scroll.scrollLeft += q.left - s.left - s.width / 3 }
       }
@@ -286,11 +328,21 @@ export async function openPdf ({ blob, name, page = 1, find = '', from = null, o
     if (page > 1) goto(page)
     if (find) { showFind(true); input.value = find; scroll.focus({ preventScroll: true }) }
     look()
-    const texts = await pagesText(doc.pdf, (n, items) => {
-      folded[n] = fold(items); if (gone) return
-      if (n === page && find) { find = ''; return ask(input.value) } // tới từ Ctrl+K: tới ngay chỗ khớp của trang đó
-      if (query) { const had = hits.length; search(n); if (!had && hits.length) go(0); else tell() }
+    if (find) { find = ''; ask(input.value, page) }
+    const texts = await pagesText(doc.pdf, (n, items, extra) => {
+      if (gone) return
+      if (extra) {
+        if (!overflow) { overflow = n; overflowQuery = scan }
+        if (query && overflowQuery === scan) append(n, fold(items))
+        return
+      }
+      folded[n] = fold(items)
+      if (query) append(n, folded[n])
     }, () => !gone)
-    reading = false; if (gone) return; if (find) { find = ''; ask(input.value) }; tell(); onText?.(texts)
+    reading = false; if (gone) return
+    partial = !!texts.partial
+    if (overflow && overflowQuery !== scan) more()
+    tell()
+    if (!partial && !texts.more) onText?.(texts)
   } catch (e) { if (!gone) { console.warn('PDF', e); scroll.innerHTML = `<p class="board-wait bad">${esc(e.message)}</p>` } }
 }

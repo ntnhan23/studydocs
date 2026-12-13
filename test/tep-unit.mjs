@@ -1,0 +1,139 @@
+// Kho HTML và kiểm tra quyền khi không có trình duyệt.
+import assert from 'node:assert/strict'
+import * as Y from 'yjs'
+globalThis.location = { search: '', protocol: 'file:' }
+globalThis.document = { documentElement: { dataset: {} }, head: { appendChild: x => x }, createElement: () => ({}) }
+globalThis.matchMedia = () => ({ matches: false })
+const interval = globalThis.setInterval
+globalThis.setInterval = (...args) => interval(...args).unref()
+const { net, link, docDB } = await import('../src/client/net.js')
+const { getFile, putFile, hashOf, stopFile } = await import('../src/client/files.js')
+const { unhex } = await import('../src/client/lock.js')
+net.mode = 'ble'
+assert.equal(docDB('x'), 'studydocs-x')
+assert.notEqual(docDB('tep'), 'studydocs-tep')
+assert.notEqual(docDB('tep'), 'studydocs:attachments')
+const salt = '01'.repeat(16)
+link.onHello({ lock: salt })
+link.onHello({})
+link.onHello({ lock: '02'.repeat(16) })
+assert.equal(link.connected, false)
+assert.equal(link.salt, salt)
+link.up = true
+link.sendPlain = () => {}
+link.unlock('sai')
+link.onCtrl({ t: 'denied' })
+link.onHello({})
+assert.ok(link.requiresEncryption && !link.connected && !link.key)
+
+const blob = new Blob(['abc'])
+await assert.rejects(putFile(blob), /Không lưu/)
+const { hash } = await putFile(blob, { durable: false })
+const old = new Uint8Array([1, 2, 3, 4])
+const oldHash = hashOf(old)
+let closed = false
+globalThis.indexedDB = {
+  open (name) {
+    assert.equal(name, 'studydocs-tep')
+    const db = {
+      objectStoreNames: { contains: name => name === 'tep' },
+      transaction: () => ({ objectStore: () => ({ get (key) {
+        const q = { result: key === oldHash ? new Blob([old]) : null }
+        queueMicrotask(() => q.onsuccess())
+        return q
+      } }) }),
+      close () { closed = true }
+    }
+    const r = { result: db }
+    queueMicrotask(() => r.onsuccess())
+    return r
+  }
+}
+assert.deepEqual(new Uint8Array(await (await getFile(oldHash, old.length)).arrayBuffer()), old)
+assert.ok(closed)
+delete globalThis.indexedDB
+const sent = []
+link.connected = true
+link.send = (room, data) => sent.push(data)
+link.sendCtrl = m => sent.push(m)
+const who = { t: 'filewho', f: [hash] }
+const get = { t: 'fileget', f: hash, a: [0] }
+await link.files.ctrl(who)
+await link.files.ctrl(get)
+assert.equal(sent.length, 0)
+const doc = new Y.Doc()
+const image = new Y.XmlElement('image')
+doc.getXmlFragment('content').push([image])
+image.setAttribute('file', hash)
+const provider = net.provider('r', doc)
+await new Promise(resolve => setTimeout(resolve, 10))
+assert.equal(sent.at(-1).t, 'open')
+assert.ok(!link.sharedFile(hash))
+link.onCtrl({ t: 'opened', room: 'r', g: '1234567890abcdef' })
+sent.length = 0
+await link.files.ctrl(who)
+await link.files.ctrl(get)
+assert.equal(sent[0].t, 'filehave')
+assert.equal(sent[1].length, 43)
+image.removeAttribute('file')
+sent.length = 0
+await link.files.ctrl(who)
+assert.equal(sent.length, 0)
+image.setAttribute('file', hash)
+assert.ok(link.sharedFile(hash))
+provider.destroy()
+doc.destroy()
+assert.ok(!link.sharedFile(hash))
+
+const h = hashOf(new Uint8Array(300000))
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const ac = new AbortController()
+const pending = getFile(h, 100, { signal: ac.signal, limit: 204799 })
+await sleep(30)
+assert.equal(sent.at(-1).t, 'fileget')
+const msg = new Uint8Array(40 + 12288)
+msg.set(unhex(h))
+new DataView(msg.buffer).setUint32(32, 300000)
+link.files.piece(msg)
+await assert.rejects(pending, { name: 'AbortError' })
+assert.equal(sent.filter(m => m.t === 'fileget').length, 1)
+for (let i = 0; i < 5; i++) {
+  const ac = new AbortController()
+  const promise = getFile(h, 100, { now: true, signal: ac.signal })
+  await sleep(5)
+  ac.abort()
+  await assert.rejects(promise, { name: 'AbortError' })
+  await stopFile(h)
+}
+// Ba ảnh chung một đường truyền chậm. Hai ảnh vừa được ưu tiên khi lọt vào màn hình.
+const photos = [1, 2, 3].map(i => new Uint8Array(77500 + i).fill(i))
+const byHash = new Map(photos.map(b => [hashOf(b), b]))
+const queue = []; const requested = new Set()
+link.sendCtrl = m => {
+  if (m.t !== 'fileget') return
+  for (const at of m.a) queue.push([m.f, at])
+}
+const clock = Date.now
+let time = clock()
+Date.now = () => time
+try {
+  const reads = [...byHash].map(([f, b]) => getFile(f, b.length))
+  await sleep(10)
+  for (const [f, b] of [...byHash].slice(0, 2)) reads.push(getFile(f, b.length, { now: true }))
+  await sleep(10)
+  while (queue.length) {
+    assert.ok(queue.length <= 3, 'tối đa ba mẩu đang chờ trên đường truyền')
+    const [f, at] = queue.shift()
+    assert.ok(!requested.has(f + at), 'không xin trùng mẩu đang đi')
+    requested.add(f + at)
+    const bytes = byHash.get(f); const data = bytes.slice(at, at + 12288)
+    const piece = new Uint8Array(40 + data.length); const view = new DataView(piece.buffer)
+    piece.set(unhex(f)); view.setUint32(32, bytes.length); view.setUint32(36, at); piece.set(data, 40)
+    time += 2500
+    link.files.air(); link.files.piece(piece)
+  }
+  assert.equal(requested.size, 21)
+  const result = await Promise.all(reads)
+  for (const [i, blob] of result.entries()) assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), photos[i % 3])
+} finally { Date.now = clock }
+console.log('OK kho HTML, ghim khoá, quyền đọc, huỷ tải và tải nhiều ảnh')

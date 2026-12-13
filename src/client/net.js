@@ -201,7 +201,7 @@ class BleLink {
     await bus.open()
     if (bus !== this.bus) return
     this.joined = (this.joined || 0) + 1 // lần nối thứ mấy
-    this.up = true; this.connected = false; this.salt = ''; this.key = null; this.locked = ''
+    this.up = true; this.connected = false; this.key = null; this.locked = ''
     this.queue = []; this.partial = null; this.bulk.clear(); this.done = []; this.sent = []; this.since = 0
     this.sendPlain({ t: 'hello', mtu: CHUNK + 3 })
     clearInterval(this.bulkTimer); this.bulkTimer = setInterval(() => this.stalled(), 1000)
@@ -238,7 +238,7 @@ class BleLink {
     this.hostName = typeof m.name === 'string' ? m.name.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f]/gu, '').slice(0, 32) : ''
     this.requiresEncryption ||= Object.hasOwn(m, 'lock')
     if (this.requiresEncryption) {
-      if (typeof m.lock !== 'string' || !/^[0-9a-f]{32}$/i.test(m.lock)) {
+      if (typeof m.lock !== 'string' || !/^[0-9a-f]{32}$/.test(m.lock) || (this.salt && this.salt !== m.lock)) {
         if (this.connected && !this.key) this.lostRoom()
         if (!this.connected) this.locked = 'open'
         return this.emit()
@@ -285,17 +285,20 @@ class BleLink {
   }
 
   sharedFile (hash) {
+    if (!this.connected) return false
     for (const refs of this.refs.values()) if (refs.has(hash)) return true
     return false
   }
   trackFiles (id, doc) {
+    if (id.startsWith('_')) return
     const refs = new Set()
     for (const node of doc?.getXmlFragment('content').createTreeWalker((x) => x instanceof Y.XmlElement && ['image', 'file'].includes(x.nodeName)) || []) {
       const hash = node.getAttribute('file')
       if (typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash)) refs.add(hash)
     }
     const previous = this.refs.get(id)
-    this.refs.set(id, refs)
+    if (refs.size) this.refs.set(id, refs)
+    else this.refs.delete(id)
     if (previous && [...previous].some((h) => !refs.has(h))) {
       this.sent = this.sent.filter((q) => q.room !== FILES)
       this.queue = this.queue.filter((q) => q.room !== FILES)
@@ -617,6 +620,7 @@ class BleSocket {
     this.readyState = 3
     if (link.sockets.get(this.hash) === this) {
       link.sockets.delete(this.hash)
+      link.trackFiles(this.room, null)
       if (link.partial?.room === this.hash) link.partial = null
       for (const [mid, b] of link.bulk) if (b.room === this.hash) { link.bulk.delete(mid); link.rx = null }
       if (!link.closing.has(this.hash)) {
@@ -639,6 +643,9 @@ const post = async (path, body) => {
 }
 const listeners = new Set()
 const setStatus = (s) => { net.status = s; listeners.forEach((f) => f(s)) }
+
+// "studydocs-tep" là kho đính kèm cũ, vẫn cần đọc để chuyển tệp khi mở bài.
+export const docDB = id => id === 'tep' ? 'studydocs:doc:tep' : 'studydocs-' + id
 
 export const net = {
   mode: 'ws', // 'ws' | 'ble'

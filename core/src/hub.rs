@@ -59,7 +59,7 @@ struct Room {
     conns: HashMap<u64, Conn>,
     tombs: HashMap<u64, (Instant, Option<u16>)>,
     aw: HashMap<u64, (u64, Vec<u8>)>, // clientID -> (đồng hồ, trạng thái JSON); "null" = đã rời, giữ lại để bản cũ không sống dậy
-    check_inline: bool,
+    backup_pending: bool,
     dirty: bool,
     savable: bool,
     idle_since: Instant,
@@ -193,7 +193,7 @@ fn keep_inline(files: &mut Files, id: &str, doc: &Doc) -> bool {
                     return false;
                 }
             }
-        }
+        } else { return false }
     }
     true
 }
@@ -256,10 +256,10 @@ impl Hub {
         if !self.rooms.contains_key(id) {
             let path = self.file(id);
             let mut savable = true;
-            let mut check_inline = false;
+            let mut backup_pending = false;
             let doc = match std::fs::read(&path) {
                 Ok(b) => load(&b).inspect(|d| { // ảnh kiểu cũ nằm ngay trong tài liệu: cất sẵn vào kho, máy nào chuyển đổi trước cũng không phải gửi lại
-                    check_inline = !keep_inline(&mut self.files, id, d);
+                    backup_pending = !keep_inline(&mut self.files, id, d);
                 }).unwrap_or_else(|e| {
                     // không đọc được thì cất file sang bên, tuyệt đối không ghi đè
                     crate::log!("File hỏng {}: {e}", path.display());
@@ -279,7 +279,7 @@ impl Hub {
             let delta = Arc::new(Mutex::new(Vec::new()));
             let d = delta.clone();
             doc.observe_update_v1("hub", move |_, e| d.lock().unwrap().push(e.update.clone())).expect("observe");
-            let room = Room { hash: room_hash(id), doc, delta, conns: HashMap::new(), tombs: HashMap::new(), aw: HashMap::new(), dirty: false, check_inline, savable, idle_since: Instant::now() };
+            let room = Room { hash: room_hash(id), doc, delta, conns: HashMap::new(), tombs: HashMap::new(), aw: HashMap::new(), dirty: false, backup_pending, savable, idle_since: Instant::now() };
             self.rooms.insert(id.to_string(), room);
         }
         self.rooms.get_mut(id).unwrap()
@@ -387,19 +387,19 @@ impl Hub {
         self.scan_files();
         let mut refs = HashMap::new();
         for (id, (_, _, info)) in &self.index {
-            if self.shared(id) && !self.rooms.contains_key(id) {
+            if !id.starts_with('_') && self.shared(id) && !self.rooms.contains_key(id) {
                 for f in &info.files { refs.insert(f.hash.clone(), f.size); }
             }
         }
         for (id, r) in &self.rooms {
-            if self.shared(id) {
+            if !id.starts_with('_') && self.shared(id) {
                 for f in library::info_of(&r.doc).files { refs.insert(f.hash, f.size); }
             }
         }
         if self.shared_files.keys().any(|h| !refs.contains_key(h)) {
             self.out.drop_files();
-            self.files.restrict(&refs);
         }
+        self.files.reconcile(&refs);
         self.shared_files = refs;
         self.files_dirty = false;
     }
@@ -439,14 +439,14 @@ impl Hub {
         }
     }
     fn file_ctrl(&mut self, from: u16, m: &Value) {
-        if matches!(m["t"].as_str(), Some("filewho" | "fileget")) { self.refresh_files() }
+        self.refresh_files();
         let host = self.role == Role::Host;
         let back = match m["t"].as_str().unwrap_or("") {
             "fileget" if m["f"].as_str().is_some_and(|h| self.shared_files.contains_key(h)) => self.files.asked(from, m, host),
             "filewho" => self.files.known(m, &self.shared_files),
-            "filehave" => { self.files.source(from, m); None }
+            "filehave" if host => { self.files.source(from, m); None }
             "filestop" => { self.files.unask(from, m); None }
-            "fileno" => { self.files.absent(m); None }
+            "fileno" if !host => { self.files.absent(m); None }
             _ => None,
         };
         if let Some(v) = back { if host { self.ctrl(from, v) } else { self.send_up(0, v.to_string().into_bytes()) } }
@@ -454,8 +454,8 @@ impl Hub {
         self.wake.notify_one();
     }
     fn file_piece(&mut self, sid: u16, msg: &[u8]) {
-        let peer = self.sessions.get(&sid).and_then(|s| s.peer.clone()).unwrap_or_else(|| format!("sid-{sid}"));
-        self.files.receive(&peer, msg);
+        self.refresh_files();
+        self.files.on_piece(sid, msg);
         self.pump_files();
         self.wake.notify_one(); // mẩu này có thể có máy khác đang chờ
     }
@@ -556,10 +556,11 @@ impl Hub {
     }
 
     // ---------------------------------------------------------------- mật khẩu phòng
-    /// Chủ phòng đặt mật khẩu ("" = không khoá). Mỗi lần mở phòng một muối mới nên một khoá mới.
+    /// Chủ phòng đặt mật khẩu ("" = không khoá). Muối được giữ theo phòng, kể cả khi đổi chủ.
     pub fn lock_room(&mut self, password: &str) {
         self.room_pw = password.trim().into();
-        let salt = lock::new_salt();
+        let salt = if self.link.salt.is_empty() { lock::new_salt() } else { self.link.salt.clone() };
+        self.link.salt = salt.clone();
         self.lock = (!password.trim().is_empty()).then(|| (Arc::new(Key::derive(password, &salt)), salt));
         self.out.key = self.lock.as_ref().map(|(k, _)| (k.clone(), lock::DOWN));
     }
@@ -650,7 +651,9 @@ impl Hub {
             self.link.pinned = true;
         }
         let salt = m["lock"].as_str().filter(|s| mesh::valid_salt(s)).and_then(lock::unhex);
-        if self.link.pinned && salt.is_none() {
+        // Phòng có mã giữ muối qua cả lần đổi chủ. Phiên cũ không có mã chỉ đổi khi đang kết nối.
+        let rekey = self.link.connected && self.out.key.is_some() && self.crew.room.is_empty() && room.is_empty();
+        if self.link.pinned && salt.as_ref().is_none_or(|s| !self.link.salt.is_empty() && *s != self.link.salt && !rekey) {
             if self.link.connected && self.out.key.is_none() { self.lost_room() }
             if !self.link.connected { self.link.locked = "open" }
             if self.lost.is_some() { self.link.over = Some("Phòng này không khoá như phòng cũ") }
@@ -834,18 +837,21 @@ impl Hub {
                     // Bản đổi src thành mã có thể vượt bản đồng bộ nặng trên đường truyền.
                     // Khi ghép hai bản, Yrs xoá ngay src trước khi giao diện kịp thấy ảnh.
                     // Đọc riêng bản đến để tận dụng ảnh đã truyền, không xin lại cả tệp.
-                    if r.check_inline && !keep_inline(&mut self.files, id, &r.doc) { return None }
-                    let inline = payload.windows(3).any(|s| s == b"src") && payload.windows(11).any(|s| s == b"data:image/");
-                    if inline && !matches!(r.conns.get(&c)?.kind, Kind::Ws(_)) {
-                        if let Ok(incoming) = load(payload) {
-                            if !keep_inline(&mut self.files, id, &incoming) { return None }
-                        }
+                    // Không cho bản cập nhật xoá ảnh cuối cùng trước khi cất được ảnh.
+                    if r.backup_pending {
+                        r.backup_pending = !keep_inline(&mut self.files, id, &r.doc);
+                        if r.backup_pending { return None }
                     }
-                    r.check_inline = inline;
+                    let inline = payload.windows(11).any(|s| s == b"data:image/");
+                    if inline && load(payload).is_ok_and(|d| !keep_inline(&mut self.files, id, &d)) {
+                        self.files.write_failed = true;
+                        return None;
+                    }
                     r.conns.get_mut(&c)?.synced |= kind == STEP2;
                     // Trả lời đồng bộ định kỳ thường không có gì mới: so trước/sau để khỏi lưu và phát thừa
                     let before = (kind == STEP2).then(|| r.doc.transact().snapshot());
                     r.doc.transact_mut().apply_update(u).ok()?;
+                    if inline { r.backup_pending = !keep_inline(&mut self.files, id, &r.doc) }
                     let mut deltas = std::mem::take(&mut *r.delta.lock().unwrap_or_else(|e| e.into_inner()));
                     if before.is_some_and(|b| b == r.doc.transact().snapshot()) {
                         deltas.clear();
@@ -951,7 +957,7 @@ impl Hub {
         self.host_chunk(data);
         if let Some(s) = self.sessions.get_mut(&sid) {
             s.chunk = s.chunk.min(chunk_for(mtu as usize));
-            if s.peer.is_none() { s.peer = Some(peer.to_owned()) }
+            if s.peer.is_none() { s.peer = Some(peer.to_owned()); self.files.peer(sid, peer) }
         }
     }
 
@@ -1065,13 +1071,14 @@ impl Hub {
                     self.ctrl(sid, json!({"t": "list", "n": m["n"], "docs": docs}));
                 }
             }
-            "del" => {
-                let r = self.delete_local(m["id"].as_str().unwrap_or(""));
-                self.ctrl(sid, json!({"t": "del", "n": m["n"], "ok": r.is_ok(), "error": r.err()}));
-            }
-            "meta" => {
-                let r = self.set_meta(m["id"].as_str().unwrap_or(""), &m["patch"]);
-                self.ctrl(sid, json!({"t": "meta", "n": m["n"], "ok": r.is_ok(), "error": r.err()}));
+            "del" | "meta" => {
+                let id = m["id"].as_str().unwrap_or("");
+                let r = if t == "del" { self.delete_local(id) } else { self.set_meta(id, &m["patch"]) };
+                // Lệnh ghi chỉ thực hiện một lần. Gửi dư một xác nhận ngắn phòng khi rơi mẩu.
+                // Cả hai loại khách đều bỏ qua câu trả lời thứ hai cùng số n.
+                let reply = json!({"t": t, "n": m["n"], "ok": r.is_ok(), "error": r.err()});
+                self.ctrl(sid, reply.clone());
+                self.ctrl(sid, reply);
             }
             "find" => {
                 let docs = self.search_in(m["q"].as_str().unwrap_or(""), true);
@@ -1115,14 +1122,15 @@ impl Hub {
     /// Chủ phòng mở phòng. Mở lại trong vòng nửa ngày thì vẫn là phòng cũ (cùng mã), để bạn cũ tự nối lại, và nếu máy khác
     /// đang giữ phòng thay thì hai phòng nhận ra nhau mà nhập làm một.
     pub fn open_room(&mut self, password: &str) {
-        self.lock_room(password);
-        let old = || {
+        let mut old = || {
             let f = self.dir.join(".app").join("phong.json");
             let fresh = std::fs::metadata(&f).ok()?.modified().ok()?.elapsed().is_ok_and(|t| t < Duration::from_secs(12 * 3600));
             let v: Value = serde_json::from_slice(&std::fs::read(&f).ok().filter(|_| fresh)?).ok()?;
+            self.link.salt = v["salt"].as_str().and_then(lock::unhex).filter(|s| s.len() == 16).unwrap_or_default();
             Some((v["room"].as_str().filter(|r| mesh::valid_mark(r))?.to_string(), u32::try_from(v["term"].as_u64()?).ok()?))
         };
         let old = old();
+        self.lock_room(password);
         self.resumed = old.is_some();
         let (room, term) = old.unwrap_or_else(|| (mesh::new_mark(), mesh::FIRST_TERM));
         self.crew = Crew { room, term, host: self.me.clone(), heirs: vec![] };
@@ -1131,7 +1139,7 @@ impl Hub {
         let now = (self.crew.room.clone(), self.crew.term);
         if now == self.noted || now.0.is_empty() { return }
         let dir = self.dir.join(".app");
-        let r = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("phong.json"), json!({"room": now.0, "term": now.1}).to_string()));
+        let r = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("phong.json"), json!({"room": now.0, "term": now.1, "salt": lock::hex(&self.link.salt)}).to_string()));
         if let Err(e) = r { crate::log!("Không ghi được mã phòng: {e}") }
         self.noted = now;
     }
@@ -1192,11 +1200,13 @@ impl Hub {
     pub fn lead(&mut self) {
         if self.link.pinned && self.link.password.is_empty() { return }
         let (pw, old, lost) = (std::mem::take(&mut self.link.password), std::mem::take(&mut self.crew), self.lost);
+        let salt = self.link.salt.clone();
         let shared = self.shared.take().unwrap_or_default();
         // Các trang đã đồng bộ giờ nằm ngay trên máy chủ.
         self.link.pending.retain(|id| !shared.contains(id));
         self.set_role(Role::Host, "starting");
         self.shared = Some(shared);
+        self.link.salt = salt;
         self.lock_room(&pw);
         self.crew = Crew { room: old.room.clone(), term: mesh::heir_term(old.term), host: self.me.clone(), heirs: vec![] };
         self.before = Some((old, lost.unwrap_or_else(Instant::now)));
@@ -1217,6 +1227,7 @@ impl Hub {
                 (c, Instant::now())
             }
         };
+        let salt = self.link.salt.clone();
         let local: HashSet<_> = self.scan_files().into_iter().map(|(id, _)| id).chain(self.rooms.keys().cloned()).collect();
         let (shared, private) = match self.shared.take() {
             Some(shared) => {
@@ -1229,6 +1240,7 @@ impl Hub {
         self.link.private = private;
         self.shared = Some(shared);
         self.link.pinned = !pw.is_empty();
+        if self.link.pinned { self.link.salt = salt }
         self.link.password = pw;
         (self.crew, self.lost, self.next) = (crew, Some(lost), next);
     }
@@ -1241,6 +1253,7 @@ impl Hub {
             self.ctrl(sid, json!({"t": "heirgo", "to": to, "crew": crew}));
         }
     }
+    pub fn salt(&self) -> Option<Vec<u8>> { self.lock.as_ref().map(|(_, s)| s.clone()) }
     /// Có thể đang có máy khác giữ cùng phòng này: bao lâu đi dò một lần? Phòng mới tinh thì khỏi.
     pub fn look_gap(&self) -> Option<Duration> {
         if self.role != Role::Host || self.ble != "on" || self.crew.room.is_empty() { return None }
@@ -1297,7 +1310,7 @@ impl Hub {
         self.link.sid = 1 + (uuid::Uuid::new_v4().as_u128() % 0xfffd) as u16;
         self.link.up = true;
         self.link.connected = false;
-        self.link.salt.clear();
+        self.files.cut();
         self.link.locked = "";
         (self.link.over, self.link.entered) = (None, false);
         self.link.clash.clear();
@@ -1657,7 +1670,7 @@ impl Hub {
         if n.is_multiple_of(2) {
             self.save_all();
         }
-        if n.is_multiple_of(3600) { self.files.clean_partial() }
+        if n.is_multiple_of(60) { self.files.expire() }
         self.speed_tick();
         for r in self.rooms.values_mut() {
             r.tombs.retain(|id, (at, _)| {
@@ -1692,7 +1705,10 @@ impl Hub {
                 self.gap = (self.gap * 4 / 5).max(self.base_gap);
             }
         }
-        if self.role == Role::Host && n.is_multiple_of(5) && !self.sessions.is_empty() { self.keep_files() }
+        if n.is_multiple_of(5) {
+            self.files_dirty = true;
+            if self.role == Role::Host && !self.sessions.is_empty() { self.keep_files() }
+        }
         self.pump_files();
         // Hỏi lại sau 3 giây khi đang nhận tệp để chữ bị rơi không phải chờ cả nhịp 15 giây.
         // Vẫn tránh hỏi giữa lúc truyền bản đồng bộ lớn của tài liệu.
@@ -1769,6 +1785,8 @@ impl Hub {
             "tx": p(self.out.progress.filter(|_| !quiet)),
             "rx": p(self.inbox.progress().filter(|_| !quiet)),
             "speed": speed, "measure": measure, "chunk": if self.role == Role::Client { self.link.chunk } else { 0 },
+            "limitedHost": self.role == Role::Host && self.shared.is_some(),
+            "backupError": self.rooms.values().any(|r| r.backup_pending),
             "fileError": self.files.write_failed, "files": self.files.status(), "fileRate": self.files.rate(),
         })
     }
@@ -2858,6 +2876,103 @@ mod tests {
         h.handle("cu", c, &sync_msg(UPDATE, &d.transact().encode_state_as_update_v1(&sv)));
         assert_eq!(library::inline_images(&h.room("cu").doc).len(), 1);
         assert!(h.files.write_failed);
+    }
+
+    #[test]
+    fn pin_survives_lost_confirmation() {
+        let (mut h, mut a) = (hub("CHU"), hub("A"));
+        h.set_role(Role::Host, "on");
+        h.lock_room("phòng lớp 12");
+        let u = ui(&mut h, "r");
+        typed(&mut h, "r", &u, "bài");
+        join(&mut a);
+        air(&mut h, &mut [&mut a], |_| false);
+        a.unlock("phòng lớp 12");
+        air(&mut h, &mut [&mut a], |_| false);
+        let mut rx = a.set_meta_remote("r", &json!({"pin": true})).unwrap();
+        while let Some(c) = a.next_chunk() { h.host_chunk(&c) }
+        assert_eq!(h.list()[0]["pin"], true);
+        assert!(h.next_chunk().is_some()); // rơi xác nhận đầu tiên
+        air(&mut h, &mut [&mut a], |_| false);
+        assert_eq!(rx.try_recv().unwrap()["ok"], true);
+    }
+
+    #[test]
+    fn unreferenced_file_is_private() {
+        let mut h = opened("H", "");
+        let hash = files::store(&h.files.root(), b"private").unwrap();
+        h.file_ctrl(1, &json!({"t":"fileget","f":hash,"a":[0]}));
+        assert!(!h.files.serving());
+        assert!(h.files.known(&json!({"f":[hash]}), &h.shared_files).is_none());
+    }
+
+    #[test]
+    fn failed_backup_keeps_inline_until_retry() {
+        use yrs::{types::xml::{Xml, XmlFragment}, XmlElementPrelim};
+        let mut h = hub("H");
+        let d = Doc::new();
+        let f = d.get_or_insert_xml_fragment("content");
+        let img = f.push_back(&mut d.transact_mut(), XmlElementPrelim::empty("image"));
+        img.insert_attribute(&mut d.transact_mut(), "src", "data:image/png;base64,aGVsbG8=");
+        let old = d.transact().encode_state_as_update_v1(&StateVector::default());
+        std::fs::write(h.file("cu"), &old).unwrap();
+        std::fs::create_dir_all(h.files.root().parent().unwrap()).unwrap();
+        std::fs::write(h.files.root(), b"blocked").unwrap();
+        let c = h.add_conn("cu", Kind::Uplink);
+        let sv = d.transact().state_vector();
+        let hash = files::hash_of(b"hello");
+        img.insert_attribute(&mut d.transact_mut(), "file", hash.as_str());
+        img.remove_attribute(&mut d.transact_mut(), &"src");
+        let change = sync_msg(UPDATE, &d.transact().encode_state_as_update_v1(&sv));
+        h.handle("cu", c, &change);
+        h.save_all();
+        assert_eq!(std::fs::read(h.file("cu")).unwrap(), old);
+        assert_eq!(library::inline_images(&h.room("cu").doc).len(), 1);
+        assert_eq!(h.status()["backupError"], true);
+        std::fs::remove_file(h.files.root()).unwrap();
+        h.handle("cu", c, &change);
+        assert!(library::inline_images(&h.room("cu").doc).is_empty() && h.files.has(&hash));
+    }
+
+    #[test]
+    fn pin_survives_denial_and_reconnect() {
+        let mut a = hub("A");
+        join(&mut a);
+        let salt = "01".repeat(16);
+        forged(&mut a, json!({"t":"hello","lock":salt}));
+        a.unlock("wrong");
+        forged(&mut a, json!({"t":"denied"}));
+        assert!(a.link.password.is_empty() && a.out.key.is_none());
+        a.link_down();
+        a.link_up(None);
+        for hello in [json!({"t":"hello"}), json!({"t":"hello","lock":"bad"}), json!({"t":"hello","lock":"02".repeat(16)})] {
+            forged(&mut a, hello);
+            assert!(!a.link.connected && a.link.pinned);
+            assert_eq!(lock::hex(&a.link.salt), salt);
+        }
+        a.set_role(Role::None, "off");
+        join(&mut a);
+        forged(&mut a, json!({"t":"hello"}));
+        assert!(a.link.connected);
+    }
+
+    #[test]
+    fn promotion_keeps_private_pages_out_and_meet_is_only_a_hint() {
+        let mut h = opened("H", "");
+        let mut a = joins("A", &mut h, "");
+        let _ui = ui(&mut a, "shared");
+        air(&mut h, &mut [&mut a], |_| false);
+        a.link_down();
+        let u = ui(&mut a, "private");
+        typed(&mut a, "private", &u, "secret");
+        a.lead();
+        a.host_ctrl(7, json!({"t":"heirmeet","id":"1234567890abcdef","name":"X","term":100}));
+        assert!(a.yield_to.is_none() && a.hint);
+        a.host_ctrl(7, json!({"t":"open","room":"private"}));
+        assert!(a.sessions[&7].rooms.is_empty());
+        a.host_ctrl(7, json!({"t":"open","room":"shared"}));
+        assert_eq!(a.sessions[&7].rooms.len(), 1);
+        assert!(a.search_in("secret", true).is_empty());
     }
 
     #[test]

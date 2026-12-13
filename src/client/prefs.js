@@ -168,6 +168,9 @@ const EN = {
   'Không xoá được': 'Could not delete', 'Không xoá được file': 'Could not delete the file', 'Mã tài liệu không hợp lệ': 'Invalid document code', 'Đang có người mở tài liệu này': 'Someone has this document open',
   'Mất Bluetooth': 'Bluetooth lost', 'Chủ phòng đã ngắt kết nối': 'The host disconnected', 'Chủ phòng không nhận dữ liệu': 'The host is not accepting data', 'Không còn tín hiệu từ chủ phòng': 'No signal from the host',
   'máy chủ không trả lời': 'the host did not respond', 'chưa kết nối': 'not connected', 'không mở được bus': 'could not open the test bus',
+  'Chưa sao lưu được ảnh cũ. Hãy kiểm tra chỗ trống và quyền ghi rồi đồng bộ lại.': 'Could not back up the original image. Check free space and write permissions, then sync again.',
+  'Chỉ tìm được trong một phần văn bản.': 'Only part of the text could be searched.',
+  'Máy này chỉ chia sẻ các trang đã đồng bộ trong phòng. Để chia sẻ thêm, hãy đóng rồi tự tạo phòng.': 'Only pages synced in this room are shared. To share more, close the room and create one yourself.',
   // tệp đính kèm, trình xem PDF (pdf.js, pdfview.js)
   'Tệp PDF': 'PDF file', 'hoặc tệp khác': 'or any other file', 'Tệp': 'File',
   '{n} giây': '{n} s', '{n} phút': '{n} min', '{n} giờ': '{n} h',

@@ -81,8 +81,10 @@ let boards = {} // mã bảng vẽ -> SVG, chỉ dùng trong lúc xuất
 let photos = new Map() // mã tệp -> ảnh thật (xem gatherImages)
 export function toMarkdown (doc, { title = '', subject = '', tags = [] } = {}, pics = {}, images = new Map()) {
   boards = pics; photos = images
-  const head = subject || tags.length ? `---\n${subject ? 'subject: ' + JSON.stringify(subject) + '\n' : ''}${tags.length ? 'tags: ' + JSON.stringify(tags) + '\n' : ''}---\n\n` : ''
-  return head + (title ? '# ' + clean(title) + '\n\n' : '') + blocks(doc) + '\n'
+  try {
+    const head = subject || tags.length ? `---\n${subject ? 'subject: ' + JSON.stringify(subject) + '\n' : ''}${tags.length ? 'tags: ' + JSON.stringify(tags) + '\n' : ''}---\n\n` : ''
+    return head + (title ? '# ' + clean(title) + '\n\n' : '') + blocks(doc) + '\n'
+  } finally { photos = new Map(); boards = {} }
 }
 
 // ---------- Markdown -> trang ----------

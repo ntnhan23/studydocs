@@ -209,7 +209,7 @@ async fn get_file(State(app): Ctx, Path(hash): Path<String>, Query(q): Query<Has
 }
 async fn want_file(State(app): Ctx, Path(hash): Path<String>, Json(b): Json<Value>) -> Response {
     let mut h = app.hub();
-    let r = h.files.want(&hash, b["size"].as_u64().unwrap_or(0), b["now"] == true, true);
+    let r = h.files.request(&hash, b["size"].as_u64().unwrap_or(0), b["now"] == true, b["limit"].as_u64().unwrap_or(files::MAX));
     h.pump_files();
     reply(r.map(|_| json!({"ok": true})).map_err(String::from))
 }

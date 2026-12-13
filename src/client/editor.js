@@ -6,7 +6,7 @@ import Placeholder from '@tiptap/extension-placeholder'
 import * as Y from 'yjs'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import { icon } from './icons.js'
-import { net } from './net.js'
+import { net, docDB } from './net.js'
 import { prefs, t } from './prefs.js'
 import { $, esc, hex, user, initial, dialog, notice, askName, onRename, popover, menu, closePopover } from './util.js'
 import { lib, newPageId, setMeta, askLabels } from './lib.js'
@@ -74,7 +74,7 @@ export function renderEditor (docId, view) {
   const ydoc = new Y.Doc()
   const meta = ydoc.getMap('meta')
   // App Rust tự lưu xuống ổ cứng. Chỉ khi mở thẳng file HTML mới cần bản sao trong trình duyệt.
-  const local = net.mode === 'ble' ? new IndexeddbPersistence('studydocs-' + docId, ydoc) : null
+  const local = net.mode === 'ble' ? new IndexeddbPersistence(docDB(docId), ydoc) : null
   const provider = net.provider(docId, ydoc)
   const ac = new AbortController() // gỡ mọi trình nghe toàn cục khi rời trang
 

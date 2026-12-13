@@ -196,13 +196,14 @@ async fn reunite(app: &Arc<App>) -> Option<Spot> {
 /// Không vào phòng; nếu bên kia phải nhường thì báo cho nó rồi đi.
 async fn meet(app: &App, spot: &Spot, mine: &(Crew, String)) -> Res<Crew> {
     let no = |e: btleplug::Error| e.to_string();
+    let expected = app.hub().salt();
     let talk = async {
         match spot {
             Spot::Bus(url) => {
                 let (w, r) = bus_dial(url).await?;
                 let w = tokio::sync::Mutex::new(w);
                 let write = |c: Vec<u8>| { let w = &w; async move { w.lock().await.send(Frame::binary(c)).await.map_err(|e| e.to_string()) } };
-                handshake(r, write, mine, app.cfg.bus_mtu.unwrap_or(247)).await
+                handshake(r, write, mine, expected.as_deref(), app.cfg.bus_mtu.unwrap_or(247)).await
             }
             Spot::Ble(p) => {
                 let go = async {
@@ -213,7 +214,7 @@ async fn meet(app: &App, spot: &Spot, mine: &(Crew, String)) -> Res<Crew> {
                     let (rx, tx) = (find(RX)?, find(TX)?);
                     p.subscribe(&tx).await.map_err(no)?;
                     let write = |c: Vec<u8>| { let rx = &rx; async move { p.write(rx, &c, WriteType::WithResponse).await.map_err(no) } };
-                    handshake(notes.map(|n| n.value), write, mine, p.mtu()).await
+                    handshake(notes.map(|n| n.value), write, mine, expected.as_deref(), p.mtu()).await
                 };
                 let r = go.await;
                 let _ = p.disconnect().await;
@@ -226,7 +227,7 @@ async fn meet(app: &App, spot: &Spot, mine: &(Crew, String)) -> Res<Crew> {
     if let Err(e) = &r { crate::log!("Dò phòng: {e}") }
     r
 }
-async fn handshake<W, F>(mut notes: impl Stream<Item = Vec<u8>> + Unpin, write: W, (crew, password): &(Crew, String), mtu: u16) -> Res<Crew>
+async fn handshake<W, F>(mut notes: impl Stream<Item = Vec<u8>> + Unpin, write: W, (crew, password): &(Crew, String), expected: Option<&[u8]>, mtu: u16) -> Res<Crew>
 where
     W: Fn(Vec<u8>) -> F,
     F: Future<Output = Res<()>>,
@@ -267,7 +268,9 @@ where
                     (None, true) if m.get("lock").is_none() => asked = true,
                     (Some(salt), false) if mesh::valid_salt(salt) => {
                         if key.as_ref().is_some_and(|k| k.1 == salt) { continue }
-                        let k = Arc::new(Key::derive(password, &lock::unhex(salt).ok_or("muối hỏng")?));
+                        let bytes = lock::unhex(salt).filter(|s| s.len() == 16).ok_or("muối hỏng")?;
+                        if expected != Some(bytes.as_slice()) { return Err("Phòng đã đổi khoá".into()) }
+                        let k = Arc::new(Key::derive(password, &bytes));
                         out.push_plain(sid, text(json!({"t": "auth", "p": k.proof(sid)})));
                         out.key = Some((k.clone(), lock::UP));
                         key = Some((k, salt.into()));
@@ -655,7 +658,12 @@ where
     W: Fn(Vec<u8>, bool) -> F,
     F: Future<Output = Res<()>>,
 {
-    app.hub().link_up(mtu);
+    let peer = app.using.lock().unwrap().clone();
+    {
+        let mut hub = app.hub();
+        hub.link_up(mtu);
+        if let Some(id) = peer { hub.files.peer(0, &id); }
+    }
     crate::log!("Đã nối với chủ phòng, MTU {mtu:?}");
     if let Some(r) = ready.take() {
         let _ = r.send(Ok(()));
