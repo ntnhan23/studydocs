@@ -10,6 +10,7 @@ import { t } from './prefs.js'
 import { esc, randomId } from './util.js'
 import { smallNote } from './images.js'
 import { fileLine } from './pdf.js'
+import { pollLines } from './poll.js'
 
 // ---------- Trang -> Markdown ----------
 const clean = (s) => s.replace(/[\\`*_[\]<$~]/g, '\\$&')
@@ -51,7 +52,25 @@ function list (node, bullet) {
 }
 function table (node) {
   const rows = []
-  node.forEach((r) => { const cells = []; r.forEach((c) => { const parts = []; c.descendants((n) => { if (n.isTextblock) { parts.push(inline(n, true)); return false } if (n.type.name === 'blockMath') parts.push('$' + n.attrs.latex + '$'); if (n.type.name === 'image') parts.push(image(n)); if (n.type.name === 'file') parts.push(clean(fileLine(n.attrs)).replace(/\|/g, '\\|')) }); cells.push(parts.join('<br>')); for (let i = 1; i < (c.attrs.colspan || 1); i++) cells.push('') }); rows.push(cells) })
+  node.forEach((r) => {
+    const cells = []
+    r.forEach((c) => {
+      const parts = []
+      c.descendants((n) => {
+        if (n.isTextblock) { parts.push(inline(n, true)); return false }
+        if (n.type.name === 'callout') {
+          const lines = pollLines(sourceDoc, n.attrs.kind)
+          if (lines) { parts.push(...lines.map((s) => clean(s).replace(/\|/g, '\\|'))); return false }
+        }
+        if (n.type.name === 'blockMath') parts.push('$' + n.attrs.latex + '$')
+        if (n.type.name === 'image') parts.push(image(n))
+        if (n.type.name === 'file') parts.push(clean(fileLine(n.attrs)).replace(/\|/g, '\\|'))
+      })
+      cells.push(parts.join('<br>'))
+      for (let i = 1; i < (c.attrs.colspan || 1); i++) cells.push('')
+    })
+    rows.push(cells)
+  })
   const w = Math.max(...rows.map((r) => r.length)); const line = (r) => '| ' + Array.from({ length: w }, (_, i) => r[i] || ' ').join(' | ') + ' |'
   return [line(rows[0]), '|' + ' --- |'.repeat(w), ...rows.slice(1).map(line)].join('\n')
 }
@@ -61,7 +80,11 @@ function block (n) {
     case 'paragraph': return lineStart(inline(n))
     case 'heading': return '#'.repeat(n.attrs.level) + ' ' + inline(n).replace(/\\?\n/g, ' ')
     case 'blockquote': return indent(blocks(n), '> ', '> ')
-    case 'callout': return indent(`[!${n.attrs.kind}]\n${blocks(n)}`, '> ', '> ')
+    case 'callout': {
+      const lines = pollLines(sourceDoc, n.attrs.kind)
+      if (lines) return lines.map((s, i) => i ? '> - ' + clean(s) : '> **' + clean(s) + '**').join('\n')
+      return indent(`[!${n.attrs.kind}]\n${blocks(n)}`, '> ', '> ')
+    }
     case 'flashcard': return indent(`[!card]\n${blocks(n.child(0))}\n\n---\n\n${blocks(n.child(1))}`, '> ', '> ')
     case 'bulletList': return list(n, () => '- ')
     case 'orderedList': return list(n, (_, i) => i + '. ')
@@ -79,12 +102,13 @@ function block (n) {
 const b64 = (s) => { let b = ''; for (const c of new TextEncoder().encode(s)) b += String.fromCharCode(c); return btoa(b) }
 let boards = {} // mã bảng vẽ -> SVG, chỉ dùng trong lúc xuất
 let photos = new Map() // mã tệp -> ảnh thật (xem gatherImages)
-export function toMarkdown (doc, { title = '', subject = '', tags = [] } = {}, pics = {}, images = new Map()) {
-  boards = pics; photos = images
+let sourceDoc
+export function toMarkdown (doc, { title = '', subject = '', tags = [], ydoc } = {}, pics = {}, images = new Map()) {
+  boards = pics; photos = images; sourceDoc = ydoc
   try {
     const head = subject || tags.length ? `---\n${subject ? 'subject: ' + JSON.stringify(subject) + '\n' : ''}${tags.length ? 'tags: ' + JSON.stringify(tags) + '\n' : ''}---\n\n` : ''
     return head + (title ? '# ' + clean(title) + '\n\n' : '') + blocks(doc) + '\n'
-  } finally { photos = new Map(); boards = {} }
+  } finally { photos = new Map(); boards = {}; sourceDoc = null }
 }
 
 // ---------- Markdown -> trang ----------

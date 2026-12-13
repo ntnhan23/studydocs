@@ -11,8 +11,14 @@ export const initial = (n) => ([...(n || '?').trim()][0] || '?').toUpperCase()
 // ---------- Người dùng (tên + màu con trỏ, nhớ trên máy này) ----------
 const COLORS = ['#c2413b', '#b35c00', '#1f7a3d', '#1c62b9', '#4a2c8f', '#b0287a', '#0d7c88', '#6d4c41']
 export const user = (() => {
-  try { const u = JSON.parse(localStorage.getItem('studydocs-user')); if (u && u.color) return u } catch {}
-  return { name: '', color: COLORS[Math.floor(Math.random() * COLORS.length)] }
+  let u
+  try { u = JSON.parse(localStorage.getItem('studydocs-user')) } catch {}
+  if (!u?.color) u = { name: '', color: COLORS[Math.floor(Math.random() * COLORS.length)] }
+  if (!u.id) {
+    u.id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+    try { localStorage.setItem('studydocs-user', JSON.stringify(u)) } catch {}
+  }
+  return u
 })()
 const renamed = new Set()
 export const onRename = (fn) => { renamed.add(fn); return () => renamed.delete(fn) }
