@@ -16,6 +16,8 @@ import { mountReview, dueCards, allCards, onReview } from './review.js'
 import { inRoom, markdownContent, sendPage, pickRoomFiles, roomDrop, roomPicker } from './share.js'
 import { renderEditor, createPage } from './editor.js'
 import { readHead } from './markdown.js'
+import { roomChat } from './chat.js'
+import { drawMentions } from './comments.js'
 
 const view = () => $('#view')
 const mKey = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
@@ -165,10 +167,13 @@ function drawSide () {
     <a class="brand" href="#/" aria-label="${t('StudyDocs, về Tổng quan')}">${logo}<b>StudyDocs</b></a>
     <button class="find" id="find" aria-keyshortcuts="Control+K">${icon('search', 18)}<span>${t('Tìm trong vở')}</span><kbd>${mKey}</kbd></button>
     <nav aria-label="${t('Điều hướng')}">${nav('home', '#/', 'home', t('Tổng quan'))}${nav('all', '#/all', 'library', t('Thư viện'))}${nav('review', '#/on-tap', 'review', t('Ôn tập'), '<b class="due" id="due"></b>')}${nav('room', '#/room', 'people', t('Phòng học'), '<i id="room-dot" role="img" hidden></i>')}</nav>
+    <a class="nav" href="#/room/chat">${icon('chat')}<span>${t('Trò chuyện')}</span></a>
+    <button class="nav" id="mentions" hidden>@<span>${t('Nhắc tới bạn')}</span></button>
     <div class="side-head"><h2>${t('Môn học')}</h2><button class="icon-btn" id="side-add" aria-label="${t('Thêm môn')}" title="${t('Thêm môn')}">${icon('plus', 18)}</button></div>
     <nav id="side-subjects" aria-label="${t('Môn học')}"></nav>
     <button class="me-btn" id="settings" aria-label="${t('Cài đặt')}" title="${t('Cài đặt')}"></button>`
   $('#find').onclick = find
+  drawMentions()
   $('#side-add').onclick = addSubject
   $('#settings').onclick = openSettings
   foldSide(); drawSubjects(); drawMe(); drawPill(); drawDue()
@@ -511,7 +516,7 @@ function renderRoom () {
       <p><button class="btn" data-a="copy-log">${t('Sao chép nhật ký')}</button> <span id="copied" role="status"></span></p>
         <p class="hint">${t('Một máy tạo phòng, các máy ngồi gần bấm vào phòng. Người trong phòng đọc và sửa được mọi tài liệu của chủ phòng. Phòng không đặt mật khẩu thì ai ở gần có app cũng vào được.')}</p></section>
       <section class="card pad"><h2>${t('Trong phòng')}</h2><ul id="people-list" class="folk"></ul></section>
-    </div><section id="room-pages" class="card pad" hidden></section><section class="card pad" id="pomodoro"></section><section class="card pad speed" id="speed" hidden></section></div>`
+    </div><section id="room-pages" class="card pad" hidden></section><section class="card pad" id="pomodoro"></section><section class="card pad" id="chat"></section><section class="card pad speed" id="speed" hidden></section></div>`
   mountPomodoro($('#pomodoro'))
   const run = async (btn, busy, fn) => {
     const old = btn.innerHTML
@@ -637,8 +642,14 @@ function renderRoom () {
     if (a === 'measure-stop') run(b, t('Huỷ'), () => net.measure(true))
     if (a === 'leave') run(b, t('Đang đóng...'), () => net.leave())
   }
-  view().onsubmit = (e) => { e.preventDefault(); const i = e.target.elements.password; if (i.value.trim()) net.unlock(i.value).catch((x) => notice(t('Chưa làm được'), t(x.message))); else i.focus() }
-  const offs = [net.onStatus(draw), lib.onChange(draw), onRename(draw), roomDrop(view())]; draw(); lib.load()
+  view().onsubmit = (e) => {
+    if (e.target.id !== 'unlock') return
+    e.preventDefault()
+    const i = e.target.elements.password
+    if (i.value.trim()) net.unlock(i.value).catch((x) => notice(t('Chưa làm được'), t(x.message)))
+    else i.focus()
+  }
+  const offs = [net.onStatus(draw), lib.onChange(draw), onRename(draw), roomDrop(view()), roomChat()]; draw(); lib.load()
   return () => offs.forEach((f) => f())
 }
 
@@ -682,7 +693,7 @@ async function route (e) {
   else if (h.startsWith('#/m/')) { let s = ''; try { s = decodeURIComponent(h.slice(4)) } catch {} cleanup = renderList(s) }
   else if (h === '#/all') cleanup = renderList(null)
   else if (h === '#/on-tap') cleanup = renderReview()
-  else if (h === '#/room') cleanup = renderRoom()
+  else if (h === '#/room' || h === '#/room/chat') cleanup = renderRoom()
   else cleanup = renderHome()
   if (e) arrive(navAt)
 }
@@ -719,5 +730,5 @@ net.onStatus(s => {
   document.body.append(el)
   setTimeout(() => el.remove(), 6000)
 })
-net.onStatus(drawPill); lib.onChange(() => { drawPill(); drawSubjects(); drawDue() }); onReview(drawDue); onRename(drawMe)
+net.onStatus(drawPill); lib.onChange(() => { drawPill(); drawSubjects(); drawDue(); drawMentions() }); onReview(drawDue); onRename(drawMe); onRename(drawMentions)
 net.start().then(() => { lib.start(); route(); window.addEventListener('hashchange', route) })

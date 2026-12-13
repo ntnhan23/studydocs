@@ -25,6 +25,8 @@ function start () {
   provider.awareness.on('change', changed)
 }
 subjects.observe(changed)
+const mentions = doc.getMap('mentions')
+mentions.observe(changed)
 
 export const lib = {
   announce (count) {
@@ -36,6 +38,7 @@ export const lib = {
   announcements () {
     return provider ? provider.awareness.getStates() : []
   },
+  mentions,
   docs: [],
   async load () {
     last = Date.now()

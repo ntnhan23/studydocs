@@ -69,6 +69,16 @@ Nút xoá phải giữ khoảng một giây mới chạy, để khỏi lỡ tay.
 
 Mất sóng giữa chừng vẫn gõ tiếp được. App tự nối lại rồi gộp phần của mọi người.
 
+## Bình luận và trò chuyện
+
+Bôi đoạn chữ rồi bấm **Bình luận** hoặc **Ctrl+Alt+M**. Ghi chú nằm bên phải, trên màn hẹp bấm nút Bình luận hoặc đoạn tô vàng để mở ô nổi. Bấm **Trả lời** để tiếp tục luồng, **Đã xong** để cất luồng và bỏ tô sáng. Chọn bộ lọc **Đã xong** để mở lại.
+
+Gõ **@** kèm đầy đủ tên đang dùng trong phòng, ví dụ **@Trần Bình**. Chấm đỏ báo lời nhắc mới. **Nhắc tới bạn** ở thanh bên dẫn đến trang có lời nhắc, còn trong khung bình luận thì lọc theo trang hiện tại. Người trùng tên có thể cùng nhận lời nhắc.
+
+Mở **Trò chuyện** ở thanh bên hoặc vào **Phòng học**. Tin nhắn tối đa 400 ký tự. Máy chủ giữ 200 tin gần nhất trong `.app/chat.json` và gửi lại cho người mới vào. Khi mở tiếp cùng mã phòng, máy chủ đọc lại lịch sử này.
+
+**Tương thích v0.2.0**. Chữ vẫn nằm trong phần nội dung Yjs cũ. Bình luận và vị trí tương đối lưu riêng, vệt vàng chỉ hiện trên giao diện mới. Bản cũ vẫn mở và sửa chữ, bỏ qua bình luận và lệnh chat. Để trò chuyện, máy chủ và các máy chuyển tiếp trên đường nối cũng cần bản mới.
+
 ## Xếp và tra cứu bài
 
 - **Môn học:** bấm dấu cộng cạnh "Môn học" để thêm một cuốn vở. Mở cuốn vở rồi bấm **Trang mới** thì trang nằm luôn trong môn đó. Màu vở đổi được, cả nhóm cùng thấy.

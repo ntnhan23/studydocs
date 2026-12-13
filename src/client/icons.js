@@ -2,10 +2,11 @@
 import {
   Undo2, Redo2, Bold, Italic, Underline, Baseline, Highlighter, List, ListOrdered, ListChecks, AlignLeft, Image, Table, Link, Sigma,
   EllipsisVertical, Search, Pin, Tag, MousePointer2, Trash2, Plus, House, LibraryBig, Users, Settings, PanelLeft, PanelLeftOpen, ArrowLeft, FileText, Layers, Lock, PenLine, Presentation,
-  Minus, MoveHorizontal, Download, ChevronUp, ChevronDown, X, Paperclip
+  Minus, MoveHorizontal, Download, ChevronUp, ChevronDown, X, Paperclip, MessageSquareText
 } from 'lucide'
 
 const P = {
+  chat: MessageSquareText,
   undo: Undo2, redo: Redo2, bold: Bold, italic: Italic, underline: Underline, color: Baseline, highlight: Highlighter, bullet: List, numbered: ListOrdered,
   checklist: ListChecks, alignLeft: AlignLeft, image: Image, table: Table, link: Link, formula: Sigma, more: EllipsisVertical, search: Search, pin: Pin, label: Tag,
   cursor: MousePointer2, trash: Trash2, plus: Plus, home: House, library: LibraryBig, people: Users, settings: Settings, side: PanelLeft, expand: PanelLeftOpen, back: ArrowLeft, doc: FileText, review: Layers, lock: Lock, pen: PenLine, board: Presentation,

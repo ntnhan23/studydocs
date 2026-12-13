@@ -235,4 +235,25 @@ globalThis.matchMedia = () => ({ matches: false })
 const { putFile } = await import('../src/client/files.js')
 await assert.rejects(putFile(new Blob(['anh'])), /Không lưu được|Could not save/)
 ok('quyền tệp theo trang và không báo đã lưu khi IndexedDB bị chặn')
+
+const { link: chat, net: chatNet } = await import('../src/client/net.js?chat')
+await chatNet.start()
+const sentChat = []
+chat.sendCtrl = m => sentChat.push(m)
+chat.onHello({ room, chat: true })
+assert.ok(sentChat.some(m => m.t === 'chatGet' && m.chat === ''))
+await chatNet.chatSend(room, 'An', 'Xin chào')
+assert.deepEqual(sentChat.at(-1), { t: 'chatSend', id: room, name: 'An', text: 'Xin chào' })
+const entry = n => ({ name: 'An', text: String(n), id: n.toString(16).padStart(16, '0'), at: 1234 })
+for (let i = 0; i < 208; i += 8) {
+  const page = { t: 'chat', after: chat.chatLast, items: Array.from({ length: 8 }, (_, j) => entry(i + j)), more: i < 200 }
+  chat.onCtrl(page)
+  chat.onCtrl(page)
+}
+for (const bad of [null, { ...entry(208), at: -1 }, { ...entry(208), text: 'a'.repeat(801) }]) {
+  chat.onCtrl({ t: 'chat', after: chat.chatLast, reset: true, items: [bad] })
+}
+assert.deepEqual(await chatNet.chatList(), Array.from({ length: 200 }, (_, i) => entry(i + 8)))
+assert.equal(chatNet.status.chat, entry(207).id)
+ok('chat trên web giữ đúng 200 tin, bỏ lượt trùng và dữ liệu sai')
 process.exit(0)

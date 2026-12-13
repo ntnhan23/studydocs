@@ -327,6 +327,12 @@ async fn speed_test(State(app): Ctx, Json(b): Json<Value>) -> Response {
     if b["stop"] == true { h.speed_stop(); return reply(Ok(json!({"ok": true}))) }
     reply(h.speed_start().map(|_| json!({"ok": true})).map_err(String::from))
 }
+async fn chat_list(State(app): Ctx) -> Json<Value> {
+    Json(app.hub().chat_list())
+}
+async fn chat_send(State(app): Ctx, Json(b): Json<Value>) -> Response {
+    reply(app.hub().chat_send(&b).then(|| json!({"ok":true})).ok_or_else(|| "Không gửi được tin nhắn".into()))
+}
 async fn leave(State(app): Ctx) -> Response {
     ble::leave(&app).await;
     reply(Ok(json!({"ok": true})))
@@ -634,6 +640,7 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
         .route("/api/host", post(host)).route("/api/scan", post(scan)).route("/api/join", post(join)).route("/api/leave", post(leave)).route("/api/unlock", post(unlock))
         .route("/api/take-room", post(take_room))
         .route("/api/pomo", post(pomo))
+        .route("/api/chat", get(chat_list).post(chat_send))
         .route("/api/speed", post(speed_test)).route("/api/show", post(show)).route("/api/events", get(events)).route("/ws/{id}", get(doc_ws));
     let router = if app.cfg.debug_bus { router.route("/busdebug", get(busdebug)) } else { router };
     let router = router.layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app.clone());

@@ -152,6 +152,8 @@ class DebugBus {
 
 // ---------- BleLink: ghép/cắt mẩu, chia "phòng", lệnh điều khiển ----------
 class BleLink {
+  chat = []
+  get chatLast () { return this.chat.at(-1)?.id || '' }
   constructor () {
     this.events = []
     this.sid = 1 + Math.floor(Math.random() * 0xfffd)
@@ -243,7 +245,7 @@ class BleLink {
     clearInterval(this.bulkTimer); this.bulkTimer = setInterval(() => this.stalled(), 1000)
     clearInterval(this.pingTimer)
     this.pingTimer = setInterval(() => {
-      if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping', pomoRev: this.pomo?.rev ?? null })
+      if (this.connected && this.queue.length === 0) this.sendCtrl({ t: 'ping', pomoRev: this.pomo?.rev ?? null, chat: this.chatEnabled ? this.chatLast : undefined })
       if (!this.connected) { if (this.key) this.prove(); else this.sendPlain({ t: 'hello', mtu: CHUNK + 3 }) } // lời chào có thể đã rơi; cũng để giữ đường nối
     }, 4000)
     this.emit()
@@ -271,6 +273,7 @@ class BleLink {
       return this.onDisconnect()
     }
     this.roomId = room
+    this.chatEnabled = m.chat === true
     this.depth = Array.isArray(m.path) && m.path.length < 64 ? m.path.length : 0
     this.total = undefined
     this.full = false
@@ -297,6 +300,7 @@ class BleLink {
     this.joining = this.joinSlow = false
     this.record('Joined room')
     if (this.roomId) this.sendCtrl({ t: 'heirq', joined: true })
+    if (this.chatEnabled) this.sendCtrl({ t: 'chatGet', chat: this.chatLast })
     this.locked = ''
     this.emit()
   }
@@ -624,6 +628,15 @@ class BleLink {
       }
       return this.emit()
     }
+    if (m.t === 'chat') {
+      if (m.after !== this.chatLast || !Array.isArray(m.items) || m.items.length > 8) return
+      if (!m.items.every(v => typeof v?.id === 'string' && /^[a-f0-9]{16}$/i.test(v.id) &&
+        typeof v.name === 'string' && v.name.length <= 80 && typeof v.text === 'string' && v.text.length <= 800 &&
+        Number.isSafeInteger(v.at) && v.at >= 0 && v.at < 8640000000000000)) return
+      this.chat = [...(m.reset === true ? [] : this.chat), ...m.items].slice(-200)
+      if (m.more === true && this.chatLast !== m.after) this.sendCtrl({ t: 'chatGet', chat: this.chatLast })
+      return this.emit()
+    }
     if (m.t === 'full') {
       this.full = this.pickHost = true
       this.bus.close()
@@ -772,6 +785,7 @@ export const net = {
       return ready
     }
     link.onChange(() => setStatus({
+      chat: link.chatEnabled ? link.chatLast : null,
       role: link.bus ? 'client' : 'none', ble: link.bus ? 'on' : 'off', alive: true, peers: 0,
       joining: link.joining, joinSlow: link.joinSlow,
       pomo: link.pomo,
@@ -789,6 +803,17 @@ export const net = {
   takeRoom: (stop = false) => post('/api/take-room', { stop }),
   measure: (stop = false) => post('/api/speed', { stop }),
   pomo: (command) => post('/api/pomo', command),
+  async chatList () {
+    if (this.mode === 'ble') return link.chat
+    const r = await fetch('/api/chat', { cache: 'no-store' })
+    if (!r.ok) throw new Error('Không đọc được tin nhắn')
+    return r.json()
+  },
+  async chatSend (id, name, text) {
+    if (this.mode === 'ws') return post('/api/chat', { id, name, text })
+    if (!link.connected || !link.chatEnabled) throw new Error('Không gửi được tin nhắn')
+    link.sendCtrl({ t: 'chatSend', id, name, text })
+  },
   leave () { if (this.mode === 'ws') return post('/api/leave'); location.reload() },
   async bleConnect () {
     const bus = params.get('bus') ? new DebugBus(params.get('bus')) : new WebBluetoothBus()

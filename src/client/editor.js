@@ -23,6 +23,7 @@ import { openHistory } from './history.js'
 import { toMarkdown } from './markdown.js'
 import { openBoard, boardElements, boardSVG, boardPNG } from './board.js'
 import { attachFiles } from './pdf.js'
+import { comments } from './comments.js'
 import PACKED_FONTS from './fonts.json'
 
 async function insertImages (editor, files, pos) {
@@ -106,7 +107,7 @@ export function renderEditor (docId, view, sendPage) {
         </div><p class="count" id="count"></p>
         <div id="backlinks" hidden></div>
       </div>
-      <aside class="aside"><div id="related" hidden></div></aside>
+      <aside class="aside"><div id="comments" hidden></div><div id="related" hidden></div></aside>
     </div>
     <input type="file" id="file" accept="image/*" multiple hidden>`
 
@@ -305,7 +306,7 @@ export function renderEditor (docId, view, sendPage) {
     B('color', 'color', t('Màu chữ')), B('highlight', 'highlight', t('Tô sáng')), SEP,
     B('bullet', 'bullet', t('Danh sách chấm')), B('ordered', 'numbered', t('Danh sách số')), B('task', 'checklist', t('Việc cần làm')), B('align', 'alignLeft', t('Căn lề')), SEP,
     B('insert', 'plus', t('Chèn')), B('image', 'image', t('Chèn ảnh (hoặc Ctrl+V)')), B('table', 'table', t('Bảng')), B('link', 'link', t('Liên kết (Ctrl+Shift+K)')), B('math', 'formula', t('Công thức LaTeX')), SEP,
-    B('more', 'more', t('Định dạng khác'))
+    B('comment', 'chat', t('Bình luận')), B('more', 'more', t('Định dạng khác'))
   ].join('')
 
   // Đo cả các nút đang ẩn, bỏ dần từ ít dùng nhất. Chỉ giữ vạch giữa hai nhóm còn nút.
@@ -345,6 +346,7 @@ export function renderEditor (docId, view, sendPage) {
   const setSize = (pt) => { pt = Math.max(6, Math.min(96, Math.round(pt))); ch().setFontSize(pt + 'pt').run() }
 
   const actions = {
+    comment: comments(editor, ydoc, docId, ac.signal, readersHere),
     undo: () => ch().undo().run(),
     redo: () => ch().redo().run(),
     bold: () => ch().toggleBold().run(),
@@ -407,6 +409,7 @@ export function renderEditor (docId, view, sendPage) {
   window.addEventListener('keydown', (e) => {
     if ($('#app').inert) return
     const mod = e.ctrlKey || e.metaKey
+    if (mod && e.altKey && e.code === 'KeyM' && !isBoard) { e.preventDefault(); actions.comment() }
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'p' && !isBoard) { e.preventDefault(); print() }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); actions.link() }
   }, { signal: ac.signal })

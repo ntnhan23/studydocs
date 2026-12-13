@@ -2,6 +2,7 @@
 //! cửa sổ giao diện trên máy này (WebSocket), các máy khách Bluetooth (khi làm chủ phòng),
 //! và chủ phòng (khi làm khách).
 mod take;
+mod chat;
 use crate::files::{self, Files};
 use crate::history::History;
 use crate::library::{self, Info, Meta};
@@ -76,6 +77,7 @@ struct Room {
 }
 
 struct Session {
+    chat: bool,
     seen: Instant,
     chunk: usize,
     rooms: HashMap<u16, (String, u64)>,
@@ -92,7 +94,7 @@ struct Session {
 
 impl Session {
     fn new() -> Self {
-        Self { seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), closing: HashSet::new(), peer: None, known: false, measured: None, views: None, branch: 1, joined: 0, heir: None, refused: HashSet::new() }
+        Self { chat: false, seen: Instant::now(), chunk: CHUNK_DEFAULT, rooms: HashMap::new(), closing: HashSet::new(), peer: None, known: false, measured: None, views: None, branch: 1, joined: 0, heir: None, refused: HashSet::new() }
     }
 }
 
@@ -100,6 +102,7 @@ impl Session {
 struct Link {
     radio: Value,
     typing_ready: Arc<Notify>,
+    chat_enabled: bool,
     out: Outbox,
     last_edit: Option<Instant>,
     wake: Arc<Notify>,
@@ -135,6 +138,7 @@ pub struct Hub {
     origins: take::Origins,
     origin_error: bool,
     pomo: Value,
+    chat: chat::Chat,
     dir: PathBuf,
     rooms: HashMap<String, Room>,
     pub closing: bool,
@@ -251,6 +255,7 @@ impl Hub {
         Ok(Self {
             origins: take::read(&dir)?, origin_error: false,
             history: History::new(&dir),
+            chat: Default::default(),
             files: Files::new(&dir),
             shared_files: HashMap::new(), files_dirty: true,
             dir,
@@ -752,7 +757,7 @@ impl Hub {
         if up { self.link.wake.clone() } else { self.wake.clone() }
     }
     fn say_hello(&mut self, sid: u16) {
-        let mut v = json!({"t": "hello", "name": self.host_name, "limit": self.limit});
+        let mut v = json!({"t": "hello", "name": self.host_name, "limit": self.limit, "chat": self.chat_enabled()});
         if let Some((_, salt)) = &self.lock { v["lock"] = json!(lock::hex(salt)) }
         if !self.crew.room.is_empty() {
             v["room"] = json!(self.crew.room);
@@ -866,6 +871,7 @@ impl Hub {
             self.total = m["total"].as_u64().unwrap_or(1).clamp(1, 64) as usize;
         }
         self.peer_name = m["name"].as_str().map(mesh::clean_name);
+        self.link.chat_enabled = m["chat"] == true;
         if let Some(salt) = salt {
             // Chủ có thể đã quên phiên dù muối chưa đổi.
             let again = self.link.connected;
@@ -890,6 +896,7 @@ impl Hub {
         (self.lost, self.told, self.next) = (None, false, None);
         self.send_up(0, json!({"t": "list", "n": 0}).to_string().into_bytes());
         self.offer();
+        if self.chat_enabled() { self.ask_chat() }
         self.reopen_rooms();
         self.pump_files();
     }
@@ -1300,6 +1307,7 @@ impl Hub {
             return self.ctrl(sid, json!({"t": t, "n": m["n"], "ok": false, "error": "Không có tài liệu này"}));
         }
         match t {
+            "chatGet" | "chatSend" => self.chat_request(sid, &m),
             "hello" => {
                 if m["join"] == true && self.sessions[&sid].joined == 0 && !self.available() {
                     return self.plain(sid, json!({"t":"full"}));
@@ -1395,6 +1403,7 @@ impl Hub {
                 if m.get("pomoRev").is_some_and(|rev| *rev != self.pomo["rev"]) { self.send_pomo(sid) }
                 if !self.crew.room.is_empty() { pong["active"] = json!(self.active()); pong["limit"] = json!(limit) }
                 self.ctrl(sid, pong);
+                if m["chat"].is_string() { self.chat_request(sid, &m) }
                 if m["h"].as_u64().is_some_and(|h| h != (self.crew_sent & 0xffff_ffff)) { self.send_crew(sid) } // thư lần trước đã rơi
             }
             // khách khai là giữ phòng tiếp được. Tới được đây nghĩa là đã chứng minh mật khẩu (xem unseal)
@@ -1443,6 +1452,7 @@ impl Hub {
         let (room, term) = old.unwrap_or_else(|| (mesh::new_mark(), mesh::FIRST_TERM));
         self.crew = Crew { room, term, host: self.me.clone(), heirs: vec![] };
         self.note_room();
+        self.load_chat(true);
     }
     fn note_room(&mut self) {
         let now = (self.crew.room.clone(), self.crew.term);
@@ -1522,13 +1532,17 @@ impl Hub {
         self.link.pending.retain(|id| !shared.contains(id));
         let limit = self.limit;
         let pomo = self.pomo.take();
+        let chat = std::mem::take(&mut self.chat);
         self.set_role(Role::Host, "starting");
+        self.chat = chat;
         self.pomo = pomo;
         self.limit = limit;
         self.shared = Some(shared);
         self.link.salt = salt;
         self.lock_room(&pw);
         self.crew = Crew { room: old.room.clone(), term: mesh::heir_term(old.term), host: self.me.clone(), heirs: vec![] };
+        self.load_chat(false); // kiểm tra tệp cũ trước khi ghi, giữ tin từ chủ phòng trước
+        self.save_chat();
         self.before = Some((old, lost.unwrap_or_else(Instant::now)));
     }
     /// Vừa lên thay, chưa phát được
@@ -1808,6 +1822,7 @@ impl Hub {
                     }
                     "full" => self.link.over = Some("Phòng đầy"),
                     _ if !self.link.connected => {} // "later": mật khẩu chưa được xét, tick sẽ gửi lại
+                    "chat" => self.receive_chat(&m),
                     "reset" => {
                         self.offer(); // chủ phòng vừa mở lại, chưa biết mình
                         self.reopen_rooms()
@@ -2184,6 +2199,7 @@ impl Hub {
         if self.role == Role::Client && self.link.connected && n.is_multiple_of(5) {
             let mut ping = json!({"t": "ping", "h": crew_mark(&self.crew), "count": self.branch()});
             ping["pomoRev"] = self.pomo["rev"].clone();
+            if self.chat_enabled() { ping["chat"] = json!(self.chat.last()) }
             if !self.path.is_empty() { ping["views"] = json!(self.link.views) }
             self.send_up(0, ping.to_string().into_bytes());
             // bài bị trùng mã lúc trước: bài kia có thể đã đóng
@@ -2234,6 +2250,7 @@ impl Hub {
         self.full = None;
         self.limit = self.saved_limit;
         self.role = role;
+        self.chat = Default::default();
         self.ble = ble;
         self.error = None;
         self.peer_name = None;
@@ -2281,7 +2298,7 @@ impl Hub {
         let (measure, speed) = self.speed.status();
         let quiet = self.speed.busy(); // đang đo thì đừng báo là đang gửi ảnh
         let joining = self.link.joining.filter(|_| self.full.is_none() && self.link.locked.is_empty() && self.error.is_none());
-        json!({
+        let mut status = json!({
             "role": match self.role { Role::None => "none", Role::Host => "host", Role::Client => "client" },
             "pomo": self.pomo,
             "limit": self.limit, "maxPeople": MAX_PEOPLE, "minPeople": MIN_PEOPLE, "full": self.full,
@@ -2301,7 +2318,10 @@ impl Hub {
             "saveError": self.origin_error || self.rooms.values().any(|r| r.save_failed || !r.savable),
             "backupError": self.rooms.values().any(|r| r.backup_pending),
             "fileError": self.files.write_failed, "files": self.files.status(), "fileRate": self.files.rate(),
-        })
+        });
+        status["chat"] = json!(self.chat_enabled().then(|| self.chat.last()));
+        status["chatError"] = json!(self.chat.error);
+        status
     }
 }
 
@@ -2588,6 +2608,44 @@ mod tests {
         assert!(a.link.connected);
         a
     }
+    #[test]
+    fn chat_read_error_blocks_overwrite() {
+        let h = opened("CHU", "");
+        let path = h.dir.join(".app/chat.json");
+        std::fs::write(&path, b"{").unwrap();
+        let mut again = Hub::new(h.dir.clone(), "CHU".into()).unwrap();
+        again.set_role(Role::Host, "on");
+        again.open_room("");
+        assert!(again.chat_send(&json!({"name":"An","text":"Xin chào"})));
+        assert!(again.chat.error);
+        assert_eq!(std::fs::read(path).unwrap(), b"{");
+    }
+    #[test]
+    fn chat_late_join_and_reopen() {
+        let mut h = opened("CHU", "abc12345");
+        assert!(!h.chat_send(&json!({"name":"An","text":" ".repeat(500)})));
+        assert!(!h.chat_send(&json!({"name":"An","text":"a".repeat(401)})));
+        for i in 0..201 {
+            assert!(h.chat_send(&json!({"name":"An","text":i.to_string()})));
+        }
+        let mut a = joins("A", &mut h, "abc12345");
+        assert_eq!(a.chat_list()[0]["text"], "1");
+        assert_eq!(a.chat_list(), h.chat_list());
+        let sent = json!({"id":mesh::new_mark(),"name":"Bình","text":"Xin chào"});
+        assert!(a.chat_send(&sent));
+        assert!(a.chat_send(&sent));
+        air(&mut h, &mut [&mut a], |_| false);
+        let log = h.chat_list();
+        assert_eq!(log.as_array().unwrap().len(), 200);
+        assert_eq!(log[198]["text"], "200");
+        assert_eq!(log[199]["text"], "Xin chào");
+        assert_eq!(log, a.chat_list());
+        let mut again = Hub::new(h.dir.clone(), "CHU".into()).unwrap();
+        again.set_role(Role::Host, "on");
+        again.open_room("abc12345");
+        assert_eq!(again.chat_list(), log);
+    }
+
     /// Chủ phòng giả: gửi thẳng một thư không mã hoá xuống khách
     fn forged(a: &mut Hub, m: Value) {
         let mut o = Outbox::default();
