@@ -86,7 +86,37 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+mod imp {
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+    /// Lệnh systemd-inhibit đang giữ khoá của logind; khoá còn chừng nào lệnh còn chạy
+    pub struct Hold(Child);
+    pub fn hold() -> Option<Hold> {
+        // Lệnh con chỉ ngồi đọc stdin, nên nó tự thoát khi app buông ống (rời phòng) hoặc app chết
+        // giữa chừng: không bao giờ để lại khoá mồ côi làm máy thức mãi.
+        let mut child = Command::new("systemd-inhibit")
+            .args(["--what=sleep:idle", "--who=StudyDocs", "--why=StudyDocs: in a shared room", "--mode=block", "sh", "-c", "read _"])
+            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+        // Máy không có logind hoặc bị từ chối thì lệnh thoát ngay
+        std::thread::sleep(Duration::from_millis(150));
+        match child.try_wait() { Ok(None) => Some(Hold(child)), _ => None }
+    }
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let end = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < end {
+                if let Ok(Some(_)) = self.0.try_wait() { return }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 mod imp {
     pub struct Hold;
     pub fn hold() -> Option<Hold> { None }
@@ -99,7 +129,18 @@ mod tests {
     fn hold_and_release() {
         let mut a = Awake::new();
         a.set(true);
-        assert_eq!(a.hold.is_some(), cfg!(any(target_os = "macos", windows)));
+        // Linux: có logind thì giữ được, máy không có (máy chạy thử trong hộp kín) thì thôi, app vẫn chạy
+        if cfg!(any(target_os = "macos", windows)) { assert!(a.hold.is_some()) }
+        #[cfg(target_os = "linux")]
+        {
+            let listed = || std::process::Command::new("systemd-inhibit").arg("--list").output().ok()
+                .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).contains("StudyDocs"));
+            let held = a.hold.is_some();
+            eprintln!("giữ máy thức trên Linux: {held}, logind liệt kê: {:?}", listed());
+            if held { assert_ne!(listed(), Some(false)) }
+            a.set(false);
+            if held { assert_ne!(listed(), Some(true)) }
+        }
         // macOS liệt kê các yêu cầu giữ máy thức kèm lý do; của mình phải có trong đó
         #[cfg(target_os = "macos")]
         {
