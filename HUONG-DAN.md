@@ -77,7 +77,7 @@ Bôi đoạn chữ rồi bấm **Bình luận** hoặc **Ctrl+Alt+M**. Ghi chú 
 
 Gõ `@` kèm đầy đủ tên đang dùng trong phòng, ví dụ `@Trần Bình`. Chấm đỏ báo lời nhắc mới. **Nhắc tới bạn** ở thanh bên dẫn đến trang có lời nhắc, còn trong khung bình luận thì lọc theo trang hiện tại. Người trùng tên có thể cùng nhận lời nhắc.
 
-**Phiên bản tương thích.** Các bản 0.3.x (0.3.0 đến 0.3.3) vào chung phòng được. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
+**Phiên bản tương thích.** Các bản 0.3.x (0.3.0 đến 0.3.4) vào chung phòng được. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
 ### Khoá trang chỉ xem
 
 Chủ phòng hoặc người tạo trang bấm **Khoá: chỉ xem** trên thanh trên. Máy đặt khoá vẫn sửa được. Các máy khác nhận khoá sẽ thấy dải báo và vẫn cuộn, chọn chữ, sao chép và xem con trỏ của nhau được. Khoá lưu cùng trang, kể cả khi mở lại hoặc vào sau. Chủ phòng hoặc người tạo bấm **Mở khoá** để cả nhóm sửa tiếp.

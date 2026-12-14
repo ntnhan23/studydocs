@@ -31,7 +31,7 @@ room_test 4587 --bus ws://127.0.0.1:4586/busdebug --bus-delay 4000
 sleep 2
 node test/dang-noi.mjs || fail=1
 node test/gioi-han.mjs || fail=1
-echo "== Pomodoro riêng và ẩn đồng hồ cả phòng"
+echo "== Pomodoro ẩn cả khi chưa vào phòng lẫn trong phòng"
 ROOT=$(pwd -W 2>/dev/null || pwd)
 room_test 4588 --host --debug-bus
 room_test 4589 --bus ws://127.0.0.1:4588/busdebug

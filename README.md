@@ -31,7 +31,7 @@ StudyDocs là app ghi chép chung cho một nhóm ngồi cùng phòng. Một má
 | Windows 10/11 | `studydocs.exe` |
 | Linux | `studydocs-linux-x64.tar.gz` |
 
-Trang tải không cần đăng nhập. **Cả phòng nên dùng cùng bản 0.3.3.** Các bản 0.3.x vào chung phòng được, bản 0.2.0 thì không.
+Trang tải không cần đăng nhập. **Cả phòng nên dùng cùng bản 0.3.4.** Các bản 0.3.x vào chung phòng được, bản 0.2.0 thì không.
 
 **macOS**
 1. Giải nén `StudyDocs-macos.zip`, kéo **StudyDocs.app** vào thư mục Applications.
@@ -175,7 +175,7 @@ Khách bấm **Phòng học → Đo tốc độ**. App gửi thử 200 KB tới 
 | Gặp lỗi | Thử cách này |
 |---|---|
 | Bấm **Vào phòng** không thấy phòng nào | Kiểm tra chủ phòng đã bấm **Tạo phòng** chưa. Ngồi gần nhau hơn rồi quét lại. |
-| Tên phòng có chữ **(Khác phiên bản)** | Cả nhóm tải cùng bản 0.3.3 ở trang tải. |
+| Tên phòng có chữ **(Khác phiên bản)** | Cả nhóm tải cùng bản 0.3.4 ở trang tải. |
 | Mac không thấy ai, hoặc không tạo được phòng | Vào **System Settings → Privacy & Security → Bluetooth**, bật StudyDocs, **Cmd+Q** rồi mở lại. |
 | Windows báo không dùng được Bluetooth | Bật Bluetooth, tắt chế độ máy bay. Nếu cửa sổ app không mở, cài Edge. |
 | "Phòng đã đầy" | Phòng đã đủ số người đặt khi tạo. Nhờ một người rời phòng, hoặc chủ phòng tạo lại phòng với số người lớn hơn. |
@@ -357,7 +357,7 @@ StudyDocs là phần mềm tự do theo giấy phép [GNU GPL phiên bản 3](LI
 
 Shared study notes for a group sitting in the same room. One computer creates a room, nearby computers join, and everyone writes, draws and comments on the same pages. The computers talk over Bluetooth LE: no Wi-Fi, internet, account or server.
 
-**[Download StudyDocs](https://github.com/ntnhan23/studydocs/releases/latest)** for macOS (Apple silicon and Intel), Windows and Linux. No sign-in needed. **Everyone in a room should use 0.3.3.** All 0.3.x versions can share a room; 0.2.0 cannot.
+**[Download StudyDocs](https://github.com/ntnhan23/studydocs/releases/latest)** for macOS (Apple silicon and Intel), Windows and Linux. No sign-in needed. **Everyone in a room should use 0.3.4.** All 0.3.x versions can share a room; 0.2.0 cannot.
 
 ### Install and open
 

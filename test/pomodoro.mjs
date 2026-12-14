@@ -27,27 +27,15 @@ async function open (url, name, offset) {
   return p
 }
 
-const state = (p, label) => p.waitForFunction(s => document.querySelector('#pomo-state').textContent === s, label)
-async function seconds (p) {
-  const [m, s] = (await p.textContent('#pomodoro [role=timer]')).split(':').map(Number)
-  return 60 * m + s
-}
 try {
   const a = await open(host, 'An', 0)
   const b = await open(guest, 'Bình', 3600000)
   const c = await open(file, 'Chi', -7200000)
-  await b.uncheck('#pomo-chime')
-  await b.fill('#pomo-start input[type=number] >> nth=1', '1')
-  await b.click('[data-phase="1"]')
-  await state(b, 'Đang nghỉ')
-  assert.ok(await seconds(b) <= 60)
-  await b.click('.brand')
-  await b.evaluate(() => { window.skew += 60000 })
-  await b.waitForSelector('#pomo-live[aria-live=polite]:has-text("Hết giờ nghỉ")')
-  await b.click('nav a[href="#/room"]')
-  assert.equal(await seconds(b), 0)
-  assert.equal(await b.isChecked('#pomo-chime'), false)
-  await b.check('#pomo-chime')
+  // Chưa vào phòng: thẻ Pomodoro cũng ẩn.
+  for (const p of [a, b, c]) {
+    await p.waitForSelector('#pomodoro', { state: 'hidden' })
+    assert.equal(await p.isVisible('#pomodoro'), false)
+  }
 
   // Máy chủ 0.3.0 có thể bật đồng hồ trước khi khách vào hoặc khi đã kết nối.
   const start = async rest => {
@@ -74,5 +62,5 @@ try {
     assert.equal(await p.evaluate(() => window.rings), 0)
   }
   assert.deepEqual(errors, [])
-  console.log('OK Pomodoro riêng, đồng hồ phòng từ máy cũ không hiện và không kêu')
+  console.log('OK Pomodoro ẩn cả khi chưa vào phòng, đồng hồ phòng từ máy cũ không hiện và không kêu')
 } finally { await browser.close() }

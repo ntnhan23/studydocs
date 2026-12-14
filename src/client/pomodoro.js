@@ -6,7 +6,7 @@ import { notice } from './util.js'
 // Đồng hồ sống qua các lần chuyển trang. Chỉ đặt lịch vẽ lại ở ranh giới giây.
 let timer = null
 let role = 'none'
-const available = () => role === 'none' || FEATURES.roomPomodoro
+const available = () => FEATURES.pomodoro && (role === 'none' || FEATURES.roomPomodoro)
 let tick, hide, audio
 const minutes = [25, 5]
 const live = document.createElement('div')
