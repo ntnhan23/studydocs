@@ -120,6 +120,7 @@ const real = (img, url) => { if (img.getAttribute('src') !== url) img.src = url;
 const seen = new WeakMap()
 const eyes = new IntersectionObserver((all) => { for (const e of all) if (e.isIntersecting) { seen.get(e.target)?.(); eyes.unobserve(e.target) } }, { rootMargin: '200px' })
 
+const ALIGN = { center: 'display:block;margin-left:auto;margin-right:auto', right: 'display:block;margin-left:auto' }
 export const Picture = Image.extend({
   addAttributes () {
     const data = (key, read = (v) => v) => ({ default: null, parseHTML: (el) => validFile(el.dataset.file) ? read(el.dataset[key]) ?? null : null, renderHTML: (a) => a.file && a[key] != null ? { ['data-' + key]: a[key] } : {} })
@@ -127,6 +128,8 @@ export const Picture = Image.extend({
       ...this.parent?.(),
       src: { default: null, parseHTML: (el) => validFile(el.dataset.file) ? null : el.getAttribute('src'), renderHTML: (a) => ({ src: a.file ? safeThumb(a.thumb) : a.src }) },
       file: data('file'), size: data('size', num), w: data('w', num), h: data('h', num),
+      // căn giữa hoặc phải; có style để bản tải về HTML và bản in cũng căn đúng
+      align: { default: null, parseHTML: (el) => ALIGN[el.dataset.align] ? el.dataset.align : null, renderHTML: (a) => ALIGN[a.align] ? { 'data-align': a.align, style: ALIGN[a.align] } : {} },
       thumb: { default: null, parseHTML: (el) => validFile(el.dataset.file) && safeThumb(el.getAttribute('src')) !== BLANK ? el.getAttribute('src') : null, renderHTML: () => ({}) }
     }
   },
@@ -207,6 +210,7 @@ export const Picture = Image.extend({
       const paint = (n) => {
         const a = n.attrs; frame(img, a); for (const k of ['alt', 'title']) if (a[k]) img.setAttribute(k, a[k]); else img.removeAttribute(k)
         if (validFile(a.file)) img.dataset.file = a.file; else delete img.dataset.file
+        if (ALIGN[a.align]) view.dom.dataset.align = a.align; else delete view.dom.dataset.align
         const same = current && ['file', 'src', 'size'].every((k) => current[k] === a[k])
         current = a
         if (!same) load(a)

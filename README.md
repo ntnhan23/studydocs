@@ -219,7 +219,7 @@ Trang **Tổng quan** có các cuốn vở theo môn, trang đang viết dở v�
 
 ### Viết và định dạng
 
-Có định dạng chữ, tiêu đề kèm mục lục tự động, danh sách, danh sách việc, bảng, căn lề, màu chữ, tô nền chữ và 13 phông chữ đủ dấu tiếng Việt. Dán ảnh bằng Ctrl+V. Mất sóng vẫn gõ tiếp được, nối lại thì tự gộp.
+Có định dạng chữ, tiêu đề kèm mục lục tự động, danh sách, danh sách việc, bảng, căn lề, màu chữ, tô nền chữ và 13 phông chữ đủ dấu tiếng Việt. Phông mặc định của trang đổi được trong **Cài đặt** hoặc ở đầu menu phông (chỉ đổi trên máy mình). Chọn một tấm ảnh rồi bấm căn lề để đưa ảnh vào giữa hoặc sang phải. Dán ảnh bằng Ctrl+V. Mất sóng vẫn gõ tiếp được, nối lại thì tự gộp.
 
 ### Menu "/"
 
@@ -286,7 +286,7 @@ Menu **⋮ → Lịch sử phiên bản**: app tự chụp mốc khi bạn sửa
 
 ### Xuất và nhập
 
-- Menu **⋮** của trang: **In hoặc lưu thành PDF** (Ctrl+P), tải về Markdown, HTML hoặc file chữ.
+- Menu **⋮** của trang: **In hoặc lưu thành PDF (.pdf)** (Ctrl+P), tải về Markdown (.md), HTML (.html) hoặc file chữ (.txt).
 - Trong một môn: **Xuất cả môn ra PDF** gộp mọi trang của môn thành một file.
 - Nhập file `.md`: bấm **Nhập file .md** trong môn (khi đang trong phòng nút này là **Đưa tệp vào phòng**).
 

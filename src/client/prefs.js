@@ -160,7 +160,8 @@ const EN = {
   'Không màu / mặc định': 'No colour / default', 'Chèn bảng': 'Insert table',
   'Chèn hàng phía trên': 'Insert row above', 'Chèn hàng phía dưới': 'Insert row below', 'Chèn cột bên trái': 'Insert column left', 'Chèn cột bên phải': 'Insert column right',
   'Xoá hàng': 'Delete row', 'Xoá cột': 'Delete column', 'Gộp / tách ô': 'Merge / split cells', 'Bật/tắt hàng tiêu đề': 'Toggle header row', 'Xoá bảng': 'Delete table',
-  'In hoặc lưu thành PDF': 'Print or save as PDF', 'Tải về file HTML': 'Download as HTML', 'Tải về file chữ (.txt)': 'Download as text (.txt)', 'Đổi tên của tôi': 'Change my name',
+  'In hoặc lưu thành PDF': 'Print or save as PDF', 'In hoặc lưu thành PDF (.pdf)': 'Print or save as PDF (.pdf)', 'Tải về file HTML (.html)': 'Download as HTML (.html)',
+  'mặc định': 'default', 'Đổi phông mặc định': 'Change default font', 'Phông chữ mặc định': 'Default font', 'Chữ đã đặt phông riêng thì giữ nguyên. Chỉ đổi trên máy này.': 'Text with its own font keeps it. Only changes on this device.', 'Tải về file chữ (.txt)': 'Download as text (.txt)', 'Đổi tên của tôi': 'Change my name',
   'Xuất cả môn ra PDF': 'Export entire subject as PDF', 'Chưa có trang nào để xuất.': 'There are no pages to export yet.',
   'Khổ giấy': 'Paper size', 'Ngày xuất: {date}': 'Exported on {date}', 'Mục lục môn học': 'Table of contents',
   'Chọn lưu thành PDF trong hộp thoại in để lưu cả môn vào một tệp.': 'Choose Save as PDF in the print dialog to save the entire subject in one file.',
@@ -374,6 +375,9 @@ export const prefs = {
   foldSide (on) { this.folded = on; write('studydocs-side', on ? 'off' : 'on') },
   // hiệu ứng chuyển động
   motion: read('studydocs-motion') !== 'off',
+  // phông mặc định của trang trên máy này; rỗng = Be Vietnam Pro
+  font: read('studydocs-font') || '',
+  setFont (name) { this.font = name === 'Be Vietnam Pro' ? '' : name; write('studydocs-font', this.font); apply() },
   setMotion (on) { this.motion = on; write('studydocs-motion', on ? 'on' : 'off') },
   toggleTheme () { this.theme = this.theme === 'dark' ? 'light' : 'dark'; write('studydocs-theme', this.theme); apply() },
   get locale () { return this.lang === 'en' ? 'en-GB' : 'vi-VN' }
@@ -383,6 +387,7 @@ function apply () {
   document.documentElement.dataset.avatars = prefs.avatars ? 'on' : 'off'
   document.documentElement.lang = prefs.lang
   document.documentElement.dataset.theme = prefs.theme
+  document.documentElement.style.setProperty('--page-font', prefs.font ? `"${prefs.font.replace(/[^\p{L}\p{N} -]/gu, '')}", var(--font)` : '')
 }
 apply()
 const caretCss = document.head.appendChild(document.createElement('style'))

@@ -250,37 +250,46 @@ function suggest (editor, key, char, items, extra = {}) {
 
 /// Các thứ chèn được. `actions` là nút lệnh sẵn có của thanh công cụ (ảnh, công thức).
 export function insertables (actions) {
-  const c = (f) => (editor, range) => { const ch = editor.chain().focus(); if (range) ch.deleteRange(range); f(ch).run() }
+  // Dòng đầu của một gạch đầu dòng chỉ nhận chữ. Khối mới (block) thay cho gạch còn trống;
+  // gạch đã có chữ thì chỉ ra khỏi danh sách khi lệnh không chạy được ở trong.
+  const itemOf = (state) => { const { $from } = state.selection; for (let d = $from.depth; d > 0; d--) if (/^(listItem|taskItem)$/.test($from.node(d).type.name)) return $from.node(d); return null }
+  const leaveList = (editor, onlyEmpty) => { for (let i = 0; i < 8; i++) { const item = itemOf(editor.state); if (!item || (onlyEmpty && item.content.size > 2) || !editor.commands.liftListItem(item.type.name)) return } }
+  const c = (f, block) => (editor, range) => {
+    if (range) editor.chain().focus().deleteRange(range).run()
+    if (block) leaveList(editor, true)
+    if (f(editor.chain().focus()).run() || !itemOf(editor.state)) return
+    leaveList(editor, false); f(editor.chain().focus()).run()
+  }
   const after = (f) => (editor, range) => { c((ch) => ch)(editor, range); f() }
   return [
-    { name: t('Khối Định nghĩa'), key: 'dinh nghia definition', run: c((x) => x.setCallout('def')), main: true },
-    { name: t('Khối Định lý'), key: 'dinh ly theorem', run: c((x) => x.setCallout('thm')), main: true },
-    { name: t('Khối Ví dụ'), key: 'vi du example', run: c((x) => x.setCallout('ex')), main: true },
-    { name: t('Khối Lưu ý'), key: 'luu y note', run: c((x) => x.setCallout('note')), main: true },
-    { name: t('Thẻ hỏi đáp'), note: t('để ôn tập'), key: 'flashcard the hoi dap on tap', run: c((x) => x.insertFlashcard()), main: true },
-    { name: t('Bình chọn'), key: 'binh chon poll vote', run: (editor, range) => { c((ch) => ch)(editor, range); createPoll(editor) }, main: true },
+    { name: t('Khối Định nghĩa'), key: 'dinh nghia definition', run: c((x) => x.setCallout('def'), true), main: true },
+    { name: t('Khối Định lý'), key: 'dinh ly theorem', run: c((x) => x.setCallout('thm'), true), main: true },
+    { name: t('Khối Ví dụ'), key: 'vi du example', run: c((x) => x.setCallout('ex'), true), main: true },
+    { name: t('Khối Lưu ý'), key: 'luu y note', run: c((x) => x.setCallout('note'), true), main: true },
+    { name: t('Thẻ hỏi đáp'), note: t('để ôn tập'), key: 'flashcard the hoi dap on tap', run: c((x) => x.insertFlashcard(), true), main: true },
+    { name: t('Bình chọn'), key: 'binh chon poll vote', run: (editor, range) => { c((ch) => ch, true)(editor, range); createPoll(editor) }, main: true },
     { name: t('Liên kết tới trang'), note: '[[', key: 'lien ket trang link page', run: c((x) => x.insertContent('[[')), main: true },
-    { name: t('Bảng vẽ'), note: t('vẽ tay, sơ đồ'), key: 'bang ve draw sketch whiteboard so do hinh', run: c((x) => x.insertBoard()), main: true },
-    { name: t('Tệp PDF'), note: t('hoặc tệp khác'), key: 'tep pdf file dinh kem attach usb tai lieu sach', run: (editor, range) => { c((ch) => ch)(editor, range); pickFiles(editor) }, main: true },
-    { name: t('Khối code'), key: 'code ma nguon', run: c((x) => x.toggleCodeBlock()), main: true },
-    { name: t('Khối thu gọn'), note: t('giấu lời giải'), key: 'thu gon an hien toggle fold collapse loi giai', run: c((x) => x.insertExtra('fold')), main: true },
-    { name: t('Câu trắc nghiệm'), note: 'A, B, C, D', key: 'trac nghiem quiz cau hoi abcd', run: c((x) => x.insertExtra('quiz')), main: true },
-    { name: t('Hai cột'), key: 'hai cot 2 cot columns so sanh', run: c((x) => x.insertExtra('cols')), main: true },
-    { name: t('Mục lục'), key: 'muc luc toc table of contents', run: c((x) => x.insertExtra('toc')) },
-    { name: t('Ngắt trang'), note: t('khi in'), key: 'ngat trang page break in pdf', run: c((x) => x.insertExtra('break')) },
+    { name: t('Bảng vẽ'), note: t('vẽ tay, sơ đồ'), key: 'bang ve draw sketch whiteboard so do hinh', run: c((x) => x.insertBoard(), true), main: true },
+    { name: t('Tệp PDF'), note: t('hoặc tệp khác'), key: 'tep pdf file dinh kem attach usb tai lieu sach', run: (editor, range) => { c((ch) => ch, true)(editor, range); pickFiles(editor) }, main: true },
+    { name: t('Khối code'), key: 'code ma nguon', run: c((x) => x.toggleCodeBlock(), true), main: true },
+    { name: t('Khối thu gọn'), note: t('giấu lời giải'), key: 'thu gon an hien toggle fold collapse loi giai', run: c((x) => x.insertExtra('fold'), true), main: true },
+    { name: t('Câu trắc nghiệm'), note: 'A, B, C, D', key: 'trac nghiem quiz cau hoi abcd', run: c((x) => x.insertExtra('quiz'), true), main: true },
+    { name: t('Hai cột'), key: 'hai cot 2 cot columns so sanh', run: c((x) => x.insertExtra('cols'), true), main: true },
+    { name: t('Mục lục'), key: 'muc luc toc table of contents', run: c((x) => x.insertExtra('toc'), true) },
+    { name: t('Ngắt trang'), note: t('khi in'), key: 'ngat trang page break in pdf', run: c((x) => x.insertExtra('break'), true) },
     { name: t('Công thức'), note: '$…$', key: 'cong thuc latex toan math formula', run: after(() => actions.math()) },
     { name: t('Ảnh'), key: 'anh hinh image picture', run: after(() => actions.image()) },
-    { name: t('Bảng'), key: 'bang table', run: c((x) => x.insertTable({ rows: 3, cols: 3, withHeaderRow: true })) },
-    { name: t('Tiêu đề 1'), key: 'tieu de 1 h1 heading', run: c((x) => x.setHeading({ level: 1 })) },
-    { name: t('Tiêu đề 2'), key: 'tieu de 2 h2 heading', run: c((x) => x.setHeading({ level: 2 })) },
-    { name: t('Tiêu đề 3'), key: 'tieu de 3 h3 heading', run: c((x) => x.setHeading({ level: 3 })) },
+    { name: t('Bảng'), key: 'bang table', run: c((x) => x.insertTable({ rows: 3, cols: 3, withHeaderRow: true }), true) },
+    { name: t('Tiêu đề 1'), key: 'tieu de 1 h1 heading', run: c((x) => x.setHeading({ level: 1 }), true) },
+    { name: t('Tiêu đề 2'), key: 'tieu de 2 h2 heading', run: c((x) => x.setHeading({ level: 2 }), true) },
+    { name: t('Tiêu đề 3'), key: 'tieu de 3 h3 heading', run: c((x) => x.setHeading({ level: 3 }), true) },
     { name: t('Danh sách chấm'), key: 'danh sach cham bullet list', run: c((x) => x.toggleBulletList()) },
     { name: t('Danh sách số'), key: 'danh sach so number list', run: c((x) => x.toggleOrderedList()) },
     { name: t('Việc cần làm'), key: 'viec can lam todo checklist', run: c((x) => x.toggleTaskList()) },
-    { name: t('Trích dẫn'), key: 'trich dan quote', run: c((x) => x.toggleBlockquote()) },
-    { name: t('Đường kẻ ngang'), key: 'duong ke ngang line', run: c((x) => x.setHorizontalRule()) },
+    { name: t('Trích dẫn'), key: 'trich dan quote', run: c((x) => x.toggleBlockquote(), true) },
+    { name: t('Đường kẻ ngang'), key: 'duong ke ngang line', run: c((x) => x.setHorizontalRule(), true) },
     { name: t('Ngày giờ'), key: 'ngay gio date time', run: c((x) => x.insertContent(new Date().toLocaleString(prefs.locale))) },
-    ...templates().map(({ name, build }) => ({ name, key: 'mau template', note: t('Mẫu trang'), run: c((x) => x.insertContent(build())) }))
+    ...templates().map(({ name, build }) => ({ name, key: 'mau template', note: t('Mẫu trang'), run: c((x) => x.insertContent(build()), true) }))
   ]
 }
 

@@ -62,6 +62,9 @@ function dropRemoteImages (html) {
 
 // Phông gói sẵn (fonts.json) máy nào cũng có; phông dưới đây tuỳ máy, thiếu thì trình duyệt tự thay
 const SYSTEM_FONTS = ['Arial', 'Times New Roman', 'Georgia', 'Verdana', 'Tahoma', 'Courier New', 'Comic Sans MS']
+// Phông mặc định của trang là lựa chọn riêng của máy này (Cài đặt hoặc menu phông); chữ đã đặt phông riêng thì giữ nguyên
+export const ALL_FONTS = [{ name: 'Be Vietnam Pro' }, ...PACKED_FONTS, ...SYSTEM_FONTS.map((name) => ({ name, system: true }))]
+const pageFont = () => ALL_FONTS.some((f) => f.name === prefs.font) ? prefs.font : 'Be Vietnam Pro'
 const TEXT_COLORS = ['#000000', '#434343', '#666666', '#999999', '#cccccc', '#ffffff', '#e6194b', '#f58231', '#ffe119', '#3cb44b', '#4363d8', '#911eb4', '#c5221f', '#b45f06', '#bf9000', '#38761d', '#1155cc', '#741b47']
 const HL_COLORS = ['#fff475', '#ccff90', '#a7ffeb', '#cbf0f8', '#aecbfa', '#d7aefb', '#fdcfe8', '#f28b82', '#fbbc04', '#e8eaed']
 
@@ -431,7 +434,11 @@ export function renderEditor (docId, view, sendPage) {
     insert: (btn) => menu(btn, insertables(actions).filter((x) => x.main).map((x) => [x.name, () => x.run(editor)])),
     font: (btn) => fontMenu(btn),
     table: (btn) => tableMenu(btn),
-    align: (btn) => menu(btn, [[t('Căn trái'), 'left'], [t('Căn giữa'), 'center'], [t('Căn phải'), 'right'], [t('Căn đều hai bên'), 'justify']].map(([t, v]) => [t, () => ch().setTextAlign(v).run()])),
+    align: (btn) => menu(btn, [[t('Căn trái'), 'left'], [t('Căn giữa'), 'center'], [t('Căn phải'), 'right'], [t('Căn đều hai bên'), 'justify']].map(([t, v]) => [t, () => {
+      // ảnh đang được chọn: căn cả tấm ảnh, không phải dòng chữ
+      if (editor.state.selection.node?.type.name === 'image') ch().updateAttributes('image', { align: v === 'center' || v === 'right' ? v : null }).run()
+      else ch().setTextAlign(v).run()
+    }])),
     task: () => ch().toggleTaskList().run(),
     bullet: () => ch().toggleBulletList().run(),
     ordered: () => ch().toggleOrderedList().run(),
@@ -478,8 +485,12 @@ export function renderEditor (docId, view, sendPage) {
 
   function fontMenu (anchor) {
     const it = (f, kind) => `<button class="dd-item" data-f="${esc(f)}" style="font-weight:400;font-family:'${f}'${kind ? ',' + kind : ''}">${esc(f)}</button>`
-    popover(anchor, `<button class="dd-item" data-f="" style="font-weight:400;font-family:'Be Vietnam Pro'">Be Vietnam Pro</button>${PACKED_FONTS.map((f) => it(f.name, f.kind)).join('')}<div class="grid-label">${t('Phông của máy, máy khác có thể không có')}</div>${SYSTEM_FONTS.map((f) => it(f)).join('')}`,
-      (el) => el.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { closePopover(); b.dataset.f ? ch().setFontFamily(b.dataset.f).run() : ch().unsetFontFamily().run() } }))
+    const base = pageFont()
+    popover(anchor, `<button class="dd-item" data-f="" style="font-weight:400;font-family:'${base}'">${esc(base)} (${t('mặc định')})</button><button class="dd-item" data-default>${t('Đổi phông mặc định')}</button><hr>${ALL_FONTS.filter((f) => f.name !== base && !f.system).map((f) => it(f.name, f.kind)).join('')}<div class="grid-label">${t('Phông của máy, máy khác có thể không có')}</div>${SYSTEM_FONTS.filter((f) => f !== base).map((f) => it(f)).join('')}`,
+      (el) => {
+        el.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { closePopover(); b.dataset.f ? ch().setFontFamily(b.dataset.f).run() : ch().unsetFontFamily().run() } })
+        $('[data-default]', el).onclick = () => { closePopover(); menu(anchor, ALL_FONTS.map((f) => [f.name + (f.name === base ? ' ✓' : ''), () => { prefs.setFont(f.name); updateToolbar() }])) }
+      })
   }
   function palette (anchor, colors, cb) {
     popover(anchor, `<button class="dd-item" data-c="">${t('Không màu / mặc định')}</button><div class="swatches">${colors.map((c) => `<button class="sw" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>`,
@@ -544,9 +555,9 @@ export function renderEditor (docId, view, sendPage) {
   ])
   const pageMenu = () => [
     [t('Tô màu theo người viết'), authors.toggle, authors.enabled],
-    [t('In hoặc lưu thành PDF'), print],
+    [t('In hoặc lưu thành PDF (.pdf)'), print],
     [t('Tải về file Markdown (.md)'), exportAs((p, photos) => download(fname() + '.md', 'text/markdown', toMarkdown(editor.state.doc, { title: meta.get('title') || '', ...labels(), ydoc }, p, photos)))],
-    [t('Tải về file HTML'), exportAs((p, photos) => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor, p, photos)}`))],
+    [t('Tải về file HTML (.html)'), exportAs((p, photos) => download(fname() + '.html', 'text/html', `<!doctype html><meta charset="utf-8"><title>${esc(meta.get('title') || '')}</title><style>body{font-family:Arial;max-width:800px;margin:40px auto;line-height:1.5}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}[data-type=callout],[data-type=flashcard]{border:1px solid #999;border-radius:8px;padding:8px 14px;margin:14px 0}pre{background:#f4f4f4;padding:10px;overflow:auto}</style><h1>${esc(meta.get('title') || '')}</h1>${toHTML(editor, p, photos)}`))],
     [t('Tải về file chữ (.txt)'), () => download(fname() + '.txt', 'text/plain', toText(editor))]
   ]
 
@@ -596,7 +607,7 @@ export function renderEditor (docId, view, sendPage) {
     let blk = 'p'
     for (let l = 1; l <= 4; l++) if (is('heading', { level: l })) blk = 'h' + l
     $('#block').value = blk
-    $('#font-name').textContent = (editor.getAttributes('textStyle').fontFamily || '').split(',')[0].replace(/["']/g, '').trim() || 'Be Vietnam Pro'
+    $('#font-name').textContent = (editor.getAttributes('textStyle').fontFamily || '').split(',')[0].replace(/["']/g, '').trim() || pageFont()
     if (document.activeElement !== $('#size')) $('#size').value = curSize()
   }
   let outlineTimer

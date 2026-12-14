@@ -74,7 +74,9 @@ export async function askName () {
 let pop = null; let popAnchor = null; let popFrom = null
 export function closePopover () { pop?.remove(); pop = popAnchor = null }
 export function popover (anchor, html, bind) {
-  closePopover(); popFrom = document.activeElement
+  const again = pop && popAnchor === anchor // bấm lại đúng nút đang mở: chỉ đóng
+  closePopover(); if (again) return
+  popFrom = document.activeElement
   pop = document.createElement('div'); pop.className = 'dropdown'; pop.id = 'dropdown'; pop.innerHTML = html; popAnchor = anchor
   document.body.append(pop)
   const r = anchor.getBoundingClientRect()

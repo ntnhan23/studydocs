@@ -127,7 +127,7 @@ This is a **soft lock**. There is no server enforcing access rights. Only the in
 
 - **Lịch sử phiên bản** (menu ba chấm của trang): app tự chụp khi bạn sửa, cách nhau ít nhất 10 phút. Chọn một mốc để xem, giữ nút để khôi phục, đổi ý thì Ctrl+Z. Với bảng vẽ thì quay lại bằng mốc app vừa chụp trước khi khôi phục. Lịch sử chỉ nằm trên máy bạn.
 - **Markdown:** menu ba chấm có mục tải về `.md`; nút **Nhập file .md** nằm ở Thư viện và trong từng môn. Ảnh nằm ngoài file `.md` không nhập được.
-- **PDF:** chọn **In hoặc lưu thành PDF**, rồi chọn máy in PDF trong hộp in.
+- **PDF:** chọn **In hoặc lưu thành PDF (.pdf)**, rồi chọn máy in PDF trong hộp in.
 
 ## Chưa cài app mà vẫn muốn vào phòng
 

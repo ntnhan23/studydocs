@@ -16,7 +16,7 @@ import { play, slideIn, pop, flash, shake, repaint, roll, num, openBook, openShe
 import logo from '../../packaging/logo/vo.svg'
 import { mountReview, dueCards, allCards, onReview } from './review.js'
 import { inRoom, markdownContent, sendPage, pickRoomFiles, roomDrop, roomPicker } from './share.js'
-import { renderEditor, createPage, renamePage } from './editor.js'
+import { renderEditor, createPage, renamePage, ALL_FONTS } from './editor.js'
 import { readHead, fromMarkdown } from './markdown.js'
 import { roomChat } from './chat.js'
 import { drawMentions } from './comments.js'
@@ -215,6 +215,8 @@ function openSettings () {
   d.innerHTML = `<form method="dialog"><h2>${t('Cài đặt')}</h2>
     <label>${t('Tên của bạn')}<input id="my-name" value="${esc(user.name)}" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${t('Ghi tên bạn vào đây')}"></label>
     <label>${t('Ngôn ngữ')}<select id="lang"><option value="vi" lang="vi">Tiếng Việt</option><option value="en" lang="en">English</option></select></label>
+    <label>${t('Phông chữ mặc định')}<select id="page-font">${ALL_FONTS.map((f) => `<option${f.name === (prefs.font || 'Be Vietnam Pro') ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+    <p class="hint">${t('Chữ đã đặt phông riêng thì giữ nguyên. Chỉ đổi trên máy này.')}</p>
     <div class="switches">${row('theme', t('Chế độ tối'), prefs.theme === 'dark')}${row('motion-switch', t('Hiệu ứng chuyển động'), prefs.motion)}${row('pill-switch', t('Hiện trạng thái Bluetooth ở Tổng quan'), prefs.pill)}</div>
     ${net.mode === 'ws' ? `<div class="switches">${row('relay-switch', t('Cho máy khác nối qua máy này'), prefs.relay)}</div>
     <label>${t('Số máy nối trực tiếp tối đa')}<input type="number" min="1" max="23" id="relay-count" value="${prefs.children}" required></label>
@@ -231,6 +233,7 @@ function openSettings () {
     count.onchange = () => { if (count.checkValidity()) prefs.setRelay(prefs.relay, count.valueAsNumber) }
   }
   $d('#lang').value = prefs.lang
+  $d('#page-font').onchange = (e) => prefs.setFont(e.target.value)
   $d('#my-name').oninput = (e) => saveUser(e.target.value)
   $d('#lang').onchange = (e) => { prefs.setLang(e.target.value); d.close(); d.remove(); route(); openSettings(); $('#lang').focus() }
   for (const key of ['status', 'avatars']) $d('#' + key + '-switch').onchange = (e) => prefs.showOnPage(key, e.target.checked)
