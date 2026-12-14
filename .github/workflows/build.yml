@@ -55,7 +55,10 @@ jobs:
           cp packaging/Info.plist $app/ && cp packaging/icon.icns $app/Resources/
           lipo -create -output $app/MacOS/studydocs core/target/{aarch64,x86_64}-apple-darwin/release/studydocs
           codesign --force --sign - StudyDocs.app
-          ditto -c -k --keepParent StudyDocs.app out/StudyDocs-macos.zip
+          # File .dmg: mở ra rồi kéo StudyDocs sang Applications. hdiutil trên máy build đôi khi báo bận, thử lại vài lần.
+          mkdir dmg && ditto StudyDocs.app dmg/StudyDocs.app && ln -s /Applications dmg/Applications
+          for i in 1 2 3 4 5; do hdiutil create -volname StudyDocs -srcfolder dmg -ov -format UDZO out/StudyDocs-macos.dmg && break || sleep 5; done
+          test -s out/StudyDocs-macos.dmg
       - uses: actions/upload-artifact@v4
         with: { name: '${{ matrix.name }}', path: out/, if-no-files-found: error }
 

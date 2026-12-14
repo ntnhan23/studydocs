@@ -532,8 +532,9 @@ async fn open_adapter(app: &App) -> Res<Adapter> {
 async fn find_rooms(app: &App, secs: u64) -> Res<Vec<Peripheral>> {
     let a = adapter(app).await?;
     let fail = |e| format!("Không quét được Bluetooth: {e}");
-    // Windows nhớ cả máy đã tắt từ lâu; thử nối từng máy ấy thì mỗi vòng tìm mất thêm 8 giây
-    if cfg!(windows) && app.using.lock().unwrap().is_none() { let _ = a.clear_peripherals().await; }
+    // Windows nhớ cả máy đã tắt từ lâu; thử nối từng máy ấy thì mỗi vòng tìm mất thêm 8 giây.
+    // macOS: máy nào đã từng ngắt thì tay nắm cũ hỏng (xem renew), nên mỗi vòng quét lấy lại từ đầu.
+    if cfg!(any(windows, target_os = "macos")) && app.using.lock().unwrap().is_none() { let _ = a.clear_peripherals().await; }
     a.start_scan(ScanFilter { services: vec![SERVICE] }).await.map_err(fail)?;
     sleep(Duration::from_secs(secs)).await;
     let all = a.peripherals().await.map_err(fail);
@@ -547,6 +548,27 @@ async fn find_rooms(app: &App, secs: u64) -> Res<Vec<Peripheral>> {
         }
     }
     Ok(out)
+}
+
+/// macOS: thư viện Bluetooth bỏ một máy khỏi sổ ngay khi kết nối tới nó bị ngắt, kể cả lần dò phòng
+/// trước khi vào. Tay nắm cũ khi đó không nối lại được ("Peripheral no longer available") và dù có
+/// thấy lại máy cũng không còn nhận thông báo. Quét lại để lấy tay nắm mới của đúng máy đó rồi mới nối.
+async fn renew(app: &App, old: &Peripheral) -> Res<Peripheral> {
+    if !cfg!(target_os = "macos") { return Ok(old.clone()) }
+    let a = adapter(app).await?;
+    let _ = a.clear_peripherals().await;
+    a.start_scan(ScanFilter { services: vec![SERVICE] }).await.map_err(|e| format!("Không quét được Bluetooth: {e}"))?;
+    let mut hit = None;
+    for _ in 0..40 {
+        sleep(Duration::from_millis(200)).await;
+        if let Ok(p) = a.peripheral(&old.id()).await {
+            hit = Some(p);
+            break;
+        }
+    }
+    let _ = a.stop_scan().await;
+    crate::log!("Bluetooth: quét lại trước khi nối, {}", if hit.is_some() { "thấy máy" } else { "không thấy máy" });
+    hit.ok_or_else(|| "Chủ phòng không trả lời. Lại gần hơn rồi thử lại.".into())
 }
 
 // TREE vừa một lần đọc ở MTU 23. Chỉ là gợi ý, kiểm lại mã phòng và tổ tiên khi bắt tay.
@@ -685,14 +707,21 @@ async fn client_loop(app: &Arc<App>, first: Option<Spot>, stop: &mut Stop, ready
             let r = match &spot {
                 Spot::Bus(url) => bus_once(app, url, stop, ready).await,
                 Spot::Ble(p) => {
-                    {
+                    let fresh = {
                         let _probe = tokio::select! {
                             lock = app.probing.lock() => lock,
                             _ = stopped(stop) => return Next::Stop,
                         };
                         *app.using.lock().unwrap() = Some(p.id().to_string());
-                    }
-                    let r = ble_once(app, p, stop, ready).await;
+                        tokio::select! {
+                            r = renew(app, p) => r,
+                            _ = stopped(stop) => return Next::Stop,
+                        }
+                    };
+                    let r = match fresh {
+                        Ok(p) => ble_once(app, &p, stop, ready).await,
+                        Err(e) => Err(e),
+                    };
                     *app.using.lock().unwrap() = None;
                     r
                 }

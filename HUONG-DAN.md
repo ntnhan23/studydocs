@@ -36,7 +36,7 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 
 **macOS 11 trở lên, kể cả Mac dùng chip Apple Silicon**
 
-1. Giải nén `StudyDocs-macos.zip`, kéo `StudyDocs.app` vào Applications rồi mở một lần.
+1. Mở `StudyDocs-macos.dmg`, kéo StudyDocs sang Applications rồi mở một lần từ Applications.
 2. Bản này chưa có chữ ký Developer ID được Apple xác minh. Nếu macOS chặn vì chưa xác minh nhà phát triển, chỉ tiếp tục khi tin nguồn tải. Vào **System Settings → Privacy & Security**, tìm StudyDocs, chọn **Open Anyway** và xác nhận bằng mật khẩu hoặc Touch ID nếu được hỏi. Nếu máy báo tệp hỏng hoặc chữ ký không hợp lệ, tải lại từ nguồn tin cậy.
 3. Bật Bluetooth của máy. Lần đầu tạo hoặc vào phòng, chọn **Allow** khi macOS hỏi quyền Bluetooth.
 4. Nếu đã từ chối, vào **System Settings → Privacy & Security → Bluetooth**, bật StudyDocs rồi nhấn **Cmd+Q** và mở lại. Cũng thử mở lại nếu máy đã cấp quyền và bật Bluetooth mà app vẫn báo tắt.
@@ -45,7 +45,7 @@ StudyDocs là app ghi chép chung cho nhóm ngồi cùng phòng. Các máy nối
 
 **macOS 11 or later, including Apple Silicon**
 
-1. Unzip `StudyDocs-macos.zip`, drag `StudyDocs.app` to Applications and open it once.
+1. Open `StudyDocs-macos.dmg`, drag StudyDocs to Applications and open it once from there.
 2. This build lacks a verified Developer ID signature. If macOS cannot verify the developer, proceed only if you trust the download. Find StudyDocs under **System Settings → Privacy & Security**, choose **Open Anyway** and confirm with your password or Touch ID if prompted. If the app is damaged or the signature is invalid, download it again from a trusted source.
 3. Turn on Bluetooth. Choose **Allow** when macOS asks for Bluetooth access the first time you host or join a room.
 4. If you denied access, enable StudyDocs under **System Settings → Privacy & Security → Bluetooth**, quit with **Cmd+Q** and reopen it. Also try reopening if access is granted and Bluetooth is on but the app still reports it as off.
@@ -77,7 +77,7 @@ Bôi đoạn chữ rồi bấm **Bình luận** hoặc **Ctrl+Alt+M**. Ghi chú 
 
 Gõ `@` kèm đầy đủ tên đang dùng trong phòng, ví dụ `@Trần Bình`. Chấm đỏ báo lời nhắc mới. **Nhắc tới bạn** ở thanh bên dẫn đến trang có lời nhắc, còn trong khung bình luận thì lọc theo trang hiện tại. Người trùng tên có thể cùng nhận lời nhắc.
 
-**Phiên bản tương thích.** Các bản 0.3.x (0.3.0 đến 0.3.5) vào chung phòng được. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
+**Phiên bản tương thích.** Các bản 0.3.x (0.3.0 đến 0.3.6) vào chung phòng được. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
 ### Khoá trang chỉ xem
 
 Chủ phòng hoặc người tạo trang bấm **Khoá: chỉ xem** trên thanh trên. Máy đặt khoá vẫn sửa được. Các máy khác nhận khoá sẽ thấy dải báo và vẫn cuộn, chọn chữ, sao chép và xem con trỏ của nhau được. Khoá lưu cùng trang, kể cả khi mở lại hoặc vào sau. Chủ phòng hoặc người tạo bấm **Mở khoá** để cả nhóm sửa tiếp.

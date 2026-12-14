@@ -27,14 +27,14 @@ StudyDocs là app ghi chép chung cho một nhóm ngồi cùng phòng. Một má
 
 | Máy | File trên trang tải |
 |---|---|
-| macOS (chip M và Intel) | `StudyDocs-macos.zip` |
+| macOS (chip M và Intel) | `StudyDocs-macos.dmg` |
 | Windows 10/11 | `studydocs.exe` |
 | Linux | `studydocs-linux-x64.tar.gz` |
 
-Trang tải không cần đăng nhập. **Cả phòng nên dùng cùng bản 0.3.5.** Các bản 0.3.x vào chung phòng được, bản 0.2.0 thì không.
+Trang tải không cần đăng nhập. **Cả phòng nên dùng cùng bản 0.3.6.** Các bản 0.3.x vào chung phòng được, bản 0.2.0 thì không.
 
 **macOS**
-1. Giải nén `StudyDocs-macos.zip`, kéo **StudyDocs.app** vào thư mục Applications.
+1. Mở `StudyDocs-macos.dmg`, kéo **StudyDocs** sang thư mục **Applications** ngay trong cửa sổ vừa hiện, rồi mở StudyDocs từ Applications.
 2. Mở app. Lần đầu macOS sẽ chặn vì app chưa có chữ ký của Apple. Vào **System Settings → Privacy & Security**, kéo xuống dưới, bấm **Open Anyway** (Vẫn mở). Chỉ làm vậy khi bạn tải app từ trang tải ở trên.
 3. App hỏi quyền dùng Bluetooth thì bấm **Allow**. Nếu lỡ từ chối, vào **Privacy & Security → Bluetooth**, bật StudyDocs, nhấn **Cmd+Q** rồi mở lại app.
 
@@ -175,7 +175,7 @@ Khách bấm **Phòng học → Đo tốc độ**. App gửi thử 200 KB tới 
 | Gặp lỗi | Thử cách này |
 |---|---|
 | Bấm **Vào phòng** không thấy phòng nào | Kiểm tra chủ phòng đã bấm **Tạo phòng** chưa. Ngồi gần nhau hơn rồi quét lại. |
-| Tên phòng có chữ **(Khác phiên bản)** | Cả nhóm tải cùng bản 0.3.5 ở trang tải. |
+| Tên phòng có chữ **(Khác phiên bản)** | Cả nhóm tải cùng bản 0.3.6 ở trang tải. |
 | Mac không thấy ai, hoặc không tạo được phòng | Vào **System Settings → Privacy & Security → Bluetooth**, bật StudyDocs, **Cmd+Q** rồi mở lại. |
 | Windows báo không dùng được Bluetooth | Bật Bluetooth, tắt chế độ máy bay. Nếu cửa sổ app không mở, cài Edge. |
 | "Phòng đã đầy" | Phòng đã đủ số người đặt khi tạo. Nhờ một người rời phòng, hoặc chủ phòng tạo lại phòng với số người lớn hơn. |
@@ -359,11 +359,11 @@ StudyDocs là phần mềm tự do theo giấy phép [GNU GPL phiên bản 3](LI
 
 Shared study notes for a group sitting in the same room. One computer creates a room, nearby computers join, and everyone writes, draws and comments on the same pages. The computers talk over Bluetooth LE: no Wi-Fi, internet, account or server.
 
-**[Download StudyDocs](https://github.com/ntnhan23/studydocs/releases/latest)** for macOS (Apple silicon and Intel), Windows and Linux. No sign-in needed. **Everyone in a room should use 0.3.5.** All 0.3.x versions can share a room; 0.2.0 cannot.
+**[Download StudyDocs](https://github.com/ntnhan23/studydocs/releases/latest)** for macOS (Apple silicon and Intel), Windows and Linux. No sign-in needed. **Everyone in a room should use 0.3.6.** All 0.3.x versions can share a room; 0.2.0 cannot.
 
 ### Install and open
 
-- **macOS:** unzip, move StudyDocs.app to Applications and open it. The first time, allow it under **System Settings → Privacy & Security → Open Anyway**, then press **Allow** when asked for Bluetooth.
+- **macOS:** open `StudyDocs-macos.dmg`, drag StudyDocs to Applications and open it from there. The first time, allow it under **System Settings → Privacy & Security → Open Anyway**, then press **Allow** when asked for Bluetooth.
 - **Windows:** turn Bluetooth on and run `studydocs.exe` (SmartScreen: **More info → Run anyway**).
 - **Linux:** you need BlueZ and WebKitGTK 4.1; unzip and run `./studydocs`.
 - **No app?** Open `StudyDocs.html` in Chrome or Edge and press **Join room**. It can join but not create a room.
