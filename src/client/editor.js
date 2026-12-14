@@ -80,6 +80,23 @@ export function publishPage (id, ydoc) {
   p.once('sync', () => setTimeout(done, 1500))
 }
 
+/// Đổi tên một trang mà không mở nó. Chờ đồng bộ xong mới ghi tên, để tên mới chắc chắn đè lên tên cũ.
+export function renamePage (id, title) {
+  return new Promise((resolve, reject) => {
+    const ydoc = new Y.Doc(); const p = net.provider(id, ydoc)
+    const stop = () => { p.destroy(); ydoc.destroy(); lib.load() }
+    const late = setTimeout(() => { stop(); reject(new Error(t('Chưa đổi được tên trang. Thử lại sau.'))) }, 10000)
+    p.once('sync', () => {
+      clearTimeout(late)
+      const meta = ydoc.getMap('meta')
+      if (isViewer(meta)) { stop(); return reject(new Error(t('Trang đang bị khoá nên chưa đổi tên được.'))) }
+      meta.set('title', title)
+      const done = () => { if (net.busy()) return setTimeout(done, 1000); stop(); resolve() } // chờ gửi xong
+      setTimeout(done, 1500)
+    })
+  })
+}
+
 export function renderEditor (docId, view, sendPage) {
   const ydoc = new Y.Doc()
   const meta = ydoc.getMap('meta')
@@ -519,6 +536,7 @@ export function renderEditor (docId, view, sendPage) {
   $('[data-menu=file]').onclick = (e) => menu(e.currentTarget, [
     ...(privatePage() ? [[t('Đưa vào phòng'), () => sendPage(docId, provider.synced ? ydoc : null)]] : []),
     ...(isBoard ? boardMenu() : pageMenu()),
+    ...(titleEl.readOnly ? [] : [[t('Đổi tên trang'), () => { titleEl.focus(); titleEl.select() }]]),
     ...(editor.isEditable ? [[t('Môn học và thẻ'), () => askLabels(labels())]] : []),
     [meta.get('pin') ? t('Bỏ ghim') : t('Ghim'), () => setMeta(docId, { pin: !meta.get('pin') })],
     ...(net.hasHistory() ? [[t('Lịch sử phiên bản'), () => openHistory({ docId, editor, ydoc })]] : []),

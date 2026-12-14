@@ -92,7 +92,17 @@ export const lib = {
     subjects.set(name, CHALKS.map((c, i) => [used.filter((x) => x === c).length, i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0][2])
     return name
   },
-  drop (name) { subjects.delete(name) }
+  drop (name) { subjects.delete(name) },
+  /// Đổi tên môn: giữ màu vở, chuyển mọi trang của môn sang tên mới. Trùng tên môn đã có thì gộp vào môn đó.
+  async rename (old, name) {
+    name = name.trim().replace(/\s+/g, ' ').normalize('NFC').slice(0, 60)
+    if (!name || name === old) return old
+    if (!subjects.has(name)) subjects.set(name, this.chalk(old).slice(2))
+    for (const d of this.docs.filter((d) => (d.subject || '') === old)) await net.setMeta(d.id, { subject: name })
+    subjects.delete(old)
+    await this.load()
+    return name
+  }
 }
 
 export const setMeta = (id, patch) => net.setMeta(id, patch).then(() => lib.load(), (e) => notice(t('Chưa lưu được'), t(e.message)))

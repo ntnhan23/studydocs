@@ -213,7 +213,7 @@ Bấm **biểu tượng bánh răng** cạnh tên bạn ở góc dưới bên tr
 
 ### Trang tổng quan và môn học
 
-Trang **Tổng quan** có các cuốn vở theo môn, trang đang viết dở và thẻ cần ôn hôm nay. Bấm **+ Thêm môn** để tạo môn, **Đổi màu vở** để tô màu môn. Gắn thẻ cho trang bằng nút **+ Môn, thẻ**, ghim trang hay dùng bằng biểu tượng ghim.
+Trang **Tổng quan** có các cuốn vở theo môn, trang đang viết dở và thẻ cần ôn hôm nay. Bấm **+ Thêm môn** để tạo môn; trong trang của môn có **Đổi tên môn** (các trang đi theo tên mới) và **Đổi màu vở**. Muốn đổi tên một trang thì bấm biểu tượng cây bút ở dòng của trang đó, hoặc sửa thẳng ô tên khi đang mở trang. Gắn thẻ cho trang bằng nút **+ Môn, thẻ**, ghim trang hay dùng bằng biểu tượng ghim.
 
 ![Trang Tổng quan: 4 môn Hoá học, Lịch sử, Toán, Vật lý; danh sách Viết tiếp; thẻ Ôn tập hôm nay](docs/anh/thu-vien.png)
 

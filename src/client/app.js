@@ -16,7 +16,7 @@ import { play, slideIn, pop, flash, shake, repaint, roll, num, openBook, openShe
 import logo from '../../packaging/logo/vo.svg'
 import { mountReview, dueCards, allCards, onReview } from './review.js'
 import { inRoom, markdownContent, sendPage, pickRoomFiles, roomDrop, roomPicker } from './share.js'
-import { renderEditor, createPage } from './editor.js'
+import { renderEditor, createPage, renamePage } from './editor.js'
 import { readHead, fromMarkdown } from './markdown.js'
 import { roomChat } from './chat.js'
 import { drawMentions } from './comments.js'
@@ -196,6 +196,14 @@ function drawPill () {
   const s = $('#set-room'); if (s) { s.className = 'pill ' + st.cls; s.innerHTML = `<i></i><span>Bluetooth: ${esc(st.short)}</span>` }
   if (d) { d.hidden = prefs.pill; d.className = 'room-dot ' + st.cls; d.title = st.text; d.setAttribute('aria-label', st.text) }
 }
+async function renameSubject (subject) {
+  const r = await dialog({ title: t('Đổi tên môn'), fields: [{ name: 'subject', label: t('Tên môn'), value: subject }], ok: t('Lưu') })
+  if (!r || !r.subject.trim()) return
+  try {
+    const name = await lib.rename(subject, r.subject)
+    if (name !== subject) location.hash = subjectLink(name)
+  } catch (e) { lib.load(); notice(t('Chưa lưu được'), t(e.message)) }
+}
 async function addSubject () { const s = await askSubject(); if (s) location.hash = subjectLink(s) }
 
 // ---------- Cài đặt ----------
@@ -249,11 +257,17 @@ function docRow (d, live) {
   const sub = [d.subject ? esc(d.subject) : t('Chưa xếp môn'), ...(d.tags || []).map((x) => '#' + esc(x)), who ? `<em>${esc(t('{name} đang mở', { name: who.join(', ') }))}</em>` : d.local ? t('Chỉ có trên máy này') : ''].filter(Boolean)
   if (d.origin) sub.unshift(`<em class="origin">${originLabel(d.origin)}</em>`)
   return `<li class="doc"><i class="sheet ${lib.chalk(d.subject)}">${icon(d.kind === 'board' ? 'board' : 'doc', 18)}</i><a href="#/d/${id}"><b>${title}</b><small>${sub.map((x) => `<span>${x}</span>`).join('')}</small></a><time>${ago(d.updatedAt)}</time>
-    <span class="doc-tools">${b('pin', 'pin', d.pin ? t('Bỏ ghim') : t('Ghim'), !!d.pin)}${b('label', 'label', t('Môn học và thẻ'))}${b('del', 'trash', t('Xoá'))}</span></li>`
+    <span class="doc-tools">${b('pin', 'pin', d.pin ? t('Bỏ ghim') : t('Ghim'), !!d.pin)}${b('rename', 'pen', t('Đổi tên trang'))}${b('label', 'label', t('Môn học và thẻ'))}${b('del', 'trash', t('Xoá'))}</span></li>`
 }
 async function docClick (e) {
-  const b = e.target.closest('[data-pin], [data-label], [data-del]'); if (!b) return
-  const d = lib.docs.find((x) => x.id === (b.dataset.pin || b.dataset.label || b.dataset.del)); if (!d) return
+  const b = e.target.closest('[data-pin], [data-rename], [data-label], [data-del]'); if (!b) return
+  const d = lib.docs.find((x) => x.id === (b.dataset.pin || b.dataset.rename || b.dataset.label || b.dataset.del)); if (!d) return
+  if (b.dataset.rename) {
+    const r = await dialog({ title: t('Đổi tên trang'), fields: [{ name: 'title', label: t('Tên trang'), value: d.title || '' }], ok: t('Lưu') })
+    const title = r?.title.trim().replace(/\s+/g, ' ').slice(0, 200)
+    if (!title || title === d.title) return
+    return renamePage(d.id, title).catch((err) => notice(t('Chưa lưu được'), err.message))
+  }
   if (b.dataset.pin) {
     await setMeta(d.id, { pin: !d.pin })
     const now = view().querySelector(`[data-pin="${CSS.escape(d.id)}"]`)
@@ -394,7 +408,7 @@ function renderList (subject) { // null = tất cả
     const rows = shown.map((d) => docRow(d, live)).join('')
     const count = `<p>${t('{n} trang', { n: num(mine.length) })}</p>${!all && !mine.length ? `<p id="no-export">${t('Chưa có trang nào để xuất.')}</p>` : ''}`
     const pdf = all ? '' : `<button class="btn" id="export-subject"${mine.length ? '' : ' disabled aria-describedby="no-export"'}>${t('Xuất cả môn ra PDF')}</button>`
-    const tools = `<div class="cover-tools">${pdf}${subject ? `<button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${inRoom() ? t('Đưa tệp vào phòng') : t('Nhập file .md')}</button>${newButton()}</div>`
+    const tools = `<div class="cover-tools">${pdf}${subject ? `<button class="btn" id="rename-subject">${t('Đổi tên môn')}</button><button class="btn" id="recolor">${t('Đổi màu vở')}</button>${mine.length ? '' : `<button class="btn" id="drop-subject">${t('Giữ để bỏ môn này')}</button>`}` : ''}<button class="btn" id="import"${offline() ? ' disabled' : ''}>${inRoom() ? t('Đưa tệp vào phòng') : t('Nhập file .md')}</button>${newButton()}</div>`
     return {
       '#banner': all ? `<div class="plain"><div><h1>${esc(name)}</h1>${count}</div>${tools}</div>` : `<div class="cover ${lib.chalk(subject)}"><div class="plate"><h1>${esc(name)}</h1>${count}</div>${tools}</div>`,
       '#filter': [...origins.values()].map((o) => `<button class="tag" data-origin="${esc(o.room)}" aria-pressed="${o.room === room}">${originLabel(o)}</button>`).join('') +
@@ -441,6 +455,7 @@ function renderList (subject) { // null = tất cả
       const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = '.md,.markdown,.txt'
       i.onchange = () => i.files.length && importPages(i.files, subject || ''); i.click()
     }
+    if (b.id === 'rename-subject') return renameSubject(subject)
     if (b.id === 'recolor') {
       popover(b, `<div class="swatches chalks">${CHALKS.map((c, i) => `<button class="sw c-${c}" data-c="${c}" aria-label="${t('Màu {n}', { n: i + 1 })}" aria-pressed="${'c-' + c === lib.chalk(subject)}"></button>`).join('')}</div>`,
         (el) => el.querySelectorAll('[data-c]').forEach((x) => { x.onclick = () => { closePopover(); lib.setChalk(subject, x.dataset.c); flash($('.cover')) } }))
