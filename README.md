@@ -31,7 +31,7 @@ StudyDocs là app ghi chép chung cho một nhóm ngồi cùng phòng. Một má
 | Windows 10/11 | `studydocs.exe` |
 | Linux | `studydocs-linux-x64.tar.gz` |
 
-Trang tải không cần đăng nhập. **Cả phòng nên dùng cùng bản 0.3.4.** Các bản 0.3.x vào chung phòng được, bản 0.2.0 thì không.
+Trang tải không cần đăng nhập. **Cả phòng nên dùng cùng bản 0.3.5.** Các bản 0.3.x vào chung phòng được, bản 0.2.0 thì không.
 
 **macOS**
 1. Giải nén `StudyDocs-macos.zip`, kéo **StudyDocs.app** vào thư mục Applications.
@@ -175,7 +175,7 @@ Khách bấm **Phòng học → Đo tốc độ**. App gửi thử 200 KB tới 
 | Gặp lỗi | Thử cách này |
 |---|---|
 | Bấm **Vào phòng** không thấy phòng nào | Kiểm tra chủ phòng đã bấm **Tạo phòng** chưa. Ngồi gần nhau hơn rồi quét lại. |
-| Tên phòng có chữ **(Khác phiên bản)** | Cả nhóm tải cùng bản 0.3.4 ở trang tải. |
+| Tên phòng có chữ **(Khác phiên bản)** | Cả nhóm tải cùng bản 0.3.5 ở trang tải. |
 | Mac không thấy ai, hoặc không tạo được phòng | Vào **System Settings → Privacy & Security → Bluetooth**, bật StudyDocs, **Cmd+Q** rồi mở lại. |
 | Windows báo không dùng được Bluetooth | Bật Bluetooth, tắt chế độ máy bay. Nếu cửa sổ app không mở, cài Edge. |
 | "Phòng đã đầy" | Phòng đã đủ số người đặt khi tạo. Nhờ một người rời phòng, hoặc chủ phòng tạo lại phòng với số người lớn hơn. |
@@ -225,11 +225,13 @@ Có định dạng chữ, tiêu đề kèm mục lục tự động, danh sách,
 
 Gõ `/` ở đầu dòng để chèn nhanh: khối Định nghĩa, Định lý, Ví dụ, Lưu ý, thẻ hỏi đáp, bình chọn, liên kết tới trang, bảng vẽ, tệp PDF, công thức, khối code, mẫu trang… Gõ tiếp vài chữ không dấu để lọc.
 
+Từ bản 0.3.5 có thêm: **khối thu gọn** (bấm mũi tên để mở, hợp để giấu lời giải, mỗi người tự mở trên máy mình), **câu trắc nghiệm** (gõ câu hỏi và các lựa chọn, bấm chữ cái của đáp án đúng; người làm bài chọn xong mới thấy đáp án), **hai cột**, **mục lục** tự gom các tiêu đề trong trang, và **ngắt trang** cho lúc in hoặc xuất PDF. Máy còn dùng bản 0.3 cũ hơn vẫn đọc được các khối này nhưng chỉ thấy chúng như khối Lưu ý.
+
 ![Menu "/" mở trong trang, liệt kê các khối có thể chèn](docs/anh/menu-lenh.png)
 
 ### Công thức và khối code
 
-Gõ `$...$` cho công thức trong dòng, `$$...$$` cho công thức riêng một khối, bấm vào công thức để sửa. Khối code có tô màu theo ngôn ngữ.
+Gõ `$...$` cho công thức trong dòng, `$$...$$` cho công thức riêng một khối, bấm vào công thức để sửa. Khối code có tô màu theo ngôn ngữ, **Tab** và **Shift+Tab** để thụt lề, xuống dòng giữ nguyên mức thụt, và nút **Sao chép** ở góc trái.
 
 ### Liên kết giữa các trang
 
@@ -357,7 +359,7 @@ StudyDocs là phần mềm tự do theo giấy phép [GNU GPL phiên bản 3](LI
 
 Shared study notes for a group sitting in the same room. One computer creates a room, nearby computers join, and everyone writes, draws and comments on the same pages. The computers talk over Bluetooth LE: no Wi-Fi, internet, account or server.
 
-**[Download StudyDocs](https://github.com/ntnhan23/studydocs/releases/latest)** for macOS (Apple silicon and Intel), Windows and Linux. No sign-in needed. **Everyone in a room should use 0.3.4.** All 0.3.x versions can share a room; 0.2.0 cannot.
+**[Download StudyDocs](https://github.com/ntnhan23/studydocs/releases/latest)** for macOS (Apple silicon and Intel), Windows and Linux. No sign-in needed. **Everyone in a room should use 0.3.5.** All 0.3.x versions can share a room; 0.2.0 cannot.
 
 ### Install and open
 
@@ -384,7 +386,7 @@ Click the gear next to your name at the bottom left: your name, language (Vietna
 ### Features
 
 - **In the room:** typing together with live cursors and offline merging · margin comments with threads and `@mentions` (Ctrl+Alt+M) · view-only page lock for the host or the page's creator · quick polls, optionally anonymous · color by author · room map · speed test.
-- **Writing:** headings with an outline, lists, checklists, tables, 13 fonts with full Vietnamese support · `/` menu · Definition, Theorem, Example and Note blocks · LaTeX formulas · code blocks · `[[page links]]` with backlinks · page templates (Cornell, revision outline, meeting notes, worked problems).
+- **Writing:** headings with an outline, lists, checklists, tables, 13 fonts with full Vietnamese support · `/` menu · Definition, Theorem, Example and Note blocks · collapsible blocks, multiple-choice questions, two columns, table of contents, page breaks · LaTeX formulas · code blocks with Tab indentation and a copy button · `[[page links]]` with backlinks · page templates (Cornell, revision outline, meeting notes, worked problems).
 - **Finding things:** Ctrl+K search across all pages and attached PDFs, ignoring Vietnamese accents · Ctrl+F find and replace · subjects, tags and pins.
 - **Studying:** Q&A flashcards inside notes with a spaced Review screen (1, 3, 7, 14, 30, 60 days).
 - **Whiteboard:** full-page board or a drawing block inside a page · shapes, arrows and text with a properties panel on the right (stroke color, fill color, fill style) · connection dots that keep arrows attached to shapes · pen tray with ballpoint, fountain pen, pencil, felt pen, highlighter and a laser pointer the whole room sees · stroke and partial erasers · PNG/SVG export.

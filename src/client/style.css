@@ -407,6 +407,42 @@ input.doc-title:focus { outline: 0; box-shadow: none; }
 /* Khối code */
 .code { position: relative; margin: 0 0 8pt; } .code select { position: absolute; top: 7px; right: 8px; z-index: 1; border: 1.5px solid var(--rule); border-radius: 7px 5px 8px 5px; background: var(--surface); font: 500 12.5px/1 var(--font); color: var(--text-soft); padding: 3px 4px; }
 .prose .code pre { margin: 0; padding-top: 34px; tab-size: 4; }
+.code .code-copy { position: absolute; top: 7px; left: 8px; z-index: 1; border: 1.5px solid var(--rule); border-radius: 5px 7px 5px 8px; background: var(--surface); font: 500 12.5px/1 var(--font); color: var(--text-soft); padding: 4px 8px; }
+.code .code-copy:hover { color: var(--ink); border-color: var(--ink); }
+/* Khối thêm (extras.js): thu gọn, mục lục, trắc nghiệm, hai cột, ngắt trang. Đều là callout nên chỉ chỉnh lại theo data-kind */
+.prose :is([data-kind=fold], [data-kind=cols], [data-kind=col])::before { display: none; }
+.prose [data-type=callout].ProseMirror-selectednode { outline: 2px solid var(--marker); outline-offset: 3px; }
+.prose [data-kind=fold] { margin: 0 0 8pt; padding: 8px 12px 2px 40px; border: 1.5px solid var(--rule); background: var(--surface); }
+.prose [data-kind=fold]:not(.live) { padding-left: 14px; } .prose [data-kind=fold]:not(.live) > :first-child, .fold-in > :first-child { font-weight: 700; }
+.fold-toggle { position: absolute; left: 7px; top: 6px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; background: none; border-radius: var(--r); color: var(--ink); transform: rotate(-90deg); transition: transform .15s; }
+.fold-toggle:hover { background: var(--marker); color: var(--on-marker); } .open > .fold-toggle { transform: none; }
+@media screen { .live[data-kind=fold]:not(.open) > .fold-in > :not(:first-child) { display: none !important; } }
+:is(.fold-in, .quiz-in) > p:first-child:has(> br.ProseMirror-trailingBreak:only-child)::before { content: var(--hint); color: var(--text-soft); font-weight: 400; float: left; height: 0; pointer-events: none; }
+.prose [data-kind=toc] { --c: var(--surface); } .prose [data-kind=toc]:not(.live), .prose [data-kind=break]:not(.live) > * { display: none; }
+.toc-list { display: grid; justify-items: start; } .toc-empty { margin: 0; color: var(--text-soft); }
+.toc-item { border: 0; background: none; padding: 3px 8px; border-radius: var(--r); color: var(--ink); font: inherit; text-align: left; overflow-wrap: anywhere; } .toc-item:hover { background: var(--marker); color: var(--on-marker); }
+.toc-item.l1 { font-weight: 700; } .toc-item.l2 { margin-left: 18px; } .toc-item.l3 { margin-left: 36px; color: var(--text-soft); }
+.prose [data-kind=break] { height: 0; margin: 20pt 0 16pt; padding: 0; border: 0; border-top: 2px dashed var(--rule); border-radius: 0; background: none; }
+.prose [data-kind=break]::before { top: -13px; left: 50%; transform: translateX(-50%); font-size: 16px; color: var(--text-soft); border: 1.5px solid var(--rule); }
+.prose [data-kind=cols] { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; margin: 0 0 8pt; padding: 0; border: 0; background: none; }
+.prose [data-kind=col] { min-width: 0; margin: 0; padding: 8px 10px 2px; border: 1.5px dashed var(--rule); background: none; }
+@media (max-width: 640px) { .prose [data-kind=cols] { grid-auto-flow: row; } }
+.prose [data-kind^=quiz] { --c: #fbe4ec; } [data-theme="dark"] .prose [data-kind^=quiz] { --c: #55203a; }
+.prose [data-kind^=quiz] > ol:last-child, .quiz-in > ol:last-child { list-style: upper-alpha; padding-left: 34px; }
+.prose [data-kind^=quiz] > ol:last-child > li, .quiz-in > ol:last-child > li { margin: 5px 0; padding: 4px 10px; border: 1.5px solid transparent; border-radius: var(--r); background: var(--surface); }
+.prose [data-kind^=quiz] ol:last-child > li::marker { font-weight: 700; color: var(--ink); }
+:is([data-right="0"] > .quiz-in > ol:last-child > li:nth-child(1), [data-right="1"] > .quiz-in > ol:last-child > li:nth-child(2), [data-right="2"] > .quiz-in > ol:last-child > li:nth-child(3), [data-right="3"] > .quiz-in > ol:last-child > li:nth-child(4), [data-right="4"] > .quiz-in > ol:last-child > li:nth-child(5), [data-right="5"] > .quiz-in > ol:last-child > li:nth-child(6)) { border-color: var(--code-str); background: color-mix(in srgb, var(--code-str) 18%, var(--surface)); }
+:is([data-picked="0"]:not([data-right="0"]) > .quiz-in > ol:last-child > li:nth-child(1), [data-picked="1"]:not([data-right="1"]) > .quiz-in > ol:last-child > li:nth-child(2), [data-picked="2"]:not([data-right="2"]) > .quiz-in > ol:last-child > li:nth-child(3), [data-picked="3"]:not([data-right="3"]) > .quiz-in > ol:last-child > li:nth-child(4), [data-picked="4"]:not([data-right="4"]) > .quiz-in > ol:last-child > li:nth-child(5), [data-picked="5"]:not([data-right="5"]) > .quiz-in > ol:last-child > li:nth-child(6)) { border-color: var(--red); background: color-mix(in srgb, var(--red) 14%, var(--surface)); }
+.quiz-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 6px; font-size: 14px; }
+.quiz-pick { min-width: 32px; height: 30px; border: 2px solid var(--ink); border-radius: 8px 6px 9px 6px; background: var(--surface); color: var(--ink); font-weight: 700; }
+.quiz-pick:hover, .quiz-pick[aria-pressed=true] { background: var(--marker); color: var(--on-marker); }
+.quiz-ok { color: var(--code-str); font-weight: 700; } .quiz-no { color: var(--red); font-weight: 700; } .quiz-bar .quiz-edit { margin-left: auto; font-weight: 500; color: var(--text-soft); }
+@media print {
+  .fold-toggle, .quiz-bar, .code-copy { display: none !important; }
+  .prose [data-kind=fold].live { padding-left: 14px; }
+  .prose [data-kind=break] { break-after: page; margin: 0; border: 0; visibility: hidden; }
+  .prose [data-kind=col] { border: 0; padding: 0; }
+}
 .hljs-comment, .hljs-quote, .hljs-meta { color: var(--text-soft); font-style: italic; } .hljs-keyword, .hljs-built_in, .hljs-type, .hljs-selector-tag, .hljs-name, .hljs-tag { color: var(--ink); font-weight: 700; }
 .hljs-string, .hljs-regexp, .hljs-addition { color: var(--code-str); } .hljs-number, .hljs-literal, .hljs-symbol, .hljs-attr, .hljs-attribute { color: var(--code-num); } .hljs-title, .hljs-section { color: var(--text); font-weight: 700; }
 

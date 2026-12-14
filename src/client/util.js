@@ -51,6 +51,14 @@ export function dialog ({ title, text = '', fields = [], ok = t('Xong'), cancel 
   })
 }
 export const notice = (title, text) => dialog({ title, text, cancel: '' })
+/// Chép chữ vào bộ nhớ tạm; trả về false nếu máy không cho
+export async function copyText (text) {
+  try { await navigator.clipboard.writeText(text); return true } catch {
+    const box = document.createElement('textarea'); box.value = text; box.style.cssText = 'position:fixed;opacity:0'
+    document.body.append(box); box.select()
+    try { return document.execCommand('copy') } catch { return false } finally { box.remove() }
+  }
+}
 
 export function printDocument () {
   if (window.ipc) window.ipc.postMessage('print'); else window.print()

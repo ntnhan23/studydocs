@@ -21,23 +21,25 @@ import delphi from 'highlight.js/lib/languages/delphi'
 import rust from 'highlight.js/lib/languages/rust'
 import { prefs, t } from './prefs.js'
 import { lib } from './lib.js'
-import { esc, randomId } from './util.js'
+import { esc, randomId, copyText } from './util.js'
 import { mathToHTML, mathText } from './math.js'
 import { smallNote } from './images.js'
 import { pickFiles, fileLine } from './pdf.js'
 import { pollView, createPoll } from './poll.js'
+import { extraOf, extraLabel, extraView, ExtraBlocks } from './extras.js'
 
 // ---------- Khối ghi nhớ ----------
 export const CALLOUTS = { def: () => t('Định nghĩa'), thm: () => t('Định lý'), ex: () => t('Ví dụ'), note: () => t('Lưu ý') }
-const kindOf = (k) => CALLOUTS[k] ? k : 'note'
+const kindOf = (k) => CALLOUTS[k] || extraOf(k) ? k : 'note'
+const labelOf = (k) => extraOf(k) ? extraLabel(k) : CALLOUTS[kindOf(k)]()
 const Callout = Node.create({
   name: 'callout', group: 'block', content: 'block+', defining: true,
   addProseMirrorPlugins () {
-    return [new Plugin({ props: { nodeViews: { callout: (node) => pollView(this.editor, node) } } })]
+    return [new Plugin({ props: { nodeViews: { callout: (node, view, getPos) => pollView(this.editor, node) || extraView(this.editor, node, getPos) } } })]
   },
   addAttributes () { return { kind: { default: 'note', parseHTML: (el) => kindOf(el.dataset.kind), renderHTML: (a) => ({ 'data-kind': kindOf(a.kind) }) } } },
   parseHTML () { return [{ tag: 'div[data-type=callout]' }] },
-  renderHTML ({ node, HTMLAttributes }) { return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'callout', 'data-label': CALLOUTS[kindOf(node.attrs.kind)]() }), 0] },
+  renderHTML ({ node, HTMLAttributes }) { return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'callout' }, labelOf(node.attrs.kind) ? { 'data-label': labelOf(node.attrs.kind) } : {}), 0] },
   addCommands () {
     return {
       // đang ở trong khối: đổi loại; bấm lại đúng loại thì bỏ khối
@@ -173,20 +175,24 @@ const Code = CodeBlockLowlight.extend({
       const dom = document.createElement('div'); dom.className = 'code'
       const pick = document.createElement('select'); pick.contentEditable = 'false'; pick.setAttribute('aria-label', t('Ngôn ngữ lập trình'))
       pick.innerHTML = LANGS.map(([v, n]) => `<option value="${v}">${esc(typeof n === 'string' ? n : n())}</option>`).join('')
-      const pre = document.createElement('pre'); const code = document.createElement('code'); pre.append(code); dom.append(pick, pre)
+      const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'code-copy'; copy.contentEditable = 'false'; copy.textContent = t('Sao chép')
+      let back = 0
+      copy.onmousedown = (e) => e.preventDefault()
+      copy.onclick = async () => { const ok = await copyText(node.textContent); copy.textContent = ok ? t('Đã chép') : t('Không chép được'); clearTimeout(back); back = setTimeout(() => { copy.textContent = t('Sao chép') }, 1500) }
+      const pre = document.createElement('pre'); const code = document.createElement('code'); pre.append(code); dom.append(copy, pick, pre)
       const sync = (n) => { pick.value = n.attrs.language || ''; if (pick.selectedIndex < 0) pick.value = '' }
       pick.onchange = () => { const pos = getPos(); if (pos != null) editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'language', pick.value || null)); editor.commands.focus() }
       sync(node)
-      return { dom, contentDOM: code, update: (n) => { if (n.type !== node.type) return false; node = n; sync(n); return true }, stopEvent: (e) => e.target === pick, ignoreMutation: (m) => m.type !== 'selection' && !code.contains(m.target) }
+      return { dom, contentDOM: code, update: (n) => { if (n.type !== node.type) return false; node = n; sync(n); return true }, stopEvent: (e) => e.target === pick || e.target === copy, ignoreMutation: (m) => m.type !== 'selection' && !code.contains(m.target), destroy: () => clearTimeout(back) }
     }
   }
 }).configure({ lowlight, enableTabIndentation: true, tabSize: TAB })
 
-export const studyBlocks = () => [Callout, PageLink, CardQ, CardA, Flashcard, Code]
+export const studyBlocks = () => [Callout, PageLink, CardQ, CardA, Flashcard, Code, ExtraBlocks]
 
 // ---------- Xuất ra ngoài ----------
-const labelled = (label) => ({ node }) => label(node) + ': ' + getText(node, TEXT)
-const TEXT = { blockSeparator: '\n\n', textSerializers: { ...mathText, callout: labelled((n) => CALLOUTS[kindOf(n.attrs.kind)]()), cardQ: labelled(() => t('Hỏi')), cardA: labelled(() => t('Đáp')), file: ({ node }) => fileLine(node.attrs) } }
+const labelled = (label) => ({ node }) => { const l = label(node); return (l ? l + ': ' : '') + getText(node, TEXT) }
+const TEXT = { blockSeparator: '\n\n', textSerializers: { ...mathText, callout: labelled((n) => labelOf(n.attrs.kind)), cardQ: labelled(() => t('Hỏi')), cardA: labelled(() => t('Đáp')), file: ({ node }) => fileLine(node.attrs) } }
 export const toText = (editor) => editor.getText(TEXT)
 /// HTML đọc được ở nơi khác: nhãn khối thành chữ thật, liên kết trang chỉ còn tên trang
 export function toHTML (editor, boards = {}, photos = new Map()) {
@@ -257,6 +263,11 @@ export function insertables (actions) {
     { name: t('Bảng vẽ'), note: t('vẽ tay, sơ đồ'), key: 'bang ve draw sketch whiteboard so do hinh', run: c((x) => x.insertBoard()), main: true },
     { name: t('Tệp PDF'), note: t('hoặc tệp khác'), key: 'tep pdf file dinh kem attach usb tai lieu sach', run: (editor, range) => { c((ch) => ch)(editor, range); pickFiles(editor) }, main: true },
     { name: t('Khối code'), key: 'code ma nguon', run: c((x) => x.toggleCodeBlock()), main: true },
+    { name: t('Khối thu gọn'), note: t('giấu lời giải'), key: 'thu gon an hien toggle fold collapse loi giai', run: c((x) => x.insertExtra('fold')), main: true },
+    { name: t('Câu trắc nghiệm'), note: 'A, B, C, D', key: 'trac nghiem quiz cau hoi abcd', run: c((x) => x.insertExtra('quiz')), main: true },
+    { name: t('Hai cột'), key: 'hai cot 2 cot columns so sanh', run: c((x) => x.insertExtra('cols')), main: true },
+    { name: t('Mục lục'), key: 'muc luc toc table of contents', run: c((x) => x.insertExtra('toc')) },
+    { name: t('Ngắt trang'), note: t('khi in'), key: 'ngat trang page break in pdf', run: c((x) => x.insertExtra('break')) },
     { name: t('Công thức'), note: '$…$', key: 'cong thuc latex toan math formula', run: after(() => actions.math()) },
     { name: t('Ảnh'), key: 'anh hinh image picture', run: after(() => actions.image()) },
     { name: t('Bảng'), key: 'bang table', run: c((x) => x.insertTable({ rows: 3, cols: 3, withHeaderRow: true })) },

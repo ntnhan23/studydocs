@@ -77,7 +77,7 @@ Bôi đoạn chữ rồi bấm **Bình luận** hoặc **Ctrl+Alt+M**. Ghi chú 
 
 Gõ `@` kèm đầy đủ tên đang dùng trong phòng, ví dụ `@Trần Bình`. Chấm đỏ báo lời nhắc mới. **Nhắc tới bạn** ở thanh bên dẫn đến trang có lời nhắc, còn trong khung bình luận thì lọc theo trang hiện tại. Người trùng tên có thể cùng nhận lời nhắc.
 
-**Phiên bản tương thích.** Các bản 0.3.x (0.3.0 đến 0.3.4) vào chung phòng được. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
+**Phiên bản tương thích.** Các bản 0.3.x (0.3.0 đến 0.3.5) vào chung phòng được. Bản 0.3 và bản 0.2 không được hỗ trợ dùng chung một phòng.
 ### Khoá trang chỉ xem
 
 Chủ phòng hoặc người tạo trang bấm **Khoá: chỉ xem** trên thanh trên. Máy đặt khoá vẫn sửa được. Các máy khác nhận khoá sẽ thấy dải báo và vẫn cuộn, chọn chữ, sao chép và xem con trỏ của nhau được. Khoá lưu cùng trang, kể cả khi mở lại hoặc vào sau. Chủ phòng hoặc người tạo bấm **Mở khoá** để cả nhóm sửa tiếp.
@@ -110,9 +110,9 @@ This is a **soft lock**. There is no server enforcing access rights. Only the in
 
 ## Chèn nhanh, liên kết và ôn tập
 
-- **Gõ `/`** ở bất kỳ đâu trong bài để chèn: khối Định nghĩa, Định lý, Ví dụ, Lưu ý, thẻ hỏi đáp, code, công thức, bảng, ảnh... Gõ tiếp vài chữ để lọc, không cần dấu. Nút dấu cộng trên thanh công cụ có các khối hay dùng.
+- **Gõ `/`** ở bất kỳ đâu trong bài để chèn: khối Định nghĩa, Định lý, Ví dụ, Lưu ý, thẻ hỏi đáp, code, công thức, bảng, ảnh, khối thu gọn, câu trắc nghiệm, hai cột, mục lục, ngắt trang... Gõ tiếp vài chữ để lọc, không cần dấu. Nút dấu cộng trên thanh công cụ có các khối hay dùng.
 - **Gõ `[[`** rồi tên trang để liên kết sang trang khác. Chưa có trang đó thì chọn "Tạo trang". Cuối trang được liên kết có mục "Được nhắc tới ở".
-- **Khối code** có ô chọn ngôn ngữ ở góc phải, để trống thì app tự đoán.
+- **Khối code** có ô chọn ngôn ngữ ở góc phải, để trống thì app tự đoán. Trong khối code, Tab và Shift+Tab để thụt lề; nút Sao chép ở góc trái.
 - **Thẻ hỏi đáp:** gõ `/the`, ghi câu hỏi, bấm Tab để sang đáp án. Enter hai lần ở đáp án để ra khỏi thẻ. Bôi đen chữ rồi bấm dấu cộng, chọn "Thẻ hỏi đáp" thì chữ đó thành câu hỏi.
 - **Ôn tập** gom thẻ từ mọi trang. Phím cách để lật, 1 là chưa nhớ, 2 là nhớ rồi. Nhớ được thì hôm khác mới hỏi lại: sau 1, 3, 7, 14, 30 rồi 60 ngày. Thẻ là của chung, còn tiến độ chỉ lưu trên máy bạn.
 

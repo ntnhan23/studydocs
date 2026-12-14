@@ -5,6 +5,7 @@ import { Marked } from 'marked'
 import { DOMParser as PMParser } from '@tiptap/pm/model'
 import { pageSchema } from './schema.js'
 import { CALLOUTS } from './blocks.js'
+import { extraOf } from './extras.js'
 import { lib } from './lib.js'
 import { t } from './prefs.js'
 import { esc, randomId } from './util.js'
@@ -171,7 +172,7 @@ export function fromMarkdown (body, find) {
       const a = html.createElement('div'); a.dataset.type = 'card-q'; const b = html.createElement('div'); b.dataset.type = 'card-a'
       while (q.firstChild !== hr) a.append(q.firstChild)
       hr.remove(); b.append(...q.childNodes); d.append(a, b)
-    } else { d.dataset.type = 'callout'; d.dataset.kind = CALLOUTS[KINDS[kind]] ? KINDS[kind] : 'note'; d.append(...q.childNodes) }
+    } else { d.dataset.type = 'callout'; d.dataset.kind = CALLOUTS[KINDS[kind]] ? KINDS[kind] : extraOf(kind) ? kind : 'note'; d.append(...q.childNodes) }
     q.replaceWith(d)
   }
   // ảnh là khối riêng: đưa ra khỏi đoạn văn để không để lại đoạn trống
