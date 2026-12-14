@@ -191,6 +191,7 @@ export function comments (editor, doc, docId, signal, readersHere) {
     const { from, to } = editor.state.selection
     const quote = editor.state.doc.textBetween(from, to, ' ').trim().slice(0, 100)
     if (quote) compose({ from: anchor(from), to: anchor(to), quote }, quote)
+    else if (!box.hidden && form.hidden) { box.hidden = true; closed = true } // bấm lại khi bảng đang mở: đóng
     else open()
   }
 }

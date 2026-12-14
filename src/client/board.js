@@ -11,7 +11,8 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { prefs, t } from './prefs.js'
 import { isViewer } from './page-lock.js'
-import { $, hex, randomId } from './util.js'
+import { $, hex, randomId, popover, closePopover } from './util.js'
+import { caretSwitches } from './carets.js'
 import { icon } from './icons.js'
 import { play, finished } from './motion.js'
 
@@ -311,14 +312,24 @@ function boardClipboard (editor) {
 export function bigBoard ({ ydoc, provider, id, from }) {
   if ($('.board-full')) return
   const box = document.createElement('div'); box.className = 'board-full'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', t('Bảng vẽ'))
-  box.innerHTML = `<header><h2>${t('Bảng vẽ')}</h2><button type="button" class="btn primary">${t('Xong')}</button></header><div></div>`
+  box.innerHTML = `<header><h2>${t('Bảng vẽ')}</h2><span class="board-acts"><button type="button" class="icon-btn" data-carets aria-label="${t('Con trỏ của người khác')}" title="${t('Con trỏ của người khác')}">${icon('cursor', 20)}</button><button type="button" class="btn primary">${t('Xong')}</button></span></header><div></div>`
   document.body.append(box); $('#app').inert = true
   const r = from?.getBoundingClientRect(); const start = r ? [{ clipPath: `inset(${Math.max(0, r.top)}px ${Math.max(0, innerWidth - r.right)}px ${Math.max(0, innerHeight - r.bottom)}px ${Math.max(0, r.left)}px round 14px)`, opacity: 0.4 }, { clipPath: 'inset(0 0 0 0)', opacity: 1 }] : [{ opacity: 0 }, { opacity: 1 }]
   play(box, start, { duration: 240 })
   const stop = openBoard(box.lastChild, { ydoc, provider, id })
+  // Ẩn/hiện con trỏ của người khác ngay trong bảng, cùng công tắc với trang và Cài đặt
+  const carets = $('[data-carets]', box); const aw = provider?.awareness
+  const here = () => aw ? [...new Map([...aw.getStates()].filter(([cid, s]) => s.user && cid !== aw.clientID).map(([, s]) => [s.user.name || '', { name: s.user.name || '', color: s.user.color }])).values()] : []
+  const drawCarets = () => {
+    carets.classList.toggle('off', !prefs.carets.on)
+    const list = $('#caret-menu'); if (list && box.isConnected) caretSwitches(list, here(), t('Chưa có ai khác mở tài liệu này.'), drawCarets)
+  }
+  carets.onclick = () => popover(carets, '<div id="caret-menu" class="caret-menu switches"></div>', drawCarets)
+  aw?.on('change', drawCarets); drawCarets()
   const close = async () => {
+    aw?.off('change', drawCarets); closePopover()
     stop(); $('#app').inert = false; window.removeEventListener('hashchange', close); box.classList.add('closing')
     await finished(play(box, [...start].reverse(), { duration: 180 })); box.remove(); from?.scrollIntoView?.({ block: 'nearest' }); $('.prose')?.focus({ preventScroll: true })
   }
-  $('button', box).onclick = close; window.addEventListener('hashchange', close)
+  $('.btn.primary', box).onclick = close; window.addEventListener('hashchange', close)
 }
