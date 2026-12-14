@@ -109,7 +109,7 @@ const Flashcard = Node.create({
     const where = () => { const { $from } = this.editor.state.selection; for (let d = $from.depth; d > 0; d--) if (/^card[QA]$/.test($from.node(d).type.name)) return { $from, d, q: $from.node(d).type.name === 'cardQ' } }
     const toAnswer = (w) => this.editor.commands.setTextSelection(w.$from.after(w.d) + 2)
     return {
-      Tab: () => { const w = where(); return w && w.q && !this.editor.isActive('listItem') ? toAnswer(w) : false },
+      Tab: () => { const w = where(); return w && w.q && !this.editor.isActive('listItem') && !this.editor.isActive('codeBlock') ? toAnswer(w) : false },
       // Enter ở dòng trống cuối: từ Hỏi sang Đáp, từ Đáp ra ngoài thẻ
       Enter: () => {
         const w = where(); if (!w) return false
@@ -149,8 +149,25 @@ const Flashcard = Node.create({
 
 // ---------- Khối code tô màu ----------
 const lowlight = createLowlight({ cpp, c, python, java, javascript, csharp, sql, xml, css, bash, pascal: delphi, rust })
+const TAB = 4 // số dấu cách của một nấc thụt trong khối code
 const LANGS = [['', () => t('Tự nhận ra')], ['cpp', 'C++'], ['c', 'C'], ['python', 'Python'], ['java', 'Java'], ['javascript', 'JavaScript'], ['csharp', 'C#'], ['pascal', 'Pascal'], ['rust', 'Rust'], ['sql', 'SQL'], ['xml', 'HTML'], ['css', 'CSS'], ['bash', 'Bash']]
 const Code = CodeBlockLowlight.extend({
+  addKeyboardShortcuts () {
+    const base = this.parent?.() || {}
+    return {
+      ...base,
+      // Xuống dòng giữ mức thụt của dòng trên; sau { ( [ : thì thụt thêm một nấc
+      Enter: (p) => {
+        if (base.Enter?.(p)) return true
+        const { $from } = this.editor.state.selection
+        if ($from.parent.type !== this.type) return false
+        const before = $from.parent.textContent.slice(0, $from.parentOffset)
+        const line = before.slice(before.lastIndexOf('\n') + 1)
+        const pad = line.match(/^[ \t]*/)[0] + (/[{([:]\s*$/.test(line) ? ' '.repeat(TAB) : '')
+        return this.editor.commands.command(({ tr }) => { tr.insertText('\n' + pad).scrollIntoView(); return true })
+      }
+    }
+  },
   addNodeView () {
     return ({ node, getPos, editor }) => {
       const dom = document.createElement('div'); dom.className = 'code'
@@ -163,7 +180,7 @@ const Code = CodeBlockLowlight.extend({
       return { dom, contentDOM: code, update: (n) => { if (n.type !== node.type) return false; node = n; sync(n); return true }, stopEvent: (e) => e.target === pick, ignoreMutation: (m) => m.type !== 'selection' && !code.contains(m.target) }
     }
   }
-}).configure({ lowlight })
+}).configure({ lowlight, enableTabIndentation: true, tabSize: TAB })
 
 export const studyBlocks = () => [Callout, PageLink, CardQ, CardA, Flashcard, Code]
 
