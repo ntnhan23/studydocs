@@ -201,7 +201,7 @@ const EN = {
   'cần mật khẩu': 'password needed', 'Phòng của {name} có khoá. Nhập mật khẩu để vào.': '{name}\'s room is locked. Enter the password to join.', 'sai mật khẩu': 'wrong password', 'Sai mật khẩu. Hỏi lại chủ phòng rồi nhập lần nữa.': 'Wrong password. Check with the host and try again.', 'phòng mất khoá': 'room no longer locked', 'Phòng này vừa nãy có mật khẩu, giờ thì không. Hỏi chủ phòng xem có đúng là họ mở lại không, rồi rời phòng và vào lại.': 'This room had a password and now it does not. Ask the host whether they reopened it, then leave and join again.',
   'Có mật khẩu, dữ liệu trên sóng được mã hoá.': 'Password set; data over the air is encrypted.', 'Mật khẩu phòng': 'Room password', 'Mở khoá': 'Unlock', 'Đặt mật khẩu thì chỉ bạn nào biết mới vào được, và dữ liệu trên sóng được mã hoá. Nên dài từ 8 ký tự. Bỏ trống thì ai ở gần cũng vào được.': 'With a password, only people who know it can join, and data over the air is encrypted. Use at least 8 characters. Leave it empty to let anyone nearby join.', 'Mật khẩu phòng (không bắt buộc)': 'Room password (optional)',
   'đang mở "{title}"': 'has "{title}" open', 'đang ở thư viện': 'in the library', 'Chưa có ai khác. Tạo phòng hoặc vào phòng để ghi cùng nhau.': 'Nobody else yet. Create or join a room to write together.',
-  'Hiện con trỏ của mọi người': "Show everyone's cursors", 'Hiện con trỏ của {name}': 'Show the cursor of {name}',
+  'Hiện con trỏ của mọi người': "Show everyone's cursors", 'Chữ thường, không tô màu': 'Plain text, no colours', 'Hiện con trỏ của {name}': 'Show the cursor of {name}',
   // tra cứu
   'Tra cứu': 'Search', 'Kết quả': 'Results', 'chọn': 'select', 'mở': 'open', 'đóng': 'close',
   'Trong tệp PDF': 'In PDF files',
@@ -351,7 +351,7 @@ export const prefs = {
   theme: read('studydocs-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
   setLang (l) { this.lang = l; write('studydocs-lang', l); apply() },
   // Con trỏ của người khác: công tắc chung + danh sách tên đang ẩn. Chỉ ẩn trên máy mình.
-  carets: (() => { try { const c = JSON.parse(read('studydocs-carets')); return { on: c.on !== false, off: Array.isArray(c.off) ? c.off.map(String) : [] } } catch { return { on: true, off: [] } } })(),
+  carets: (() => { try { const c = JSON.parse(read('studydocs-carets')); return { on: c.on === true, off: Array.isArray(c.off) ? c.off.map(String) : [] } } catch { return { on: false, off: [] } } })(),
   showCarets (on) { this.carets.on = on; this.saveCarets() },
   showCaret (name, on) { this.carets.off = this.carets.off.filter((n) => n !== name); if (!on) this.carets.off.push(name); this.saveCarets() },
   saveCarets () { write('studydocs-carets', JSON.stringify(this.carets)); applyCarets() },

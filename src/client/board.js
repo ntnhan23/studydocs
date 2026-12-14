@@ -193,8 +193,10 @@ export function openBoard (host, { ydoc, provider, id }) {
   const drawPeople = () => {
     if (!board || closed) return
     const m = new Map(); const lasers = new Set(); const { on, off } = prefs.carets
-    if (aw && on) for (const [cid, s] of aw.getStates()) {
-      if (cid === aw.clientID || !s.board || s.board.b !== id || off.includes(s.user?.name || '')) continue
+    // Vệt laser là để cả phòng nhìn theo nên luôn hiện; công tắc con trỏ chỉ ẩn mũi tên chuột của người khác.
+    if (aw) for (const [cid, s] of aw.getStates()) {
+      if (cid === aw.clientID || !s.board || s.board.b !== id) continue
+      if (!s.board.laser && (!on || off.includes(s.user?.name || ''))) continue
       const c = hex(s.user?.color)
       if (s.board.laser) {
         const name = typeof s.user?.name === 'string' && s.user.name ? s.user.name.slice(0, 48) : t('Không tên')

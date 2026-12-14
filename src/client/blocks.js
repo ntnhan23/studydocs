@@ -8,6 +8,7 @@ import { Suggestion } from '@tiptap/suggestion'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import { createLowlight } from 'lowlight'
 import cpp from 'highlight.js/lib/languages/cpp'
+import plaintext from 'highlight.js/lib/languages/plaintext'
 import c from 'highlight.js/lib/languages/c'
 import python from 'highlight.js/lib/languages/python'
 import java from 'highlight.js/lib/languages/java'
@@ -19,6 +20,24 @@ import css from 'highlight.js/lib/languages/css'
 import bash from 'highlight.js/lib/languages/bash'
 import delphi from 'highlight.js/lib/languages/delphi'
 import rust from 'highlight.js/lib/languages/rust'
+import yaml from 'highlight.js/lib/languages/yaml'
+import json from 'highlight.js/lib/languages/json'
+import typescript from 'highlight.js/lib/languages/typescript'
+import golang from 'highlight.js/lib/languages/go'
+import php from 'highlight.js/lib/languages/php'
+import kotlin from 'highlight.js/lib/languages/kotlin'
+import swift from 'highlight.js/lib/languages/swift'
+import ruby from 'highlight.js/lib/languages/ruby'
+import dart from 'highlight.js/lib/languages/dart'
+import lua from 'highlight.js/lib/languages/lua'
+import r from 'highlight.js/lib/languages/r'
+import dockerfile from 'highlight.js/lib/languages/dockerfile'
+import makefile from 'highlight.js/lib/languages/makefile'
+import nginx from 'highlight.js/lib/languages/nginx'
+import ini from 'highlight.js/lib/languages/ini'
+import powershell from 'highlight.js/lib/languages/powershell'
+import markdown from 'highlight.js/lib/languages/markdown'
+import diff from 'highlight.js/lib/languages/diff'
 import { prefs, t } from './prefs.js'
 import { lib } from './lib.js'
 import { esc, randomId, copyText } from './util.js'
@@ -150,9 +169,12 @@ const Flashcard = Node.create({
 })
 
 // ---------- Khối code tô màu ----------
-const lowlight = createLowlight({ cpp, c, python, java, javascript, csharp, sql, xml, css, bash, pascal: delphi, rust })
+const all = createLowlight({ plaintext, cpp, c, python, java, javascript, csharp, sql, xml, css, bash, pascal: delphi, rust, yaml, json, typescript, go: golang, php, kotlin, swift, ruby, dart, lua, r, dockerfile, makefile, nginx, ini, powershell, markdown, diff })
+// "Tự nhận ra" chỉ đoán trong nhóm hay gặp: càng nhiều ngôn ngữ càng dễ đoán nhầm (Diff, Markdown, INI gần như khớp mọi thứ)
+const GUESS = ['cpp', 'c', 'python', 'java', 'javascript', 'typescript', 'csharp', 'pascal', 'rust', 'go', 'php', 'sql', 'xml', 'css', 'bash', 'yaml', 'json']
+const lowlight = { highlight: all.highlight, highlightAuto: (text) => all.highlightAuto(text, { subset: GUESS }), listLanguages: all.listLanguages, registered: all.registered, register: all.register, registerAlias: all.registerAlias }
 const TAB = 4 // số dấu cách của một nấc thụt trong khối code
-const LANGS = [['', () => t('Tự nhận ra')], ['cpp', 'C++'], ['c', 'C'], ['python', 'Python'], ['java', 'Java'], ['javascript', 'JavaScript'], ['csharp', 'C#'], ['pascal', 'Pascal'], ['rust', 'Rust'], ['sql', 'SQL'], ['xml', 'HTML'], ['css', 'CSS'], ['bash', 'Bash']]
+const LANGS = [['', () => t('Tự nhận ra')], ['cpp', 'C++'], ['c', 'C'], ['python', 'Python'], ['java', 'Java'], ['javascript', 'JavaScript'], ['csharp', 'C#'], ['pascal', 'Pascal'], ['rust', 'Rust'], ['sql', 'SQL'], ['xml', 'HTML'], ['css', 'CSS'], ['bash', 'Bash'], ['yaml', 'YAML'], ['json', 'JSON'], ['typescript', 'TypeScript'], ['go', 'Go'], ['php', 'PHP'], ['kotlin', 'Kotlin'], ['swift', 'Swift'], ['ruby', 'Ruby'], ['dart', 'Dart'], ['lua', 'Lua'], ['r', 'R'], ['dockerfile', 'Dockerfile'], ['makefile', 'Makefile'], ['nginx', 'Nginx'], ['ini', 'TOML / INI'], ['powershell', 'PowerShell'], ['markdown', 'Markdown'], ['diff', 'Diff'], ['plaintext', () => t('Chữ thường, không tô màu')]]
 const Code = CodeBlockLowlight.extend({
   addKeyboardShortcuts () {
     const base = this.parent?.() || {}

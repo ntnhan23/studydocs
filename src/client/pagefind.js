@@ -79,7 +79,9 @@ export function mountFind (editor, view, signal) {
   bar.innerHTML = `<div>${button(t('Thay thế'), '▸')}${field(t('Tìm trong trang'))}<output></output>
     ${button(t('Kết quả trước'), '↑')}${button(t('Kết quả sau'), '↓')}${button(t('Đóng tìm kiếm'), '&times;')}</div>
     <div hidden>${field(t('Thay bằng'))}<button class="btn">${t('Thay thế')}</button><button class="btn">${t('Thay tất cả')}</button></div>`
-  view.querySelector('.toolbar').after(bar)
+  // Ô tìm nổi ở góc phải, ngay dưới thanh công cụ; khung giữ chỗ cao 0 để nội dung trang không bị đẩy xuống
+  const slot = document.createElement('div'); slot.className = 'page-find-slot'; slot.append(bar)
+  view.querySelector('.toolbar').after(slot)
   const [input, replacement] = bar.querySelectorAll('input')
   const [toggle, prev, next, close, one, all] = bar.querySelectorAll('button')
   const row = replacement.parentElement

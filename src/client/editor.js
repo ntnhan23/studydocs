@@ -604,6 +604,9 @@ export function renderEditor (docId, view, sendPage) {
     const is = (n, a) => editor.isActive(n, a)
     const on = { bold: is('bold'), italic: is('italic'), underline: is('underline'), link: is('link'), task: is('taskList'), bullet: is('bulletList'), ordered: is('orderedList'), table: is('table') }
     tb.querySelectorAll('[data-cmd]').forEach((b) => b.classList.toggle('active', !!on[b.dataset.cmd]))
+    // Vạch dưới chữ A và đầu bút tô sáng mang màu đang dùng ở chỗ con trỏ, để nhìn là biết nút nào đổi màu chữ, nút nào đổi màu nền
+    tb.querySelector('[data-cmd=color]')?.style.setProperty('--cur', editor.getAttributes('textStyle').color || '')
+    tb.querySelector('[data-cmd=highlight]')?.style.setProperty('--cur', editor.getAttributes('highlight').color || '')
     let blk = 'p'
     for (let l = 1; l <= 4; l++) if (is('heading', { level: l })) blk = 'h' + l
     $('#block').value = blk

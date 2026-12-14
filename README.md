@@ -88,7 +88,7 @@ Trang **Phòng học** cho biết số người trong phòng và mỗi người 
 
 ![Thẻ Kết nối trên máy khách: 3 người, nối qua Máy của An, tầng 1](docs/anh/phong-hoc-khach.png)
 
-Khi mở cùng một trang, bạn thấy con trỏ có tên của từng người. Muốn thấy thêm hình đại diện của những ai đang ở trong trang (góc trên), bật **Hiện hình đại diện người đang ở trong trang** trong [Cài đặt](#cài-đặt).
+Con trỏ của người khác mặc định được ẩn cho đỡ rối. Muốn thấy con trỏ có tên của từng người khi mở cùng một trang, bấm nút hình con trỏ ở góc phải rồi bật **Hiện con trỏ của mọi người**. Muốn thấy thêm hình đại diện của những ai đang ở trong trang (góc trên), bật **Hiện hình đại diện người đang ở trong trang** trong [Cài đặt](#cài-đặt).
 
 ### Chia sẻ tài liệu vào phòng
 
@@ -101,7 +101,7 @@ Khi mở cùng một trang, bạn thấy con trỏ có tên của từng ngườ
 
 ![Thẻ "Trang của bạn trên máy này": tick môn Hoá học với 2 trang, nút Đưa vào phòng và Đưa tệp vào phòng](docs/anh/dua-vao-phong.png)
 
-App gửi **bản sao** vào phòng. Bản gốc vẫn ở máy bạn, ảnh và tệp đính kèm tới sau phần chữ. Cả phòng thấy thông báo kiểu *"Bình vừa đưa 2 trang vào phòng"*. Cũng có thể mở một trang riêng rồi bấm menu **⋮ → Đưa vào phòng**.
+App gửi **bản sao** vào phòng. Bản gốc vẫn ở máy bạn, ảnh và tệp đính kèm tới sau phần chữ. Cả phòng thấy thông báo kiểu *"Bình vừa đưa 2 trang vào phòng"*. Cũng có thể bấm nút hình máy bay giấy ngay trên hàng của trang trong danh sách, hoặc mở trang rồi bấm menu **⋮ → Đưa vào phòng**.
 
 Muốn đưa file từ máy vào: bấm **Đưa tệp vào phòng**, hoặc thả thẳng file `.md`, PDF hay ảnh vào thẻ đó.
 
@@ -205,7 +205,7 @@ Bấm **biểu tượng bánh răng** cạnh tên bạn ở góc dưới bên tr
 - Dòng **Bluetooth: …**: cho biết đang trong phòng hay chưa và có bao nhiêu người.
 - **Hiện trạng thái lưu và ghi chung** (mặc định tắt): bật lên thì góc trên trang hiện dòng "Đã lưu, đang ghi chung". Kể cả khi tắt, lỗi lưu hay mất kết nối vẫn luôn hiện.
 - **Hiện hình đại diện người đang ở trong trang** (mặc định tắt): bật lên thì góc trên trang hiện các chấm tên của người đang mở cùng trang.
-- **Con trỏ của người khác**: tắt con trỏ của mọi người, hoặc của từng người.
+- **Con trỏ của người khác**: mặc định ẩn. Bật con trỏ của mọi người, rồi tắt riêng từng người nếu muốn. Công tắc này dùng chung cho trang và bảng vẽ (vệt laser trong bảng vẽ thì luôn hiện).
 
 **Sao chép nhật ký** và **Đo tốc độ** nằm ở trang **Phòng học**, không nằm trong Cài đặt.
 
@@ -231,7 +231,7 @@ Từ bản 0.3.5 có thêm: **khối thu gọn** (bấm mũi tên để mở, h�
 
 ### Công thức và khối code
 
-Gõ `$...$` cho công thức trong dòng, `$$...$$` cho công thức riêng một khối, bấm vào công thức để sửa. Khối code có tô màu theo ngôn ngữ, **Tab** và **Shift+Tab** để thụt lề, xuống dòng giữ nguyên mức thụt, và nút **Sao chép** ở góc trái.
+Gõ `$...$` cho công thức trong dòng, `$$...$$` cho công thức riêng một khối, bấm vào công thức để sửa. Khối code có tô màu theo ngôn ngữ (C++, Python, Java, JavaScript, TypeScript, Go, Rust, SQL, YAML, JSON, Dockerfile… chọn ở góc phải của khối), **Tab** và **Shift+Tab** để thụt lề, xuống dòng giữ nguyên mức thụt, và nút **Sao chép** ở góc trái.
 
 ### Liên kết giữa các trang
 
@@ -385,7 +385,7 @@ Click the gear next to your name at the bottom left: your name, language (Vietna
 
 ### Features
 
-- **In the room:** typing together with live cursors and offline merging · margin comments with threads and `@mentions` (Ctrl+Alt+M) · view-only page lock for the host or the page's creator · quick polls, optionally anonymous · color by author · room map · speed test.
+- **In the room:** typing together with live cursors (hidden by default, one click to show) and offline merging · margin comments with threads and `@mentions` (Ctrl+Alt+M) · view-only page lock for the host or the page's creator · quick polls, optionally anonymous · color by author · room map · speed test.
 - **Writing:** headings with an outline, lists, checklists, tables, 13 fonts with full Vietnamese support · `/` menu · Definition, Theorem, Example and Note blocks · collapsible blocks, multiple-choice questions, two columns, table of contents, page breaks · LaTeX formulas · code blocks with Tab indentation and a copy button · `[[page links]]` with backlinks · page templates (Cornell, revision outline, meeting notes, worked problems).
 - **Finding things:** Ctrl+K search across all pages and attached PDFs, ignoring Vietnamese accents · Ctrl+F find and replace · subjects, tags and pins.
 - **Studying:** Q&A flashcards inside notes with a spaced Review screen (1, 3, 7, 14, 30, 60 days).

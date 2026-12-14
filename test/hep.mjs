@@ -52,7 +52,7 @@ async function run (width, theme, lang) {
       await check(name + '-mo')
       await p.click('#shade')
     } else if (doc) {
-      await p.click('#fold')
+      await p.click('#side-fold')
       await p.waitForSelector('#app.folded')
       await check(name + '-thu')
       await p.click('#fold')

@@ -324,6 +324,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const open = async (url, name) => {
     const p = await br.newPage({ viewport: { width: 1280, height: 820 } })
     p.on('pageerror', e => errors.push(e.stack))
+    // Con trỏ của người khác mặc định ẩn; bài thử này cần thấy nên bật sẵn.
+    await p.addInitScript(() => { localStorage['studydocs-carets'] ??= '{"on":true,"off":[]}' }); 
     await p.goto(url); await p.fill('#name', name); await p.keyboard.press('Enter'); await p.click('nav a[href="#/all"]')
     return p
   }

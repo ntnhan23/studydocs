@@ -141,7 +141,7 @@ await togglePage('status')
 assert.ok(await a.isVisible('#status') && !await a.isVisible('#people'))
 await togglePage('avatars')
 await a.waitForSelector('#people .avatar')
-await a.waitForSelector('.collaboration-carets__label')
+await a.waitForSelector('.collaboration-carets__label', { state: 'attached' })
 // bật/tắt con trỏ: từng người, rồi tất cả
 // Chữ và vị trí con trỏ đến riêng. Chờ đúng phần tử của Bình kể cả khi CSS đang ẩn nó.
 const seen = async (suffix = '') => {
@@ -152,8 +152,9 @@ const seen = async (suffix = '') => {
   }, suffix, { timeout: 30000 })
   return (await display.jsonValue()) !== 'none'
 }
-assert.equal(await seen(), true)
-await a.click('#carets'); await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), false); await shot(a, '1b-con-tro')
+assert.equal(await seen(), false); assert.equal(await a.evaluate(() => localStorage['studydocs-carets']), undefined); ok('mặc định ẩn con trỏ của người khác')
+await a.click('#carets'); await a.click('.switch:has([data-k=all])'); assert.equal(await seen(), true)
+await a.click('.switch:has-text("Trần Bình")'); assert.equal(await seen(), false); await shot(a, '1b-con-tro')
 await b.keyboard.type('!')
 await until(a, () => editor.getText().endsWith('ở đây!'), null, 'ẩn con trỏ của B vẫn thấy chữ của B')
 assert.equal(await seen('!'), false)
@@ -244,7 +245,8 @@ for (const theme of ['light', 'dark']) {
   for (const width of [1440, 1280, 1100, 950, 800, 600, 390]) {
     await a.setViewportSize({ width, height: 860 })
     await checkToolbar(width, width > 900)
-    await a.click('#fold')
+    // Màn rộng: nút đóng nằm trên thanh bên, nút mở lại nằm ở đầu trang. Màn hẹp: nút ở đầu trang mở ngăn kéo.
+    await a.click(width > 900 ? '#side-fold' : '#fold')
     await checkToolbar(width, width <= 900)
     if (width > 900) await a.click('#fold')
     else await a.keyboard.press('Escape')

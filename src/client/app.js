@@ -154,9 +154,9 @@ export function toggleSide () {
   if (narrow.matches) $('#app').classList.toggle('side-open')
   else slideSide($('#side'), view(), () => { prefs.foldSide(!prefs.folded); foldSide() })
 }
-// Chỉ thu gọn khi đang soạn thảo; các trang khác luôn có thanh bên
+// Thu gọn được ở mọi màn hình: nút nằm ngay trên thanh bên; lúc đã thu thì có nút mở lại ở góc trái (trang soạn thảo có nút riêng)
 function foldSide () {
-  $('#app').classList.toggle('folded', prefs.folded && inDoc())
+  $('#app').classList.toggle('folded', prefs.folded)
   const btn = $('#fold'); if (!btn) return
   const closed = narrow.matches || prefs.folded
   btn.title = closed ? t('Mở thanh bên') : t('Đóng thanh bên')
@@ -170,7 +170,7 @@ function drawSide () {
   const h = location.hash; const here = h.startsWith('#/room') ? 'room' : h === '#/all' ? 'all' : h === '#/on-tap' ? 'review' : h.startsWith('#/m/') || inDoc() ? '' : 'home'
   const nav = (k, href, ic, label, extra = '') => `<a class="nav" href="${href}"${here === k ? ' aria-current="page"' : ''}>${icon(ic)}<span>${label}</span>${extra}</a>`
   $('#side').innerHTML = `
-    <a class="brand" href="#/" aria-label="${t('StudyDocs, về Tổng quan')}">${logo}<b>StudyDocs</b></a>
+    <div class="side-top"><a class="brand" href="#/" aria-label="${t('StudyDocs, về Tổng quan')}">${logo}<b>StudyDocs</b></a><button class="icon-btn" id="side-fold" aria-label="${t('Đóng thanh bên')}" title="${t('Đóng thanh bên')}">${icon('side')}</button></div>
     <button class="find" id="find" aria-keyshortcuts="Control+K">${icon('search', 18)}<span>${t('Tìm trong vở')}</span><kbd>${mKey}</kbd></button>
     <nav aria-label="${t('Điều hướng')}">${nav('home', '#/', 'home', t('Tổng quan'))}${nav('all', '#/all', 'library', t('Thư viện'))}${nav('review', '#/on-tap', 'review', t('Ôn tập'), '<b class="due" id="due"></b>')}${nav('room', '#/room', 'people', t('Phòng học'), '<i id="room-dot" role="img" hidden></i>')}</nav>
     ${FEATURES.chat ? `<a class="nav" href="#/room/chat">${icon('chat')}<span>${t('Trò chuyện')}</span></a>` : ''}
@@ -179,6 +179,7 @@ function drawSide () {
     <nav id="side-subjects" aria-label="${t('Môn học')}"></nav>
     <button class="me-btn" id="settings" aria-label="${t('Cài đặt')}" title="${t('Cài đặt')}"></button>`
   $('#find').onclick = find
+  $('#side-fold').onclick = toggleSide
   drawMentions()
   $('#side-add').onclick = addSubject
   $('#settings').onclick = openSettings
@@ -259,12 +260,15 @@ function docRow (d, live) {
   const b = (k, ic, label, on) => `<button class="icon-btn${on ? ' on' : ''}" data-${k}="${id}" aria-label="${label}: ${title}" title="${label}"${on != null ? ` aria-pressed="${on}"` : ''}>${icon(ic, 18)}</button>`
   const sub = [d.subject ? esc(d.subject) : t('Chưa xếp môn'), ...(d.tags || []).map((x) => '#' + esc(x)), who ? `<em>${esc(t('{name} đang mở', { name: who.join(', ') }))}</em>` : d.local ? t('Chỉ có trên máy này') : ''].filter(Boolean)
   if (d.origin) sub.unshift(`<em class="origin">${originLabel(d.origin)}</em>`)
+  // Khách đang ở trong phòng thì trang riêng có nút gửi bản sao vào phòng ngay trên hàng
+  const mine = d.local && !d.sending && net.status.role === 'client' && inRoom()
   return `<li class="doc"><i class="sheet ${lib.chalk(d.subject)}">${icon(d.kind === 'board' ? 'board' : 'doc', 18)}</i><a href="#/d/${id}"><b>${title}</b><small>${sub.map((x) => `<span>${x}</span>`).join('')}</small></a><time>${ago(d.updatedAt)}</time>
-    <span class="doc-tools">${b('pin', 'pin', d.pin ? t('Bỏ ghim') : t('Ghim'), !!d.pin)}${b('rename', 'pen', t('Đổi tên trang'))}${b('label', 'label', t('Môn học và thẻ'))}${b('del', 'trash', t('Xoá'))}</span></li>`
+    <span class="doc-tools">${mine ? b('send', 'send', t('Đưa vào phòng')) : ''}${b('pin', 'pin', d.pin ? t('Bỏ ghim') : t('Ghim'), !!d.pin)}${b('rename', 'pen', t('Đổi tên trang'))}${b('label', 'label', t('Môn học và thẻ'))}${b('del', 'trash', t('Xoá'))}</span></li>`
 }
 async function docClick (e) {
-  const b = e.target.closest('[data-pin], [data-rename], [data-label], [data-del]'); if (!b) return
-  const d = lib.docs.find((x) => x.id === (b.dataset.pin || b.dataset.rename || b.dataset.label || b.dataset.del)); if (!d) return
+  const b = e.target.closest('[data-send], [data-pin], [data-rename], [data-label], [data-del]'); if (!b) return
+  const d = lib.docs.find((x) => x.id === (b.dataset.send || b.dataset.pin || b.dataset.rename || b.dataset.label || b.dataset.del)); if (!d) return
+  if (b.dataset.send) return sendPage(d.id, null)
   if (b.dataset.rename) {
     const r = await dialog({ title: t('Đổi tên trang'), fields: [{ name: 'title', label: t('Tên trang'), value: d.title || '' }], ok: t('Lưu') })
     const title = r?.title.trim().replace(/\s+/g, ' ').slice(0, 200)
