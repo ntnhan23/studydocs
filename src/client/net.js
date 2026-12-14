@@ -917,8 +917,8 @@ export const net = {
     return r
   },
   provider (docId, ydoc) {
-    if (this.mode === 'ws') return new WebsocketProvider(`ws://${location.host}/ws`, docId, ydoc, { maxBackoffTime: 3000, resyncInterval: 20000, disableBc: true })
-    const p = new WebsocketProvider('ble://studydocs', docId, ydoc, { WebSocketPolyfill: BleSocket, maxBackoffTime: 3000, resyncInterval: 15000, disableBc: true })
+    if (this.mode === 'ws') return lean(new WebsocketProvider(`ws://${location.host}/ws`, docId, ydoc, { maxBackoffTime: 3000, resyncInterval: 20000, disableBc: true }))
+    const p = lean(new WebsocketProvider('ble://studydocs', docId, ydoc, { WebSocketPolyfill: BleSocket, maxBackoffTime: 3000, resyncInterval: 15000, disableBc: true }))
     const content = ydoc.getXmlFragment('content')
     const refresh = () => { if (p.wsconnected) link.trackFiles(docId, ydoc) }
     p.on('status', refresh)
@@ -929,4 +929,15 @@ export const net = {
     p.on('destroy', () => clearInterval(iv)); ydoc.on('destroy', () => clearInterval(iv))
     return p
   }
+}
+
+// Thư viện soạn thảo chép vị trí con trỏ thêm một lần vào lastSelection. Không máy nào đọc bản chép đó,
+// mà nó làm gói con trỏ dài gấp đôi, vượt một mẩu Bluetooth: mỗi phím gõ hay xoá phải chờ thêm hai lượt phản hồi.
+function lean (provider) {
+  const aw = provider.awareness; const set = aw.setLocalState.bind(aw)
+  aw.setLocalState = (state) => {
+    if (state && 'lastSelection' in state) { state = { ...state }; delete state.lastSelection }
+    set(state)
+  }
+  return provider
 }

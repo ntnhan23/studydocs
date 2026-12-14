@@ -44,6 +44,9 @@ await b.click('.prose'); await b.keyboard.press('Control+End'); await b.keyboard
 // textContent còn chứa nhãn tên ngay giữa câu, kể cả khi CSS ẩn con trỏ.
 await until(a, () => editor.getText().includes('Bình gõ ở đây'), null, 'A thấy chữ của B')
 await until(a, () => document.querySelectorAll('#people .avatar').length === 2 && document.querySelector('.collaboration-carets__label')?.textContent === 'Trần Bình', null, 'A thấy con trỏ và tên của B')
+// Gói con trỏ đi kèm từng phím phải vừa một mẩu Bluetooth, nếu không gõ và xoá ở máy khách đều chậm gấp đôi.
+const caret = await b.evaluate(() => { const s = editor.extensionManager.extensions.find((e) => e.name === 'collaborationCaret').options.provider.awareness.getLocalState(); return { bytes: new TextEncoder().encode(JSON.stringify(s)).length, keys: Object.keys(s).sort().join() } })
+if (caret.keys !== 'cursor,user' || caret.bytes > 400) throw new Error('Gói con trỏ quá dài: ' + JSON.stringify(caret))
 
 // Hai lựa chọn độc lập, chỉ tác động tới phần hiển thị.
 const togglePage = async id => {
