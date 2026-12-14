@@ -1,6 +1,7 @@
 //! StudyDocs: ghi chép chung qua Bluetooth LE, không cần wifi.
 //! Một file chạy duy nhất: giữ tài liệu, nói chuyện Bluetooth, và hiện giao diện (127.0.0.1) trong cửa sổ riêng.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod awake;
 mod ble;
 // Kiểm cả logic hàng đợi của Mac trên các máy chạy test không có CoreBluetooth.
 #[cfg(test)]
@@ -680,10 +681,12 @@ async fn start(a: Args, proxy: Option<window::Proxy>) -> Option<(Arc<App>, Strin
     tokio::spawn(async move {
         let mut t = tokio::time::interval(Duration::from_secs(1));
         let mut alone = Instant::now();
+        let mut awake = awake::Awake::new();
         for n in 1u64.. {
             t.tick().await;
             if n % 86_400 == 600 { tokio::spawn(clean_files(b.clone(), data.clone())); } // 10 phút sau khi mở, rồi mỗi ngày
-            let busy = { let mut h = b.hub(); h.tick(n); h.on_air() && h.peers() > 0 };
+            let (busy, in_room) = { let mut h = b.hub(); h.tick(n); (h.on_air() && h.peers() > 0, h.role != hub::Role::None) };
+            awake.set(in_room);
             if b.windows.load(Relaxed) > 0 || busy || !b.browser.load(Relaxed) || !b.had_window.load(Relaxed) { alone = Instant::now() }
             if alone.elapsed() > Duration::from_secs(15) { b.quit.notify_one(); return }
         }
