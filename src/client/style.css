@@ -337,6 +337,7 @@ input.doc-title:focus { outline: 0; box-shadow: none; }
 .tags .subject { background: var(--c); }
 .count { margin-top: 12px; margin-bottom: 0; font: 400 17px/1.2 var(--hand); color: var(--text-soft); text-align: right; padding-right: 8px; }
 
+.prose.narrow > [contenteditable=true]:is(:focus, :focus-visible), .prose.frozen:is(:focus, :focus-visible) { outline: 0; box-shadow: none; }
 .prose { padding: 24px 56px 96px; min-height: 780px; outline: none; font: 400 11pt/1.65 var(--page-font, var(--font)); overflow-wrap: anywhere; }
 .prose:focus-visible { box-shadow: none; }
 .prose > *:first-child { margin-top: 0; }

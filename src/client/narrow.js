@@ -1,7 +1,9 @@
 // Gõ tiếng Việt trên Mac (bộ gõ Telex của Apple trong WebKit): mỗi phím, bộ gõ hỏi lại đoạn chữ quanh con trỏ
 // và WebKit tính vị trí bằng cách đếm chữ từ đầu ô soạn. Cả trang là một ô soạn nên càng xuống cuối trang càng
 // chậm (đo trên Mac: 47 ms còn 12 ms mỗi phím khi chỉ khối đang gõ là ô soạn).
-// Cách làm: lúc đang gõ chữ, chỉ khối ngoài cùng chứa con trỏ là ô soạn (contenteditable), cả trang thì không.
+// Cách làm: con trỏ đứng yên trong một đoạn (vừa bấm chuột, vừa gõ...) thì chỉ khối ngoài cùng chứa con trỏ là ô
+// soạn (contenteditable), cả trang thì không. Làm ngay khi con trỏ dừng, không đợi phím đầu tiên, vì bộ gõ hỏi
+// WebKit trước khi trang nhận được phím.
 // Bấm chuột, phím mũi tên, Enter, phím tắt, chọn nhiều chữ... thì trả lại cả trang trước khi trình duyệt xử lý,
 // nên chọn qua nhiều đoạn, kéo thả, Cmd+A vẫn như cũ. Nhìn ngoài không khác gì.
 //
@@ -30,6 +32,7 @@ export function narrowTyping (editor) {
   let frozen = false // cả trang tạm không phải ô soạn vì đang chọn nhiều khối
   let tabbed = false // đã tự thêm tabindex để trang giữ được tiêu điểm lúc tạm khoá
   let soon = 0
+  let nsoon = 0
   const proto = Object.getPrototypeOf(view)
   view.hasFocus = () => { const a = view.root.activeElement; return a === root || (!!on && a === on) }
   view.focus = () => { if (on) wide(false); thaw(false); proto.focus.call(view) }
@@ -102,7 +105,10 @@ export function narrowTyping (editor) {
     })
   }
   const later = () => { if (!soon) soon = setTimeout(freeze, 60) }
-  const selchange = () => { if (!switching && !frozen) later() }
+  // Con trỏ dừng trong một đoạn: thu hẹp sẵn để phím đầu tiên cũng nhanh
+  const settle = () => { nsoon = 0; if (!on && !frozen && !switching && view.root.activeElement === root && block()) narrow() }
+  const idle = () => { if (!nsoon) nsoon = setTimeout(settle, 120) }
+  const selchange = () => { if (switching) return; if (!frozen) later(); if (!on) idle() }
 
   // Phím gõ chữ: thu về khối đang gõ. Phím khác (mũi tên, Enter, Tab, phím tắt...): trả cả trang trước khi xử lý.
   const keydown = (e) => {
@@ -137,6 +143,7 @@ export function narrowTyping (editor) {
     if (view.editable && on.isConnected && block() === on) return
     const a = view.root.activeElement // khối đang gõ bị thay thì tiêu điểm rơi về body: lấy lại cho trang
     wide(view.editable && (a === on || !a || a === document.body))
+    idle()
   }
   view.updateState = (state) => { proto.updateState.call(view, state); check() }
 
@@ -149,7 +156,7 @@ export function narrowTyping (editor) {
   document.addEventListener('mouseup', later)
   root.addEventListener('keyup', later)
   return () => {
-    clearTimeout(soon); thaw(false); wide(false)
+    clearTimeout(soon); clearTimeout(nsoon); thaw(false); wide(false)
     document.removeEventListener('selectionchange', selchange)
     document.removeEventListener('mouseup', later)
     root.removeEventListener('keyup', later)
