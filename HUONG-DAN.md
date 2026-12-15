@@ -65,7 +65,7 @@ Nếu thấy “Khác phiên bản” khi chọn phòng, hãy tải cùng một 
 3. Các máy còn lại mở **Phòng học**, bấm **Vào phòng**, chờ khoảng 5 giây rồi chọn tên máy chủ phòng. Không cần ghép đôi trong cài đặt Bluetooth.
 4. Bấm **Trang mới**, hoặc mở một trang trong danh sách. Ai gõ gì, cả nhóm cùng thấy.
 
-Trong trang có định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh bằng Ctrl+V. Menu ba chấm ở góc phải có in/lưu PDF, tải về HTML và tải về file chữ. Con trỏ của người khác mặc định ẩn. Nút hình con trỏ ở góc phải để hiện/ẩn con trỏ của người khác: một công tắc chung và một công tắc cho từng người. Nó chỉ đổi trên máy bạn và được nhớ cho lần sau. Bấm tên bạn ở góc dưới bên trái để mở **Cài đặt**: đổi tên, tiếng Việt/Anh, nền sáng/tối, ẩn/hiện trạng thái Bluetooth và con trỏ, bật/tắt hiệu ứng chuyển động.
+Trong trang có định dạng chữ, tiêu đề và mục lục, danh sách, bảng, dán ảnh bằng Ctrl+V, dán chữ không kèm định dạng bằng Ctrl+Shift+V. Menu ba chấm ở góc phải có in/lưu PDF, tải về HTML và tải về file chữ. Con trỏ của người khác mặc định ẩn. Nút hình con trỏ ở góc phải để hiện/ẩn con trỏ của người khác: một công tắc chung và một công tắc cho từng người. Nó chỉ đổi trên máy bạn và được nhớ cho lần sau. Bấm tên bạn ở góc dưới bên trái để mở **Cài đặt**: đổi tên, tiếng Việt/Anh, nền sáng/tối, ẩn/hiện trạng thái Bluetooth và con trỏ, bật/tắt hiệu ứng chuyển động.
 
 Nút xoá phải giữ khoảng một giây mới chạy, để khỏi lỡ tay.
 

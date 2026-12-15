@@ -321,6 +321,7 @@ Trên Mac, dùng **Cmd** thay cho **Ctrl** và **Option** thay cho **Alt**.
 | Ctrl+P | In hoặc lưu thành PDF |
 | Ctrl+B / Ctrl+I / Ctrl+U | Đậm / nghiêng / gạch chân |
 | Ctrl+Z / Ctrl+Shift+Z | Hoàn tác / làm lại |
+| Ctrl+Shift+V | Dán chữ không kèm định dạng |
 | `/` | Mở menu chèn nhanh |
 | `[[` | Liên kết tới trang khác |
 | `$...$` | Công thức |
