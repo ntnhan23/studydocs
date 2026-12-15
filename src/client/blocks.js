@@ -3,6 +3,7 @@
 import { Node, Extension, mergeAttributes, getText } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Fragment, Slice } from '@tiptap/pm/model'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { templates } from './templates.js'
 import { Suggestion } from '@tiptap/suggestion'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
@@ -174,6 +175,63 @@ const all = createLowlight({ plaintext, cpp, c, python, java, javascript, csharp
 const GUESS = ['cpp', 'c', 'python', 'java', 'javascript', 'typescript', 'csharp', 'pascal', 'rust', 'go', 'php', 'sql', 'xml', 'css', 'bash', 'yaml', 'json']
 const lowlight = { highlight: all.highlight, highlightAuto: (text) => all.highlightAuto(text, { subset: GUESS }), listLanguages: all.listLanguages, registered: all.registered, register: all.register, registerAlias: all.registerAlias }
 const TAB = 4 // số dấu cách của một nấc thụt trong khối code
+
+// Tô màu từng khối một. Plugin có sẵn của thư viện tô lại MỌI khối code của trang sau mỗi phím gõ
+// trong một khối bất kỳ, nên trang càng nhiều khối code thì gõ càng khựng. Ở đây chỉ tô lại khối
+// vừa bị đụng tới, và nhớ kết quả theo (ngôn ngữ, nội dung) để lần nạp lại cả trang cũng nhanh.
+const painted = new Map()
+function tokens (language, text) {
+  const key = (language || '') + '\n' + text
+  let out = painted.get(key)
+  if (out) return out
+  out = []
+  let at = 0
+  const walk = (nodes, classes) => {
+    for (const n of nodes) {
+      const cls = n.properties?.className ? [...classes, ...n.properties.className] : classes
+      if (n.children) walk(n.children, cls)
+      else { const to = at + n.value.length; if (cls.length) out.push([at, to, cls.join(' ')]); at = to }
+    }
+  }
+  try {
+    const known = language && all.registered(language)
+    const tree = known ? all.highlight(language, text) : lowlight.highlightAuto(text)
+    walk(tree.children || [], [])
+  } catch { out = [] }
+  if (painted.size > 400) painted.clear()
+  painted.set(key, out)
+  return out
+}
+const paintBlock = (node, pos, into) => { for (const [from, to, cls] of tokens(node.attrs.language, node.textContent)) into.push(Decoration.inline(pos + 1 + from, pos + 1 + to, { class: cls })) }
+const paintAll = (doc, name) => { const out = []; doc.descendants((node, pos) => { if (node.type.name === name) { paintBlock(node, pos, out); return false } return !node.isTextblock }); return DecorationSet.create(doc, out) }
+function codeColors (name) {
+  return new Plugin({
+    key: new PluginKey('codeColors'),
+    state: {
+      init: (_, { doc }) => paintAll(doc, name),
+      apply (tr, set) {
+        if (!tr.docChanged) return set
+        // Bước đổi thuộc tính (chọn ngôn ngữ) không để lại vùng thay đổi: lúc đó tô lại cả trang, đã có bộ nhớ đỡ
+        if (tr.steps.some((step, i) => { let any = false; tr.mapping.maps[i].forEach(() => { any = true }); return !any })) return paintAll(tr.doc, name)
+        const size = tr.doc.content.size; const blocks = new Map()
+        tr.mapping.maps.forEach((map, i) => map.forEach((_a, _b, from, to) => {
+          const rest = tr.mapping.slice(i + 1)
+          const a = Math.max(0, rest.map(from, -1) - 1); const b = Math.min(size, rest.map(to, 1) + 1)
+          tr.doc.nodesBetween(a, b, (node, pos) => { if (node.isTextblock) { blocks.set(pos, node); return false } })
+        }))
+        set = set.map(tr.mapping, tr.doc)
+        if (!blocks.size) return set
+        const drop = []; const add = []
+        for (const [pos, node] of blocks) {
+          drop.push(...set.find(pos, pos + node.nodeSize))
+          if (node.type.name === name) paintBlock(node, pos, add)
+        }
+        return set.remove(drop).add(tr.doc, add)
+      }
+    },
+    props: { decorations (state) { return this.getState(state) } }
+  })
+}
 const LANGS = [['', () => t('Tự nhận ra')], ['cpp', 'C++'], ['c', 'C'], ['python', 'Python'], ['java', 'Java'], ['javascript', 'JavaScript'], ['csharp', 'C#'], ['pascal', 'Pascal'], ['rust', 'Rust'], ['sql', 'SQL'], ['xml', 'HTML'], ['css', 'CSS'], ['bash', 'Bash'], ['yaml', 'YAML'], ['json', 'JSON'], ['typescript', 'TypeScript'], ['go', 'Go'], ['php', 'PHP'], ['kotlin', 'Kotlin'], ['swift', 'Swift'], ['ruby', 'Ruby'], ['dart', 'Dart'], ['lua', 'Lua'], ['r', 'R'], ['dockerfile', 'Dockerfile'], ['makefile', 'Makefile'], ['nginx', 'Nginx'], ['ini', 'TOML / INI'], ['powershell', 'PowerShell'], ['markdown', 'Markdown'], ['diff', 'Diff'], ['plaintext', () => t('Chữ thường, không tô màu')]]
 const Code = CodeBlockLowlight.extend({
   addKeyboardShortcuts () {
@@ -191,6 +249,9 @@ const Code = CodeBlockLowlight.extend({
         return this.editor.commands.command(({ tr }) => { tr.insertText('\n' + pad).scrollIntoView(); return true })
       }
     }
+  },
+  addProseMirrorPlugins () {
+    return [...(this.parent?.() || []).filter((p) => !String(p.key).startsWith('lowlight$')), codeColors(this.name)]
   },
   addNodeView () {
     return ({ node, getPos, editor }) => {

@@ -64,6 +64,11 @@ function dropRemoteImages (html) {
 const SYSTEM_FONTS = ['Arial', 'Times New Roman', 'Georgia', 'Verdana', 'Tahoma', 'Courier New', 'Comic Sans MS']
 // Phông mặc định của trang là lựa chọn riêng của máy này (Cài đặt hoặc menu phông); chữ đã đặt phông riêng thì giữ nguyên
 export const ALL_FONTS = [{ name: 'Be Vietnam Pro' }, ...PACKED_FONTS, ...SYSTEM_FONTS.map((name) => ({ name, system: true }))]
+// Dán không định dạng. Trên macOS phím Cmd+Shift+V do menu của app bắt: app gọi plainPaste() rồi mới
+// ra lệnh dán, nên trang biết lần dán sắp tới phải bỏ định dạng. Windows và Linux thì tự có phím này.
+let plainUntil = 0
+window.plainPaste = () => { plainUntil = Date.now() + 1500; window.ipc?.postMessage('paste-plain') }
+
 const pageFont = () => ALL_FONTS.some((f) => f.name === prefs.font) ? prefs.font : 'Be Vietnam Pro'
 const TEXT_COLORS = ['#000000', '#434343', '#666666', '#999999', '#cccccc', '#ffffff', '#e6194b', '#f58231', '#ffe119', '#3cb44b', '#4363d8', '#911eb4', '#c5221f', '#b45f06', '#bf9000', '#38761d', '#1155cc', '#741b47']
 const HL_COLORS = ['#fff475', '#ccff90', '#a7ffeb', '#cbf0f8', '#aecbfa', '#d7aefb', '#fdcfe8', '#f28b82', '#fbbc04', '#e8eaed']
@@ -168,8 +173,21 @@ export function renderEditor (docId, view, sendPage) {
       Placeholder.configure({ placeholder: t('Ghi ở đây. Gõ / để chèn nhanh, [[ để liên kết trang.') })
     ],
     editorProps: {
-      attributes: { class: 'prose', spellcheck: 'false', 'aria-label': t('Nội dung tài liệu') },
+      attributes: { class: 'prose', spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', 'aria-label': t('Nội dung tài liệu') },
       transformPastedHTML: dropRemoteImages,
+      handleDOMEvents: {
+        // Ctrl/Cmd + Shift + V: dán chữ trơn, bỏ hết định dạng của nơi chép
+        keydown (view, e) { if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'v') plainUntil = Date.now() + 1500; return false },
+        paste (view, e) {
+          if (Date.now() > plainUntil) return false
+          plainUntil = 0
+          const text = e.clipboardData?.getData('text/plain')
+          if (!text) return false
+          e.preventDefault()
+          view.pasteText(text, e)
+          return true
+        }
+      },
       handlePaste (view, event) {
         const files = imagesToPaste(event.clipboardData)
         if (!files.length) return false
@@ -637,8 +655,11 @@ export function renderEditor (docId, view, sendPage) {
       $('#count').textContent = t('{n} từ', { n: (text.match(/\S+/g) || []).length })
     }, 200)
   }
-  editor.on('selectionUpdate', updateToolbar)
-  editor.on('transaction', updateToolbar)
+  // Gom về một lần mỗi khung hình: mỗi lần chạy phải dò kiểu chữ trên cả vùng chọn, chọn hết trang dài thì rất nặng
+  let toolbarFrame = 0
+  const toolbarSoon = () => { toolbarFrame ||= requestAnimationFrame(() => { toolbarFrame = 0; updateToolbar() }) }
+  editor.on('selectionUpdate', toolbarSoon)
+  editor.on('transaction', toolbarSoon)
   editor.on('update', updateOutline)
   local?.on('synced', () => { updateOutline(); syncTitle() })
   provider.on('sync', () => { updateOutline(); syncTitle() })

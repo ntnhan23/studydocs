@@ -13,6 +13,12 @@ pub enum Cmd {
     Saved,
     #[cfg(target_os = "macos")]
     Flush,
+    /// Menu "Paste and Match Style": báo cho trang trước
+    #[cfg(target_os = "macos")]
+    PastePlain,
+    /// Trang đã sẵn sàng: ra lệnh dán
+    #[cfg(target_os = "macos")]
+    PasteNow,
     Quit,
 }
 pub type Proxy = EventLoopProxy<Cmd>;
@@ -46,6 +52,8 @@ pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnc
                     "print" => { let _ = ipc.send_event(Cmd::Print); }
                     #[cfg(target_os = "macos")]
                     "flushed" => { let _ = ipc.send_event(Cmd::Quit); }
+                    #[cfg(target_os = "macos")]
+                    "paste-plain" => { let _ = ipc.send_event(Cmd::PasteNow); }
                     _ => {}
                 })
                 // cửa sổ này chỉ hiện trang của app; liên kết ra ngoài thì nhờ trình duyệt
@@ -99,6 +107,10 @@ pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnc
                     Cmd::Title(t) => w.set_title(if t.is_empty() { "StudyDocs" } else { &t }),
                     Cmd::Print => { let _ = v.print(); }
                     Cmd::Saved => { let _ = v.evaluate_script("window.savedNotice && window.savedNotice()"); }
+                    #[cfg(target_os = "macos")]
+                    Cmd::PastePlain => { let _ = v.evaluate_script("window.plainPaste ? window.plainPaste() : window.ipc.postMessage('paste-plain')"); }
+                    #[cfg(target_os = "macos")]
+                    Cmd::PasteNow => paste_as_plain_text(),
                     _ => {}
                 }
             },
@@ -113,15 +125,40 @@ pub fn run(el: EventLoop<Cmd>, url: String, profile: &Path, fallback: impl FnOnc
 fn mac_menu(proxy: Proxy) -> muda::Menu {
     use muda::accelerator::{Accelerator, Code, Modifiers};
     let quit = muda::MenuItem::with_id("quit", P::quit(None).text(), true, Some(Accelerator::new(Modifiers::META, Code::KeyQ)));
+    // WKWebView không tự có phím dán không định dạng như Windows và Linux
+    let plain = muda::MenuItem::with_id("paste-plain", "Paste and Match Style", true, Some(Accelerator::new(Modifiers::META | Modifiers::SHIFT, Code::KeyV)));
     let _ = muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
         if event.id.0 == "quit" { let _ = proxy.send_event(Cmd::Flush); }
+        if event.id.0 == "paste-plain" { let _ = proxy.send_event(Cmd::PastePlain); }
     })));
     use muda::{Menu, PredefinedMenuItem as P, Submenu};
     let menu = Menu::new();
     let app = Submenu::with_items("StudyDocs", true, &[&P::about(None, None), &P::separator(), &P::hide(None), &P::separator(), &quit]);
-    let edit = Submenu::with_items("Edit", true, &[&P::undo(None), &P::redo(None), &P::separator(), &P::cut(None), &P::copy(None), &P::paste(None), &P::select_all(None)]);
+    let edit = Submenu::with_items("Edit", true, &[&P::undo(None), &P::redo(None), &P::separator(), &P::cut(None), &P::copy(None), &P::paste(None), &plain, &P::select_all(None)]);
     let win = Submenu::with_items("Window", true, &[&P::minimize(None), &P::fullscreen(None), &P::close_window(None)]);
     for m in [app, edit, win].into_iter().flatten() { let _ = menu.append(&m); }
     menu.init_for_nsapp();
     menu
+}
+
+/// Gửi lệnh "dán chữ trơn" cho ô đang nhận phím (webview), như một mục menu có sẵn của macOS
+#[cfg(target_os = "macos")]
+fn paste_as_plain_text() {
+    use std::ffi::{c_char, c_void};
+    type Id = *mut c_void;
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Id;
+        fn objc_msgSend();
+    }
+    unsafe {
+        let send = objc_msgSend as unsafe extern "C" fn();
+        let get: unsafe extern "C" fn(Id, Id) -> Id = std::mem::transmute(send);
+        let act: unsafe extern "C" fn(Id, Id, Id, Id, Id) -> i8 = std::mem::transmute(send);
+        let app = get(objc_getClass(c"NSApplication".as_ptr()), sel_registerName(c"sharedApplication".as_ptr()));
+        if !app.is_null() {
+            act(app, sel_registerName(c"sendAction:to:from:".as_ptr()), sel_registerName(c"pasteAsPlainText:".as_ptr()), std::ptr::null_mut(), std::ptr::null_mut());
+        }
+    }
 }
