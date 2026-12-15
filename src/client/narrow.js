@@ -4,7 +4,13 @@
 // Cách làm: lúc đang gõ chữ, chỉ khối ngoài cùng chứa con trỏ là ô soạn (contenteditable), cả trang thì không.
 // Bấm chuột, phím mũi tên, Enter, phím tắt, chọn nhiều chữ... thì trả lại cả trang trước khi trình duyệt xử lý,
 // nên chọn qua nhiều đoạn, kéo thả, Cmd+A vẫn như cũ. Nhìn ngoài không khác gì.
-import { TextSelection } from '@tiptap/pm/state'
+//
+// Chọn nhiều đoạn (Cmd+A, kéo chuột): khi ô soạn có vùng chọn lớn, mỗi lần trang vẽ lại (rê chuột qua nút...)
+// WebKit trên Mac tính lại thông tin vùng chọn gửi cho macOS, chậm dần tới vài giây mỗi lần (đo trên Mac: 9,9 giây
+// còn 56 ms khi trang tạm không phải ô soạn). Cách làm: đang có vùng chọn qua nhiều khối và không bấm gì thì
+// tạm cho cả trang không phải ô soạn (vẫn giữ tiêu điểm và vùng chọn). Bấm phím hay bấm chuột thì trả lại ngay
+// trước khi trình duyệt xử lý, nên chép, xoá, gõ đè, Shift+mũi tên vẫn như cũ.
+import { TextSelection, NodeSelection, AllSelection } from '@tiptap/pm/state'
 
 /// Chỉ cần ở WebKit trên Mac (app Mac, Safari). Thử ở máy khác: localStorage 'studydocs-narrow' = '1' (bật) hoặc '0' (tắt)
 export function wantNarrow () {
@@ -14,15 +20,19 @@ export function wantNarrow () {
   return /Mac/.test(navigator.platform) && /AppleWebKit/.test(ua) && !/Chrome|Chromium|CriOS|Edg|Firefox/.test(ua)
 }
 
+const MODS = new Set(['Shift', 'Meta', 'Control', 'Alt', 'CapsLock', 'Fn'])
 const TYPING = (e) => !e.metaKey && !e.ctrlKey && (e.key?.length === 1 || e.key === 'Process' || e.key === 'Dead' || e.key === 'Unidentified' || e.keyCode === 229)
 
 export function narrowTyping (editor) {
   const view = editor.view; const root = view.dom
   let on = null // khối đang là ô soạn riêng
   let switching = false
+  let frozen = false // cả trang tạm không phải ô soạn vì đang chọn nhiều khối
+  let tabbed = false // đã tự thêm tabindex để trang giữ được tiêu điểm lúc tạm khoá
+  let soon = 0
   const proto = Object.getPrototypeOf(view)
   view.hasFocus = () => { const a = view.root.activeElement; return a === root || (!!on && a === on) }
-  view.focus = () => { if (on) wide(false); proto.focus.call(view) }
+  view.focus = () => { if (on) wide(false); thaw(false); proto.focus.call(view) }
 
   // Khối ngoài cùng chứa con trỏ (chỉ khi con trỏ là một điểm trong một đoạn chữ)
   const block = () => {
@@ -64,8 +74,39 @@ export function narrowTyping (editor) {
     if (focus) { try { view.domSel.sync() } catch {} } // khối cũ có thể đã bị thay: đặt lại con trỏ theo trình soạn
   }
 
+  // Vùng chọn qua nhiều khối (hoặc chọn hết)
+  const big = () => {
+    const sel = view.state.selection
+    if (sel.empty || sel instanceof NodeSelection) return false
+    if (sel instanceof AllSelection) return true
+    return sel.$from.depth > 0 && sel.$to.depth > 0 && sel.$from.index(0) !== sel.$to.index(0)
+  }
+  const freeze = () => {
+    soon = 0
+    if (frozen || on || switching || !view.editable || view.composing || view.input?.mouseDown) return
+    if (view.root.activeElement !== root || !big()) return
+    const s = getSelection(); if (!s || !s.rangeCount || s.isCollapsed) return
+    frozen = true
+    swap(() => {
+      if (!root.hasAttribute('tabindex')) { root.setAttribute('tabindex', '-1'); tabbed = true }
+      root.classList.add('frozen'); root.setAttribute('contenteditable', 'false')
+    })
+  }
+  function thaw (focus) {
+    if (!frozen) return
+    frozen = false
+    swap(() => {
+      root.setAttribute('contenteditable', String(view.editable)); root.classList.remove('frozen')
+      if (tabbed) { root.removeAttribute('tabindex'); tabbed = false }
+      if (focus && view.root.activeElement !== root) root.focus({ preventScroll: true })
+    })
+  }
+  const later = () => { if (!soon) soon = setTimeout(freeze, 60) }
+  const selchange = () => { if (!switching && !frozen) later() }
+
   // Phím gõ chữ: thu về khối đang gõ. Phím khác (mũi tên, Enter, Tab, phím tắt...): trả cả trang trước khi xử lý.
   const keydown = (e) => {
+    if (frozen && !MODS.has(e.key)) thaw(true)
     if (TYPING(e)) return narrow()
     if ((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.ctrlKey) {
       const sel = view.state.selection; const $p = sel.$from
@@ -74,7 +115,7 @@ export function narrowTyping (editor) {
     }
     wide(true)
   }
-  const pointer = () => wide(true)
+  const pointer = () => { thaw(true); wide(true) }
   // Rời trình soạn hẳn (bấm ra thanh công cụ, ô khác): trả cả trang rồi báo cho trình soạn là đã rời
   const focusout = (e) => {
     if (switching || !on) return
@@ -91,6 +132,7 @@ export function narrowTyping (editor) {
   const swallow = (e) => { if (switching) e.stopImmediatePropagation() }
   // Sau mỗi thay đổi: con trỏ đã sang khối khác, chọn nhiều chữ, khối bị thay, trang bị khoá -> trả cả trang
   const check = () => {
+    if (frozen && (!view.editable || !big())) thaw(view.root.activeElement === root)
     if (!on) return
     if (view.editable && on.isConnected && block() === on) return
     const a = view.root.activeElement // khối đang gõ bị thay thì tiêu điểm rơi về body: lấy lại cho trang
@@ -103,8 +145,14 @@ export function narrowTyping (editor) {
   root.addEventListener('touchstart', pointer, { capture: true, passive: true })
   root.addEventListener('focusout', focusout)
   root.addEventListener('blur', swallow, true); root.addEventListener('focus', swallow, true)
+  document.addEventListener('selectionchange', selchange)
+  document.addEventListener('mouseup', later)
+  root.addEventListener('keyup', later)
   return () => {
-    wide(false)
+    clearTimeout(soon); thaw(false); wide(false)
+    document.removeEventListener('selectionchange', selchange)
+    document.removeEventListener('mouseup', later)
+    root.removeEventListener('keyup', later)
     root.removeEventListener('keydown', keydown, true)
     root.removeEventListener('mousedown', pointer, true)
     root.removeEventListener('touchstart', pointer, { capture: true })

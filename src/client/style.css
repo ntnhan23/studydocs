@@ -265,7 +265,7 @@ input::placeholder, textarea::placeholder { color: var(--text-soft); opacity: 1;
 #fold.expand:hover, #open-side:hover { box-shadow: 2px 2px 0 var(--ink); }
 #page-lock { font-size: 14px; padding: 6px 10px; }
 #lock-note { align-self: center; margin: 0 12px 10px; padding: 4px 16px; border: var(--line); border-radius: var(--r); background: var(--marker); color: var(--on-marker); font: 20px/1.35 var(--hand); text-align: center; }
-.prose[contenteditable=false]:not(.narrow) :is([data-resize-handle], .code select, .file-acts [data-act=replace], .file-acts [data-act=delete]), body:has(#lock-note:not([hidden])) .suggest { display: none; }
+.prose[contenteditable=false]:not(.narrow, .frozen) :is([data-resize-handle], .code select, .file-acts [data-act=replace], .file-acts [data-act=delete]), body:has(#lock-note:not([hidden])) .suggest { display: none; }
 .crumb { margin: 0 auto 0 0; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-soft); }
 .crumb a { min-width: 0; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--ink); font-weight: 600; text-decoration: none; } .crumb a:hover span { text-decoration: underline; text-underline-offset: 3px; }
 .crumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
