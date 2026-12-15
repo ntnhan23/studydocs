@@ -28,6 +28,7 @@ import { toMarkdown } from './markdown.js'
 import { openBoard, boardElements, boardSVG, boardPNG } from './board.js'
 import { attachFiles } from './pdf.js'
 import { comments } from './comments.js'
+import { wantNarrow, narrowTyping } from './narrow.js'
 import PACKED_FONTS from './fonts.json'
 
 async function insertImages (editor, files, pos) {
@@ -219,6 +220,7 @@ export function renderEditor (docId, view, sendPage) {
     if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); const files = [...e.dataTransfer.files]; insertImages(editor, files, null); attachFiles(editor, files.filter((f) => !f.type.startsWith('image/'))) } // thả ngoài vùng chữ
   })
   const glide = glideCarets($('#page')); editor.on('transaction', glide)
+  const offNarrow = wantNarrow() ? narrowTyping(editor) : () => {} // gõ tiếng Việt trên Mac: xem narrow.js
 
   // ----- Tiêu đề đồng bộ -----
   const titleEl = $('#title')
@@ -722,6 +724,6 @@ export function renderEditor (docId, view, sendPage) {
     closeBoard?.(); ac.abort(); clearTimeout(outlineTimer); clearTimeout(adoptTimer); offStatus(); offLib(); offRename(); lib.here(null)
     clearTimeout(cursorTimer); provider.awareness.off('change', repeatCursor)
     provider.awareness.off('change', renderPeople); provider.awareness.off('change', drawCarets)
-    editor.destroy(); provider.destroy(); local?.destroy(); ydoc.destroy()
+    offNarrow(); editor.destroy(); provider.destroy(); local?.destroy(); ydoc.destroy()
   }
 }
